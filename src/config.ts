@@ -1,0 +1,51 @@
+import path from 'node:path';
+import { type Ctx, FridayError } from './context.js';
+import { readText, writeText } from './fsx.js';
+
+export interface Config {
+  version: 1;
+  /** Adapters Friday is installed into, in priority order. */
+  harnesses: string[];
+  /** Command agents run to reach Friday. Auto-detected when unset. */
+  command?: string;
+  /** Character caps for always-loaded files. Small caps force curation; curation keeps memory useful. */
+  caps: Record<'identity' | 'soul' | 'user' | 'rules' | 'memory', number>;
+  /** Recent journal entries inlined into every tool's instructions. */
+  recent: { days: number; maxChars: number };
+  /** Auto-commit every change in ~/.friday. */
+  git: boolean;
+}
+
+export const DEFAULT_CONFIG: Config = {
+  version: 1,
+  harnesses: [],
+  caps: { identity: 600, soul: 2500, user: 2000, rules: 2500, memory: 3000 },
+  recent: { days: 3, maxChars: 1500 },
+  git: true,
+};
+
+export function configPath(ctx: Ctx): string {
+  return path.join(ctx.fridayHome, 'friday.json');
+}
+
+export function loadConfig(ctx: Ctx): Config {
+  const raw = readText(configPath(ctx));
+  if (raw === null) throw new FridayError(`No Friday home at ${ctx.fridayHome}. Run \`friday init\` first.`);
+  let parsed: Partial<Config>;
+  try {
+    parsed = JSON.parse(raw) as Partial<Config>;
+  } catch (e) {
+    throw new FridayError(`Could not parse ${configPath(ctx)}: ${(e as Error).message}`);
+  }
+  return {
+    ...DEFAULT_CONFIG,
+    ...parsed,
+    caps: { ...DEFAULT_CONFIG.caps, ...(parsed.caps ?? {}) },
+    recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
+    harnesses: parsed.harnesses ?? [],
+  };
+}
+
+export function saveConfig(ctx: Ctx, cfg: Config): void {
+  writeText(ctx, configPath(ctx), JSON.stringify(cfg, null, 2) + '\n');
+}

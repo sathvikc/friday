@@ -1,0 +1,286 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createCtx, type Ctx } from '../src/context.js';
+import { run, parseArgs } from '../src/cli.js';
+import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
+import { renderTemplate } from '../src/render.js';
+import { routeTeaching } from '../src/memory.js';
+
+function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
+  const lines: string[] = [];
+  const ctx = createCtx({
+    home,
+    env: { PATH: '', ...env },
+    platform: 'linux',
+    out: (l) => lines.push(l),
+    now: () => new Date(2026, 11, 7, 9, 30),
+  });
+  const read = (p: string) => {
+    try {
+      return fs.readFileSync(path.join(home, p), 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  return { ctx, home, lines, read };
+}
+
+const cli = (ctx: Ctx, ...argv: string[]) => run(argv, { ...ctx, dryRun: false });
+
+test('managed block: prepend, replace in place, remove cleanly', () => {
+  const user = '# Mine\n- keep me\n';
+  const once = upsertBlock(user, 'v1');
+  assert.ok(once.startsWith('<!-- friday:start'));
+  assert.ok(once.endsWith(user));
+  const twice = upsertBlock(once, 'v2');
+  assert.equal(twice.match(/friday:start/g)?.length, 1);
+  assert.ok(twice.includes('v2') && !twice.includes('v1'));
+  assert.equal(removeBlock(twice), user);
+  assert.equal(hasBlock(user), false);
+});
+
+test('template: vars, nested if/else/unless, empty values are falsy', () => {
+  const out = renderTemplate('{{#if a}}A{{#if b.c}}-C{{else}}-noC{{/if}}{{/if}}{{#unless d}}!{{/unless}} {{x.y}}', {
+    a: 'yes',
+    b: { c: '' },
+    d: [],
+    x: { y: 1 },
+  });
+  assert.equal(out, 'A-noC! 1\n');
+});
+
+test('teach routing', () => {
+  assert.equal(routeTeaching("I'm on the payments team"), 'user');
+  assert.equal(routeTeaching('Always open PRs as drafts'), 'rules');
+  assert.equal(routeTeaching('Use pnpm, never npm'), 'rules');
+  assert.equal(routeTeaching('The ledger service runs on Postgres 17'), 'memory');
+});
+
+test('arg parsing: flags, values, --, stdin dash', () => {
+  const a = parseArgs(['teach', '--as', 'rule', '--dry-run', 'use', 'pnpm', '--', '--literal']);
+  assert.equal(a.cmd, 'teach');
+  assert.equal(a.flags.as, 'rule');
+  assert.equal(a.flags['dry-run'], true);
+  assert.deepEqual(a.pos, ['use', 'pnpm', '--literal']);
+});
+
+test('install → every tool gets instructions and skills; user files preserved and backed up', async () => {
+  const { ctx, read, home } = sandbox();
+  fs.mkdirSync(path.join(home, '.config/devin'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.config/devin/AGENTS.md'), '# My rules\n- Use pnpm\n');
+
+  await cli(ctx, 'init', '--name', 'Jarvis');
+  await cli(ctx, 'install', 'devin', 'copilot', 'codex', 'claude');
+
+  const devin = read('.config/devin/AGENTS.md')!;
+  assert.ok(devin.startsWith('<!-- friday:start'), 'block is prepended');
+  assert.ok(devin.endsWith('# My rules\n- Use pnpm\n'), 'user rules kept');
+  assert.ok(devin.includes('You are **Jarvis**'));
+  assert.ok(devin.includes('remember --from devin'));
+  assert.equal(fs.readdirSync(path.join(home, '.friday/backups')).length, 1);
+
+  const copilot = read('.copilot/instructions/friday.instructions.md')!;
+  assert.ok(copilot.startsWith('---\nname: friday'), 'frontmatter first');
+  assert.ok(copilot.includes('applyTo: "**"'));
+  assert.ok(copilot.includes('--from copilot'));
+
+  assert.ok(read('.codex/AGENTS.md')!.includes('--from codex'));
+  assert.ok(read('.claude/rules/friday.md')!.includes('--from claude'));
+
+  // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
+  for (const dir of ['.agents/skills', '.claude/skills']) {
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-recall', 'friday-remember', 'friday-teach']);
+  }
+  assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
+
+  const cfg = JSON.parse(read('.friday/friday.json')!);
+  assert.deepEqual(cfg.harnesses, ['devin', 'copilot', 'codex', 'claude']);
+});
+
+test('install is idempotent', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  const first = read('.codex/AGENTS.md');
+  await cli(ctx, 'install', 'codex');
+  await cli(ctx, 'sync');
+  assert.equal(read('.codex/AGENTS.md'), first);
+});
+
+test('codex: writes to AGENTS.override.md when it exists (Codex reads only that file)', async () => {
+  const { ctx, read, home } = sandbox();
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.codex/AGENTS.override.md'), '# temp override\n');
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  assert.ok(hasBlock(read('.codex/AGENTS.override.md')));
+  assert.equal(read('.codex/AGENTS.md'), null);
+  await cli(ctx, 'uninstall', 'codex');
+  assert.equal(read('.codex/AGENTS.override.md'), '# temp override\n');
+});
+
+test('env overrides: CODEX_HOME and COPILOT_HOME', async () => {
+  const { ctx, read } = sandbox({ CODEX_HOME: '~/alt-codex', COPILOT_HOME: '~/alt-copilot' });
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', 'copilot');
+  assert.ok(hasBlock(read('alt-codex/AGENTS.md')));
+  assert.ok(hasBlock(read('alt-copilot/instructions/friday.instructions.md')));
+});
+
+test('uninstall restores user files and keeps shared skills until the last user leaves', async () => {
+  const { ctx, read, home } = sandbox();
+  fs.mkdirSync(path.join(home, '.config/devin'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.config/devin/AGENTS.md'), '# Mine\n');
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', 'copilot');
+
+  await cli(ctx, 'uninstall', 'devin');
+  assert.equal(read('.config/devin/AGENTS.md'), '# Mine\n');
+  assert.ok(fs.existsSync(path.join(home, '.agents/skills/friday-teach')), 'copilot still uses the shared skills');
+
+  await cli(ctx, 'uninstall', 'copilot');
+  assert.equal(read('.copilot/instructions/friday.instructions.md'), null);
+  assert.equal(fs.existsSync(path.join(home, '.agents/skills/friday-teach')), false);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, []);
+});
+
+test('a file that only held our block is deleted on uninstall', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  await cli(ctx, 'uninstall', 'codex');
+  assert.equal(read('.codex/AGENTS.md'), null);
+});
+
+test('never clobbers a skill Friday did not install', async () => {
+  const { ctx, home, lines } = sandbox();
+  const mine = path.join(home, '.agents/skills/friday-teach');
+  fs.mkdirSync(mine, { recursive: true });
+  fs.writeFileSync(path.join(mine, 'SKILL.md'), 'mine');
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  assert.equal(fs.readFileSync(path.join(mine, 'SKILL.md'), 'utf8'), 'mine');
+  assert.ok(lines.some((l) => l.includes('skipped skill "friday-teach"')));
+});
+
+test('dry-run writes nothing', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await run(['install', 'codex', '--dry-run'], ctx);
+  assert.equal(read('.codex/AGENTS.md'), null);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, []);
+});
+
+test('teach → routed file, synced into every tool, deduped, capped', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', 'devin');
+  await cli(ctx, 'teach', 'I', 'work', 'on', 'the', 'payments', 'team');
+  await cli(ctx, 'teach', '--as', 'rule', 'Open PRs as drafts');
+  assert.ok(read('.friday/USER.md')!.includes('- I work on the payments team'));
+  assert.ok(read('.friday/RULES.md')!.includes('- Open PRs as drafts'));
+  for (const f of ['.codex/AGENTS.md', '.config/devin/AGENTS.md']) {
+    assert.ok(read(f)!.includes('Open PRs as drafts'), `${f} synced`);
+  }
+  // Taught lines are not repeated under "Recent notes".
+  assert.equal(read('.codex/AGENTS.md')!.match(/Open PRs as drafts/g)?.length, 1);
+
+  const { lines } = { lines: [] as string[] };
+  await run(['teach', '--as', 'rule', 'open prs as drafts'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines[0]!.startsWith('Already known'));
+
+  const cfg = JSON.parse(read('.friday/friday.json')!);
+  cfg.caps.memory = 40;
+  fs.writeFileSync(path.join(ctx.home, '.friday/friday.json'), JSON.stringify(cfg));
+  await assert.rejects(cli(ctx, 'teach', '--as', 'memory', 'x'.repeat(60)), /would grow/);
+  await cli(ctx, 'teach', '--as', 'memory', '--force', 'x'.repeat(60));
+});
+
+test('teach --skill creates a skill installed into every tool', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', 'claude');
+  await cli(ctx, 'teach', '--skill', 'deploy-ledger', '--description', 'Deploy the ledger service', '1. Run make deploy');
+  assert.ok(read('.agents/skills/deploy-ledger/SKILL.md')!.includes('name: deploy-ledger'));
+  assert.ok(read('.claude/skills/deploy-ledger/SKILL.md')!.includes('1. Run make deploy'));
+  await assert.rejects(cli(ctx, 'teach', '--skill', 'Bad Name', '--description', 'x', 'y'), /lowercase/);
+});
+
+test('remember → journal + recent notes in every tool; recall finds it; forget removes it', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  await cli(ctx, 'remember', '--from', 'devin', 'Ledger', 'service', 'moves', 'to', 'Postgres', '17');
+  assert.ok(read('.friday/journal/2026-12-07.md')!.includes('- 09:30 [devin] Ledger service moves to Postgres 17'));
+  assert.ok(read('.codex/AGENTS.md')!.includes('2026-12-07 09:30 [devin] Ledger service moves to Postgres 17'));
+
+  const found: string[] = [];
+  await run(['recall', 'postgres'], { ...ctx, out: (l) => found.push(l) });
+  assert.ok(found[0]!.includes('Postgres 17'));
+
+  const preview: string[] = [];
+  await run(['forget', 'ledger', 'postgres'], { ...ctx, out: (l) => preview.push(l) });
+  assert.ok(read('.friday/journal/2026-12-07.md')!.includes('Postgres 17'), 'preview does not delete');
+  await cli(ctx, 'forget', 'ledger', 'postgres', '--yes');
+  assert.ok(!read('.friday/journal/2026-12-07.md')!.includes('Postgres 17'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('Postgres 17'), 'tools re-synced');
+});
+
+test('custom adapters from ~/.friday/adapters/*.json', async () => {
+  const { ctx, read, home } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(
+    path.join(home, '.friday/adapters/acme.json'),
+    JSON.stringify({
+      id: 'acme',
+      name: 'Acme Internal Agent',
+      detect: { paths: ['~/.acme'] },
+      instructions: { mode: 'block', path: '~/.acme/RULES.md' },
+      capabilities: { mcp: false, hooks: false, skills: false, headless: false, transcripts: false },
+      overlay: 'Acme has no skills, so run the commands directly.',
+    }),
+  );
+  await cli(ctx, 'install', 'acme');
+  const text = read('.acme/RULES.md')!;
+  assert.ok(text.includes('remember --from acme'));
+  assert.ok(text.includes('## Notes for Acme Internal Agent'));
+  assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
+});
+
+test('per-tool overlay files render only for that tool', async () => {
+  const { ctx, read, home } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(path.join(home, '.friday/instructions/harness/devin.md'), 'Devin only: prefer Fusion for big refactors.');
+  await cli(ctx, 'install', 'devin', 'codex');
+  assert.ok(read('.config/devin/AGENTS.md')!.includes('Devin only'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('Devin only'));
+});
+
+test('doctor reports stale instructions after a manual edit', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  assert.equal(await cli(ctx, 'doctor'), 0);
+  fs.appendFileSync(path.join(home, '.friday/USER.md'), '- Edited by hand\n');
+  const lines: string[] = [];
+  assert.equal(await run(['doctor'], { ...ctx, out: (l) => lines.push(l) }), 1);
+  assert.ok(lines.some((l) => l.includes('stale')));
+  await cli(ctx, 'sync');
+  assert.equal(await cli(ctx, 'doctor'), 0);
+});
+
+test('git history: every change is committed and undo reverts it', async (t) => {
+  const { ctx, read } = sandbox({ PATH: process.env.PATH ?? '' });
+  await cli(ctx, 'init');
+  if (!fs.existsSync(path.join(ctx.fridayHome, '.git'))) return t.skip('git not available');
+  await cli(ctx, 'install', 'codex');
+  await cli(ctx, 'teach', '--as', 'rule', 'Never use tabs');
+  assert.ok(read('.codex/AGENTS.md')!.includes('Never use tabs'));
+  await cli(ctx, 'undo');
+  assert.ok(!read('.friday/RULES.md')!.includes('Never use tabs'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('Never use tabs'), 'tools re-synced after undo');
+});
