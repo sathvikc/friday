@@ -65,6 +65,20 @@ Source: code.claude.com/docs (`memory`, `skills`, `hooks`, `mcp`, `sessions`, `c
 | Headless | `claude -p --output-format json --no-session-persistence --model <m>`. |
 | Sessions | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Format is internal and changes between versions. |
 
+## Detecting which tool ran `friday`
+
+`src/source.ts`. Order: `--from` / `FRIDAY_SOURCE`, then the nearest ancestor process that is a known tool (`ps -A -o pid=,ppid=,args=`, one call; skipped on Windows, where a process query costs about a second), then env markers, then `cli`.
+
+| Tool | Process (ancestor) | Env markers seen in commands it runs | Model |
+|---|---|---|---|
+| Devin | `devin`, `Devin.app`, `Windsurf` | `WINDSURF_CASCADE_TERMINAL`, `DEVIN_PROJECT_DIR` | `DEVIN_MODEL` |
+| Codex | `codex`, `node …/@openai/codex/…` | `CODEX_THREAD_ID`, `CODEX_SANDBOX*`, `CODEX_MANAGED_BY_NPM` | `CODEX_MODEL` if set |
+| Copilot | `copilot`, `node …/@github/copilot/…`, `GitHub Copilot.app` | `COPILOT_CLI_VERSION`, `COPILOT_AGENT_SESSION_ID` (unverified) | `COPILOT_MODEL` if set |
+| Claude Code | `claude`, `node …/@anthropic-ai/claude-code/…` | `CLAUDECODE=1`, `AI_AGENT=claude-code…` | `ANTHROPIC_MODEL` |
+| VS Code (agent unknown) | `Code`, `Code Helper …` | `TERM_PROGRAM=vscode` | |
+
+Verified: a real Claude Code session records `[claude · payments]`; inside `codex sandbox` (launched from Claude Code, so `AI_AGENT=claude-code` is inherited) it records `codex`.
+
 ## macOS / Windows paths
 
 | Tool | macOS / Linux | Windows |

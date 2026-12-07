@@ -8,6 +8,7 @@ import { run, parseArgs } from '../src/cli.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { renderTemplate } from '../src/render.js';
 import { routeTeaching } from '../src/memory.js';
+import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src/source.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -19,6 +20,8 @@ function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; li
     out: (l) => lines.push(l),
     now: () => new Date(2026, 11, 7, 9, 30),
     interactive: false,
+    cwd: home,
+    ancestors: () => [],
   });
   const read = (p: string) => {
     try {
@@ -83,17 +86,17 @@ test('install → every tool gets instructions and skills; user files preserved 
   assert.ok(devin.includes('The user calls you **Jarvis**'));
   assert.ok(!/\bYou are \*\*/.test(devin), 'never fights the tool identity');
   assert.ok(devin.includes('## In Devin'), 'devin overlay');
-  assert.ok(devin.includes('remember --from devin'));
+  assert.ok(devin.includes(' remember "') && !devin.includes('--from'), 'commands are the same in every tool');
   assert.equal(fs.readdirSync(path.join(home, '.friday/backups')).length, 1);
 
   const copilot = read('.copilot/instructions/friday.instructions.md')!;
   assert.ok(copilot.startsWith('---\nname: friday'), 'frontmatter first');
   assert.ok(copilot.includes('applyTo: "**"'));
-  assert.ok(copilot.includes('--from copilot'));
+  assert.ok(copilot.includes('## In GitHub Copilot'));
 
-  assert.ok(read('.codex/AGENTS.md')!.includes('--from codex'));
+  assert.ok(read('.codex/AGENTS.md')!.includes('## In Codex'));
   const claude = read('.claude/rules/friday.md')!;
-  assert.ok(claude.includes('--from claude'));
+  assert.ok(claude.includes('## In Claude Code'));
   assert.ok(claude.includes('@~/.friday/SOUL.md'), 'Claude imports memory files live');
   assert.ok(!claude.includes('## Soul'), 'and does not inline them');
   assert.ok(devin.includes('## Soul') && devin.includes('Be direct'), 'other tools get the content inline');
@@ -253,7 +256,7 @@ test('custom adapters from ~/.friday/adapters/*.json', async () => {
   );
   await cli(ctx, 'install', 'acme');
   const text = read('.acme/RULES.md')!;
-  assert.ok(text.includes('remember --from acme'));
+  assert.ok(text.includes(' remember "'));
   assert.ok(text.includes('## In Acme Internal Agent'));
   assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
 });
@@ -331,4 +334,62 @@ test('template: built in by default, --eject gives the user a copy that wins', a
   fs.writeFileSync(base, fs.readFileSync(base, 'utf8').replace('## Using memory', '## Memory tools (custom)'));
   await cli(ctx, 'sync');
   assert.ok(read('.codex/AGENTS.md')!.includes('## Memory tools (custom)'));
+});
+
+test('source detection: nearest tool in the process tree wins over inherited env', () => {
+  const { ctx, home } = sandbox();
+  const proj = path.join(home, 'work', 'ledger-api');
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+
+  // Codex launched from inside Claude Code: env still says Claude, the process tree says Codex.
+  const nested = {
+    ...ctx,
+    cwd: path.join(proj, 'src'),
+    env: { AI_AGENT: 'claude-code_2-1-337_agent', CLAUDECODE: '1' },
+    ancestors: () => ['/bin/bash -c friday remember x', 'node /usr/lib/node_modules/@openai/codex/bin/codex.js', '/usr/local/bin/claude'],
+  };
+  assert.deepEqual(detectSource(nested), { tool: 'codex', model: undefined, project: 'ledger-api' });
+
+  // No process info (Windows): env markers, most specific first.
+  assert.equal(detectSource({ ...nested, ancestors: () => [] }).tool, 'claude');
+  assert.equal(toolFromEnv({ CODEX_THREAD_ID: 't', AI_AGENT: 'claude-code_x' }), 'codex');
+  assert.equal(toolFromEnv({ WINDSURF_CASCADE_TERMINAL: '1' }), 'devin');
+  assert.equal(toolFromEnv({ TERM_PROGRAM: 'vscode' }), 'vscode');
+  assert.equal(toolFromEnv({}), null);
+
+  // Explicit override and model when the tool exposes it.
+  const devin = detectSource({ ...ctx, env: { DEVIN_MODEL: 'opus' }, ancestors: () => ['/Users/me/.local/bin/devin'] });
+  assert.equal(formatSource(devin), '[devin/opus]');
+  assert.equal(detectSource({ ...ctx, ancestors: () => ['/usr/bin/codex'] }, 'manual').tool, 'manual');
+  assert.equal(detectSource(ctx).tool, 'cli', 'typed by the user');
+});
+
+test('source detection: process names across macOS, Linux and Windows', () => {
+  const cases: Array<[string, string | null]> = [
+    ['/Users/me/.local/bin/devin', 'devin'],
+    ['/Applications/Devin.app/Contents/MacOS/Devin --type=renderer', 'devin'],
+    ['C:\\Users\\me\\AppData\\Local\\Programs\\devin\\devin.exe', 'devin'],
+    ['/opt/homebrew/bin/codex exec', 'codex'],
+    ['/home/me/.npm/_npx/x/node_modules/@openai/codex-linux-x64/vendor/bin/codex', 'codex'],
+    ['copilot --resume', 'copilot'],
+    ['/Applications/GitHub Copilot.app/Contents/MacOS/GitHub Copilot', 'copilot'],
+    ['/Users/me/.local/bin/claude', 'claude'],
+    ['node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', 'claude'],
+    ['/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility', 'vscode'],
+    ['/usr/share/code/code --type=ptyHost', 'vscode'],
+    ['-zsh', null],
+    ['/bin/bash', null],
+    ['node /home/me/friday/dist/src/cli.js remember x', null],
+  ];
+  for (const [args, want] of cases) assert.equal(toolFromCommand(args), want, args);
+});
+
+test('remember without --from records the detected tool and project', async () => {
+  const { ctx, home, read } = sandbox();
+  const proj = path.join(home, 'payments');
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  await cli(ctx, 'init');
+  await run(['remember', 'Ledger moves to Postgres 17'], { ...ctx, cwd: proj, ancestors: () => ['/bin/zsh', '/Users/me/.local/bin/devin'] });
+  assert.ok(read('.friday/journal/2026-12-07.md')!.includes('- 09:30 [devin · payments] Ledger moves to Postgres 17'));
 });

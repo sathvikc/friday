@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import { processAncestors } from './source.js';
 
 /** Everything that touches the outside world goes through Ctx, so tests can run against a fake home. */
 export interface Ctx {
@@ -14,6 +15,10 @@ export interface Ctx {
   /** True when a person is at the terminal (enables pickers and prompts). */
   interactive: boolean;
   prompt: (question: string) => Promise<string>;
+  /** Where the command ran (used to tag notes with the project). */
+  cwd: string;
+  /** Ancestor process command lines, nearest first (used to detect which tool called Friday). */
+  ancestors: () => string[];
 }
 
 export function createCtx(over: Partial<Ctx> = {}): Ctx {
@@ -31,6 +36,8 @@ export function createCtx(over: Partial<Ctx> = {}): Ctx {
     now: over.now ?? (() => new Date()),
     interactive: over.interactive ?? (!!process.stdin.isTTY && !!process.stdout.isTTY),
     prompt: over.prompt ?? askTerminal,
+    cwd: over.cwd ?? process.cwd(),
+    ancestors: over.ancestors ?? processAncestors,
   };
 }
 

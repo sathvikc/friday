@@ -2,6 +2,7 @@ import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
+import { detectSource, formatSource } from './source.js';
 
 export const CURATED = {
   identity: 'IDENTITY.md',
@@ -66,7 +67,7 @@ function journalAppend(ctx: Ctx, entry: string): string {
 export function remember(ctx: Ctx, text: string, opts: { from?: string; tags?: string[] } = {}): string {
   const line = guard(text);
   const tags = (opts.tags ?? []).map((t) => ` #${t.replace(/^#/, '')}`).join('');
-  return journalAppend(ctx, `[${opts.from || 'cli'}] ${line}${tags}`);
+  return journalAppend(ctx, `${formatSource(detectSource(ctx, opts.from))} ${line}${tags}`);
 }
 
 /** Newest journal entries within the window, returned oldest-first, capped by characters. */
@@ -140,7 +141,7 @@ export function teach(ctx: Ctx, cfg: Config, text: string, opts: { as?: string; 
   }
   const sep = raw.endsWith('\n') ? '' : '\n';
   writeText(ctx, file, `${raw}${sep}- ${line}\n`);
-  journalAppend(ctx, `[${opts.from || 'cli'}] taught (${CURATED[target]}): ${line}`);
+  journalAppend(ctx, `${formatSource(detectSource(ctx, opts.from))} taught (${CURATED[target]}): ${line}`);
   return { target, file, status: 'added' };
 }
 
@@ -159,7 +160,7 @@ export function teachSkill(ctx: Ctx, name: string, description: string, body: st
   const file = path.join(skillsSourceDir(ctx), name, 'SKILL.md');
   const yamlDesc = JSON.stringify(desc);
   writeText(ctx, file, `---\nname: ${name}\ndescription: ${yamlDesc}\n---\n${body.trim()}\n`);
-  journalAppend(ctx, `[cli] taught skill: ${name}: ${desc}`);
+  journalAppend(ctx, `${formatSource(detectSource(ctx))} taught skill: ${name}: ${desc}`);
   return file;
 }
 

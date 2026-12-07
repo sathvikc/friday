@@ -11,7 +11,7 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 ## Commands
 ```
 npm install
-npm test             # tsc build + node:test (22 tests) against throwaway homes
+npm test             # tsc build + node:test (node:test suite) against throwaway homes
 npm run build        # dist/src/cli.js is the bin
 node dist/src/cli.js <cmd>   # run locally; use HOME=/some/tmp to avoid touching your real config
 ```
@@ -33,6 +33,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
 | `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
+| `src/source.ts` | Which tool, model and project wrote a note (process tree, then env markers). Agents never pass `--from`. |
 
 ## Rules for changes
 - **Zero runtime dependencies.** Enterprise reviewers read `package.json`. Dev deps only (`typescript`, `@types/node`).

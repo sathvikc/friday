@@ -124,8 +124,8 @@ The user calls you **{{name}}**: their personal AI, which they reach through sev
 ## Using memory
 Run these in the terminal:
 - Before answering about the user's past work, preferences or decisions: \`{{cmd}} recall "<keywords>"\`
-- When a durable fact, decision or open loop comes up (don't wait to be asked): \`{{cmd}} remember --from {{harness.id}} "<one self-contained line>"\`
-- When the user teaches a preference or rule ("from now on", "always", "never"): \`{{cmd}} teach --from {{harness.id}} "<text>"\`
+- When a durable fact, decision or open loop comes up (don't wait to be asked): \`{{cmd}} remember "<one self-contained line>"\`
+- When the user teaches a preference or rule ("from now on", "always", "never"): \`{{cmd}} teach "<text>"\`
 - When asked to forget something: \`{{cmd}} forget "<keywords>"\`, show the matches, then rerun with \`--yes\`.
 {{#if caps.skills}}
 Skills \`friday-recall\`, \`friday-remember\` and \`friday-teach\` walk through these.
@@ -148,7 +148,7 @@ description: Save a durable fact, preference, decision or open loop to the user'
 # Remember with Friday
 
 1. Condense it into one self-contained line: no "this", "here" or "above" that needs this chat to make sense. Include the why if it matters.
-2. Run \`{{cmd}} remember --from <tool> "<line>"\`, where \`<tool>\` is the tool you're running in: devin, copilot, codex or claude.
+2. Run \`{{cmd}} remember "<line>"\`. Friday records which tool and project it came from.
 3. Confirm in a few words.
 `,
 
@@ -170,14 +170,13 @@ description: Teach Friday a lasting rule, preference, fact or procedure so every
 # Teach Friday
 
 Pick the right kind:
-- **About the user** (role, team, stack, preferences): \`{{cmd}} teach --as user --from <tool> "<fact>"\`
-- **A rule for how to work** ("always…", "never…"): \`{{cmd}} teach --as rule --from <tool> "<rule>"\`
-- **A general fact worth keeping**: \`{{cmd}} teach --as memory --from <tool> "<fact>"\`
+- **About the user** (role, team, stack, preferences): \`{{cmd}} teach --as user "<fact>"\`
+- **A rule for how to work** ("always…", "never…"): \`{{cmd}} teach --as rule "<rule>"\`
+- **A general fact worth keeping**: \`{{cmd}} teach --as memory "<fact>"\`
 - **A repeatable procedure** ("how we deploy X"): write the steps as markdown, then pipe them in:
   \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin.
   The new skill is installed into every tool.
 
-\`<tool>\` is the tool you're running in: devin, copilot, codex or claude.
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently.
 `,
 };
