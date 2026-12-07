@@ -3,7 +3,7 @@
 Friday turns the AI coding tools a company already approves (Devin, GitHub Copilot, Codex, Claude Code) into **one personal AI**: one soul, one memory, one set of skills, kept in `~/.friday` and rendered into each tool's global config. This file is the handoff for any agent or person picking up the work. Read it fully before changing anything.
 
 ## Read first
-- `PENDING.md`: what is left, in order, including what needs the user.
+- `PENDING.md` if present: local-only handoff notes (gitignored, never pushed). What is left, in order, including what needs the user.
 - `README.md`: what users see, commands, layout, roadmap.
 - `docs/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
 - `docs/harnesses.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
