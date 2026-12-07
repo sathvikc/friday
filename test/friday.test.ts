@@ -11,6 +11,7 @@ import { routeTeaching } from '../src/memory.js';
 import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src/source.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
 import { turnFromLine } from '../src/transcripts.js';
+import { handleMessage } from '../src/mcp.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -590,4 +591,60 @@ test('backups: uninstall can be restored; only the newest backups.keep sets are 
   assert.equal(sets.length, 2, lines.join('\n'));
   assert.ok(sets[0]!.includes('manual') && sets[1]!.includes('restore'));
   await assert.rejects(cli(ctx, 'backup', 'restore', '9'), /No backup "9"/);
+});
+
+test('mcp server: initialize, list tools, calls run the same commands as the CLI', async () => {
+  const { ctx, read } = sandbox({ WINDSURF_CASCADE_TERMINAL: '1' });
+  await cli(ctx, 'init');
+  const call = (msg: Record<string, unknown>) => handleMessage({ jsonrpc: '2.0', ...msg }, ctx, run, '9.9.9');
+  const init = (await call({ id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })) as any;
+  assert.equal(init.result.protocolVersion, '2025-03-26', 'echoes the client version');
+  assert.equal(init.result.serverInfo.name, 'friday');
+  assert.equal(await call({ method: 'notifications/initialized' }), null);
+  const list = (await call({ id: 2, method: 'tools/list' })) as any;
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'save_conversation']);
+
+  const saved = (await call({ id: 3, method: 'tools/call', params: { name: 'remember', arguments: { text: '--yes ledger pool is 50' } } })) as any;
+  assert.equal(saved.result.isError, false);
+  assert.ok(read('.friday/journal/2026-12-07.md')!.includes('[devin] --yes ledger pool is 50'), 'flag-like text is stored as text');
+  const found = (await call({ id: 4, method: 'tools/call', params: { name: 'recall', arguments: { query: 'ledger pool' } } })) as any;
+  assert.ok(found.result.content[0].text.includes('ledger pool is 50'));
+  const none = (await call({ id: 5, method: 'tools/call', params: { name: 'recall', arguments: { query: 'zebra' } } })) as any;
+  assert.equal(none.result.isError, false, 'nothing found is an answer, not an error');
+  await call({ id: 6, method: 'tools/call', params: { name: 'teach', arguments: { text: 'never force-push shared branches' } } });
+  assert.ok(read('.friday/RULES.md')!.includes('never force-push'));
+  await call({ id: 7, method: 'tools/call', params: { name: 'save_conversation', arguments: { title: 'Pool', conversation: '## User\nhi\n\n## Assistant\nhello' } } });
+  assert.ok(read('.friday/conversations/2026-12-07/0930-devin-pool.md')!.endsWith('## User\nhi\n\n## Assistant\nhello\n'));
+
+  const bad = (await call({ id: 8, method: 'tools/call', params: { name: 'remember', arguments: { text: '-' } } })) as any;
+  assert.equal(bad.result.isError, true, '"-" would make the CLI read the protocol stream');
+  assert.equal(((await call({ id: 9, method: 'tools/call', params: { name: 'nope' } })) as any).error.code, -32602);
+  assert.equal(((await call({ id: 10, method: 'resources/list' })) as any).error.code, -32601);
+});
+
+test('mcp registration: through each tool\'s CLI, once, removed on uninstall', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home, read, lines } = sandbox();
+  const bin = path.join(home, 'bin');
+  const log = path.join(home, 'calls.log');
+  fs.mkdirSync(bin);
+  for (const name of ['codex', 'devin']) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n`, { mode: 0o755 });
+  }
+  const c = { ...ctx, env: { ...ctx.env, PATH: bin } };
+  await cli(c, 'init');
+  await cli(c, 'install', 'devin', 'codex', 'copilot');
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
+  assert.ok(calls.some((l) => /^devin mcp add -s user friday -- \S*node\S* \S+cli\.js mcp$/.test(l)), calls.join('\n'));
+  assert.ok(calls.some((l) => /^codex mcp add friday -- /.test(l)));
+  assert.ok(lines.some((l) => l.includes('skipped') && l.includes('copilot mcp add friday --')), 'no copilot CLI: says what to run');
+  assert.ok(read('.codex/AGENTS.md')!.includes('Use the `friday` MCP tools'), 'instructions mention MCP only where it is registered');
+  assert.ok(!read('.copilot/instructions/friday.instructions.md')!.includes('MCP tools'));
+
+  fs.writeFileSync(log, '');
+  await cli(c, 'sync');
+  assert.equal(fs.readFileSync(log, 'utf8'), '', 'already registered with the same command: no CLI calls');
+
+  await cli(c, 'uninstall', 'codex');
+  assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp remove friday$/m);
+  assert.deepEqual(Object.keys(JSON.parse(read('.friday/friday.json')!).mcp), ['devin']);
 });

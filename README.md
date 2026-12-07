@@ -52,7 +52,7 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 - **Easy to find and clean up.** Skills are always `friday-*` (`friday teach --skill deploy` installs `friday-deploy`), Friday's own files are `friday*`, shared files carry `friday:start`/`friday:end` markers, and `friday files` lists all of it.
 - `COPILOT_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `FRIDAY_HOME` are honoured.
 
-Agents reach memory through plain terminal commands, so it works even where an org has MCP disabled:
+Agents reach memory two ways. `friday install` registers an **MCP server** named `friday` (tools `recall`, `remember`, `teach`, `save_conversation`) through each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`, `claude mcp add --scope user`). The tool starts it itself, outside the agent's command sandbox. And every tool gets **plain terminal commands**, which work even where an org has MCP disabled:
 
 ```
 friday recall "ledger postgres"
@@ -86,6 +86,7 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday remember / recall / teach / forget` | Memory, see above. `recall --deep` also searches local transcripts. |
 | `friday save-conversation [--title T] <- \| --file F>` | Save a verbatim conversation (agents run this via the skill). |
 | `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
+| `friday mcp` | The MCP server (stdio). Tools start it; you don't. `install --no-mcp` skips registering it. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
@@ -113,7 +114,7 @@ The template engine is deliberately tiny: `{{var}}`, `{{#if x}}…{{else}}…{{/
 
 1. ✅ Core: home layout, renderer, adapters (Devin, Copilot, Codex, Claude Code), remember / recall / teach / forget, doctor, dry-run, git history, install picker, per-tool wording
 2. ✅ Install backups (`friday backup`), source auto-detection, Codex sandbox access, transcript fallback for `recall`, `friday-save-conversation`, `friday files`
-3. MCP server (`friday mcp`), registered through each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`)
+3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
 4. Hooks: inject `inbox/agent.md` at session start, capture at session end
 5. Background daemon: mine local transcripts from each tool, distill them with the tool's own headless mode (`devin -p`, `copilot -p`, `codex exec --ephemeral`), journal, inbox and daily digest
 6. `friday reflect` (journal → curated memory, single writer), interactive `teach`, `friday import --from openclaw|hermes`, `friday test`

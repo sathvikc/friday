@@ -69,6 +69,12 @@ Source: code.claude.com/docs (`memory`, `skills`, `hooks`, `mcp`, `sessions`, `c
 | Headless | `claude -p --output-format json --no-session-persistence --model <m>`. |
 | Sessions | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Format is internal and changes between versions. Turns are `{type:"user"|"assistant", message:{role, content}}` (content a string or parts: `text`, `tool_use`, `tool_result`); messages typed mid-turn are `{type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}` (verified on a real 2026-12 session). Skip `isMeta`, `isSidechain` and text starting with tags such as `<command-name>`. |
 
+## MCP registration (verified)
+
+Throwaway HOME, real CLIs: `devin` 3000.16.16, `copilot` 1.0.121, `codex` 0.174.0, `claude` 2.1.337. `friday install` ran `devin mcp add -s user friday -- <node> <cli.js> mcp` (→ `~/.config/devin/mcp_config.json`), `copilot mcp add friday -- …` (→ `~/.copilot/mcp-config.json`, Source: User), `codex mcp add friday -- …` (→ `[mcp_servers.friday]` in `config.toml`), `claude mcp add --scope user friday -- …` (→ `~/.claude.json`). Each tool's `mcp list`/`mcp get` showed the server. `claude mcp list` health check: **✓ Connected** (real initialize handshake; it skips servers in untrusted folders). `friday uninstall --all` removed it from all four. None of these commands needs a login.
+
+Not verified yet: whether each tool runs MCP servers outside the agent's command sandbox (the reason MCP matters for writes), and that a logged-in model actually calls the tools.
+
 ## Detecting which tool ran `friday`
 
 `src/source.ts`. Order: `--from` / `FRIDAY_SOURCE`, then the nearest ancestor process that is a known tool (`ps -A -o pid=,ppid=,args=`, one call; skipped on Windows, where a process query costs about a second), then env markers, then `cli`.

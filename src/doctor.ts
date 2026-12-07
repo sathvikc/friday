@@ -1,3 +1,4 @@
+import { serverCommand } from './mcp-register.js';
 import { type Ctx, pretty } from './context.js';
 import type { Config } from './config.js';
 import { readText } from './fsx.js';
@@ -57,6 +58,17 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
       problems++;
     } else state = 'current';
     lines.push(`  ✓ ${label} ${pretty(target, ctx)} · ${state} · ~${k(Math.ceil(body.length / 4))} tokens`);
+    if (a.mcp && a.capabilities.mcp) {
+      const reg = cfg.mcp?.[a.id];
+      const now = serverCommand(ctx);
+      lines.push(
+        !reg
+          ? `      mcp: not registered → friday sync (needs the ${a.mcp.add[0]} CLI on PATH)`
+          : reg.join('\0') === now.join('\0')
+            ? '      mcp: registered as "friday"'
+            : '      mcp: registered with an old command (Friday or Node moved) → friday sync',
+      );
+    }
     if (a.instructions.maxBytes && text && Buffer.byteLength(text) > a.instructions.maxBytes * 0.75) {
       warn(`${pretty(target, ctx)} is ${k(Buffer.byteLength(text))}B; ${a.name} stops reading at ${k(a.instructions.maxBytes)}B (shared with project files).`);
     }

@@ -29,6 +29,8 @@ export interface BackupSet {
   tools: string[];
   /** Tools Friday was installed into before the operation; restore puts friday.json back too. */
   harnesses: string[];
+  /** MCP registrations before the operation. */
+  mcp?: Record<string, string[]>;
   entries: BackupEntry[];
 }
 
@@ -42,6 +44,7 @@ export function backupsDir(ctx: Ctx): string {
 export function adapterPaths(ctx: Ctx, adapter: AdapterSpec): string[] {
   const paths = [resolvePath(adapter.instructions.path, ctx), ...(adapter.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
   if (adapter.sandbox) paths.push(resolvePath(adapter.sandbox.config, ctx));
+  if (adapter.mcp && adapter.mcp.backup !== false) paths.push(resolvePath(adapter.mcp.config, ctx));
   if (adapter.skills) {
     const dir = resolvePath(adapter.skills.dir, ctx);
     const names = new Set(listDir(skillsSourceDir(ctx)));
@@ -127,6 +130,7 @@ export function withBackup<T>(ctx: Ctx, cfg: Config, reason: string, adapters: A
     reason,
     tools: adapters.map((a) => a.id),
     harnesses: [...cfg.harnesses],
+    mcp: { ...(cfg.mcp ?? {}) },
     entries: adapters.flatMap((a) => adapterPaths(ctx, a)).map((p) => ({ path: p, existed: false, kind: 'file' as const })),
   };
   snapshot(ctx, set, dir);

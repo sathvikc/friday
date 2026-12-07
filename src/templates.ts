@@ -123,7 +123,7 @@ The user calls you **{{name}}**: their personal AI, which they reach through sev
 {{/if}}
 
 ## Using memory
-Run these in the terminal:
+{{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
 - Before answering about the user's past work, preferences or decisions: \`{{cmd}} recall "<keywords>"\`
 - When a durable fact, decision or open loop comes up (don't wait to be asked): \`{{cmd}} remember "<one self-contained line>"\`
 - When the user teaches a preference or rule ("from now on", "always", "never"): \`{{cmd}} teach "<text>"\`

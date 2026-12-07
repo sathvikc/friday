@@ -18,12 +18,15 @@ import { isWriteDenied, readText, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
+import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
+import { serve } from './mcp.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
 Setup
   friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
-  friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found)
+  friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found;
+                                       --no-mcp skips registering the MCP server)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
@@ -42,6 +45,7 @@ Memory
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
+  friday mcp                                              MCP server over stdio (tools start it; registered at install)
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -52,7 +56,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp']);
 
 interface Args {
   cmd: string;
@@ -186,6 +190,8 @@ async function selectAdapters(ctx: Ctx, args: Args, cfg: Config, mode: 'install'
 export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<number> {
   const args = parseArgs(argv);
   ctx.dryRun = !!args.flags['dry-run'];
+  const homeFlag = typeof args.flags.home === 'string' ? args.flags.home : undefined;
+  if (homeFlag) ctx = { ...ctx, fridayHome: path.resolve(ctx.cwd, homeFlag) };
   const out = ctx.out;
   if (args.flags.version || args.cmd === 'version') {
     out(version());
@@ -214,7 +220,10 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const { backup } = withBackup(ctx, cfg, 'install', adapters, () => {
         for (const a of adapters) {
           out(`${a.name}`);
+          // MCP first, so the rendered instructions already point at the MCP tools.
+          const mcp = args.flags['no-mcp'] ? undefined : registerMcp(ctx, cfg, a);
           for (const l of describeReport(ctx, installAdapter(ctx, cfg, a))) out(l);
+          for (const l of describeMcp(mcp)) out(l);
           if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
         }
       });
@@ -235,6 +244,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
           const touched = uninstallAdapter(ctx, cfg, a);
           cfg.harnesses = before;
           out(`${a.name}: ${touched.length ? touched.map((t) => pretty(t, ctx)).join(', ') : 'nothing to remove'}`);
+          for (const l of describeMcp(unregisterMcp(ctx, cfg, a))) out(l);
           if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
         }
       });
@@ -250,10 +260,14 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         return 0;
       }
       const installed = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
-      const { result, backup } = withBackup(ctx, cfg, 'sync', installed, () => syncAll(ctx, cfg));
-      for (const r of result) {
-        out(getAdapter(ctx, r.id).name);
-        for (const l of describeReport(ctx, r)) out(l);
+      const { result, backup } = withBackup(ctx, cfg, 'sync', installed, () =>
+        // MCP first: the instructions mention the MCP tools only once they're registered.
+        installed.map((a) => ({ mcp: registerMcp(ctx, cfg, a), reports: syncAll(ctx, { ...cfg, harnesses: [a.id] }) })),
+      );
+      for (const [i, r] of result.entries()) {
+        out(installed[i]!.name);
+        for (const rep of r.reports) for (const l of describeReport(ctx, rep)) out(l);
+        for (const l of describeMcp(r.mcp)) out(l);
       }
       if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this sync).`);
       if (cfg.git) gitCommit(ctx, 'friday: sync');
@@ -390,7 +404,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         out('Friday has nothing installed outside ' + pretty(ctx.fridayHome, ctx) + '.');
         return 0;
       }
-      for (const f of files) out(`${f.tool.padEnd(8)} ${f.kind.padEnd(13)} ${pretty(f.path, ctx)}`);
+      for (const f of files) out(`${f.tool.padEnd(8)} ${f.kind.padEnd(26)} ${pretty(f.path, ctx)}`);
       out(`\n\`friday uninstall --all\` removes all of these (shared files keep your own content).`);
       return 0;
     }
@@ -441,6 +455,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         const { result, backup } = withBackup(ctx, cfg, 'restore', tools, () => restoreBackup(ctx, set));
         if (!ctx.dryRun) {
           cfg.harnesses = [...set.harnesses];
+          if (set.mcp) cfg.mcp = { ...set.mcp };
           saveConfig(ctx, cfg);
           if (cfg.git) gitCommit(ctx, `friday: restore backup ${set.id}`);
         }
@@ -451,6 +466,13 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         return 0;
       }
       throw new FridayError('Usage: friday backup [list|create|restore [n|id]]');
+    }
+
+    case 'mcp': {
+      // Started by the tools themselves (registered at install). Speaks MCP on stdin/stdout.
+      loadConfig(ctx);
+      await serve({ ...ctx, out: (l) => process.stderr.write(l + '\n') }, run, version());
+      return 0;
     }
 
     case 'history': {

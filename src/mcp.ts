@@ -1,0 +1,138 @@
+import readline from 'node:readline';
+import { type Ctx, FridayError } from './context.js';
+
+/**
+ * `friday mcp`: a stdio MCP server (JSON-RPC 2.0, one message per line), zero dependencies.
+ *
+ * Why it exists next to the CLI: the tool starts an MCP server itself, not through the agent's
+ * sandboxed shell, so writes to ~/.friday don't hit the sandbox or a per-command approval prompt.
+ * The CLI stays the universal path because orgs can switch MCP off.
+ *
+ * Every tool call runs the same code as the CLI command, so results and side effects (journal,
+ * re-render every tool, git commit) are identical whichever way an agent reaches Friday.
+ */
+type Json = Record<string, unknown>;
+type RunCli = (argv: string[], ctx: Ctx) => Promise<number>;
+
+interface ToolDef {
+  name: string;
+  description: string;
+  inputSchema: Json;
+  argv: (args: Json) => string[];
+}
+
+const str = (v: unknown, name: string): string => {
+  if (typeof v !== 'string' || !v.trim()) throw new FridayError(`"${name}" is required.`);
+  if (v.trim() === '-') throw new FridayError(`"${name}" can't be just "-".`); // the CLI reads stdin for "-": that's the protocol stream here
+  return v;
+};
+
+export const TOOLS: ToolDef[] = [
+  {
+    name: 'recall',
+    description:
+      "Search the user's personal memory (profile, rules, curated memory, topics, saved conversations, notes from all their AI tools; falls back to local session transcripts). Use before answering about their past work, preferences or decisions. Pass 2-4 distinctive keywords.",
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'Keywords, not a sentence.' }, deep: { type: 'boolean', description: 'Also search local transcripts even when memory has a match.' } },
+      required: ['query'],
+    },
+    argv: (a) => ['recall', ...(a.deep === true ? ['--deep'] : []), '--', str(a.query, 'query')],
+  },
+  {
+    name: 'remember',
+    description:
+      "Save a durable fact, decision or open loop to the user's personal memory, shared with all their AI tools. One self-contained line. Friday records which tool and project it came from.",
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    argv: (a) => ['remember', '--', str(a.text, 'text')],
+  },
+  {
+    name: 'teach',
+    description:
+      'Teach a lasting preference, rule or fact that every AI tool the user works with should follow. Use when the user says "from now on", "always", "never". `as` picks the file; leave it out to route automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: { text: { type: 'string' }, as: { type: 'string', enum: ['user', 'rule', 'memory'] } },
+      required: ['text'],
+    },
+    argv: (a) => ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
+  },
+  {
+    name: 'save_conversation',
+    description:
+      "Save this session's conversation word for word to the user's memory: their messages and your replies as `## User` / `## Assistant` sections, in order, no summarising, no tool calls or tool output. Where earlier messages are no longer in your context verbatim, write [earlier messages not available verbatim].",
+    inputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string', description: 'Short topic.' }, conversation: { type: 'string', description: 'The verbatim markdown.' } },
+      required: ['conversation'],
+    },
+    argv: (a) => ['save-conversation', ...(typeof a.title === 'string' ? ['--title', a.title] : []), '--', str(a.conversation, 'conversation')],
+  },
+];
+
+export const PROTOCOL_VERSION = '2025-06-18';
+
+/** Handle one JSON-RPC message. Returns the response, or null for notifications. */
+export async function handleMessage(msg: Json, ctx: Ctx, runCli: RunCli, version: string): Promise<Json | null> {
+  const id = msg.id;
+  const isRequest = id !== undefined && id !== null;
+  const reply = (result: Json) => ({ jsonrpc: '2.0', id, result });
+  const fail = (code: number, message: string) => ({ jsonrpc: '2.0', id: isRequest ? id : null, error: { code, message } });
+  const params = (msg.params ?? {}) as Json;
+
+  switch (msg.method) {
+    case 'initialize':
+      return reply({
+        protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : PROTOCOL_VERSION,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'friday', version },
+        instructions: "The user's personal memory, shared across all their AI tools. recall before answering about their past work; remember decisions and open loops.",
+      });
+    case 'ping':
+      return reply({});
+    case 'tools/list':
+      return reply({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    case 'tools/call': {
+      const tool = TOOLS.find((t) => t.name === params.name);
+      if (!tool) return fail(-32602, `Unknown tool: ${String(params.name)}`);
+      const lines: string[] = [];
+      let isError = false;
+      try {
+        const argv = tool.argv((params.arguments ?? {}) as Json);
+        const code = await runCli(argv, { ...ctx, out: (l) => lines.push(l), interactive: false });
+        isError = code !== 0 && tool.name !== 'recall'; // recall exits 1 for "nothing found", which isn't an error
+      } catch (e) {
+        isError = true;
+        lines.push(e instanceof FridayError ? e.message : `friday failed: ${(e as Error).message}`);
+      }
+      return reply({ content: [{ type: 'text', text: lines.join('\n') || 'Done.' }], isError });
+    }
+    default:
+      if (!isRequest) return null; // notifications/initialized, notifications/cancelled, ...
+      return fail(-32601, `Method not found: ${String(msg.method)}`);
+  }
+}
+
+/** Serve over stdin/stdout until stdin closes. Logs go to stderr: stdout is the protocol. */
+export function serve(ctx: Ctx, runCli: RunCli, version: string): Promise<void> {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    let chain = Promise.resolve();
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      // One at a time, in order: memory writes must not interleave.
+      chain = chain.then(async () => {
+        let msg: Json;
+        try {
+          msg = JSON.parse(line) as Json;
+        } catch {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
+          return;
+        }
+        const res = await handleMessage(msg, ctx, runCli, version).catch((e: Error) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32603, message: e.message } }));
+        if (res) process.stdout.write(JSON.stringify(res) + '\n');
+      });
+    });
+    rl.on('close', () => void chain.then(resolve));
+  });
+}
