@@ -59,6 +59,17 @@ copilot instruction list; copilot skill list           # npm i @github/copilot
 devin rules list; devin rules show AGENTS; devin skills list   # curl -fsSL https://cli.devin.ai/install.sh | bash
 ```
 
+## Verifying transcript parsing on a real machine
+The cloud container that built `src/transcripts.ts` only had a Claude Code transcript. On a machine with real sessions, check each tool without touching your real `~/.friday`:
+```
+npm test && export FH=$(mktemp -d)
+FRIDAY_HOME=$FH node dist/src/cli.js init
+# pick a phrase you know you typed in that tool recently
+FRIDAY_HOME=$FH node dist/src/cli.js recall "<phrase>" --deep
+node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns(process.argv[1]))console.log(t.line,t.role,t.text.slice(0,100).replace(/\n/g," "))})' <transcript.jsonl>
+```
+Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/harnesses.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
+
 ## Current state and next steps
 Milestone 1 (core) is done, plus source auto-detection, the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation` and `friday files`. Open questions: does the Copilot desktop app read `~/.copilot/instructions`? Can one Devin session read another's history (would make Devin transcripts searchable)? Next, in order (details in `docs/decisions.md` → Roadmap):
 1. **Install backups**: snapshot every file `install`/`sync`/upgrade will touch, keep the last 5, `friday backup list|restore`.
