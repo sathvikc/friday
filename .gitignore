@@ -11,3 +11,6 @@ Thumbs.db
 # test homes and real-tool checks: never commit a real ~/.friday or transcripts
 .friday/
 *.jsonl
+
+# local-only handoff notes, never pushed
+PENDING.md
