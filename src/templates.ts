@@ -68,6 +68,7 @@ export const HOME_FILES: Record<string, string> = {
 
   '.gitignore': `backups/
 sessions/
+.pending-sync
 *.friday-tmp-*
 `,
 };
@@ -127,8 +128,9 @@ Run these in the terminal:
 - When a durable fact, decision or open loop comes up (don't wait to be asked): \`{{cmd}} remember "<one self-contained line>"\`
 - When the user teaches a preference or rule ("from now on", "always", "never"): \`{{cmd}} teach "<text>"\`
 - When asked to forget something: \`{{cmd}} forget "<keywords>"\`, show the matches, then rerun with \`--yes\`.
+- When asked to save or log this conversation: write it out word for word and pipe it to \`{{cmd}} save-conversation --title "<topic>" -\`.
 {{#if caps.skills}}
-Skills \`friday-recall\`, \`friday-remember\` and \`friday-teach\` walk through these.
+Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-save-conversation\` walk through these.
 {{/if}}
 
 A project's own instructions win on code conventions. These win on how to work with the user. Memory is personal: keep it out of project files, commits and PRs.
@@ -178,5 +180,34 @@ Pick the right kind:
   The new skill is installed into every tool.
 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently.
+`,
+
+  'friday-save-conversation': `---
+name: friday-save-conversation
+description: Save this session's conversation word for word (the user's messages and your replies, without tool calls) to the user's Friday memory, so their other AI tools can find it later. Use when the user says "save this conversation", "log this chat" or "keep a transcript", or wants a session kept before it ends.
+---
+# Save the conversation with Friday
+
+1. Write the conversation out in order, as markdown:
+
+   ## User
+   <their message, exactly as they wrote it>
+
+   ## Assistant
+   <your reply, exactly as you wrote it>
+
+2. Verbatim means verbatim: don't summarise, reword, shorten or fix typos. Keep code blocks as they were.
+3. Leave out tool calls, tool results, file contents and terminal output you saw, and your private reasoning. Skip a turn that was only tool calls.
+4. If part of the session is no longer in your context word for word (it was compacted or summarised), write \`[earlier messages not available verbatim]\` there. Never reconstruct it.
+5. Save it with a short title. On macOS or Linux:
+
+   \`\`\`
+   {{cmd}} save-conversation --title "<what it was about>" - <<'FRIDAY_EOF'
+   <the conversation>
+   FRIDAY_EOF
+   \`\`\`
+
+   On Windows, or if that fails: write it to a temporary file, run \`{{cmd}} save-conversation --title "<title>" --file <path>\`, then delete the file.
+6. Tell the user the path Friday printed.
 `,
 };

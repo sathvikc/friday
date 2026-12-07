@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, pretty } from './context.js';
 
+/** Write refused by the OS or a tool's sandbox (Codex: EROFS; macOS seatbelt: EPERM; plain permissions: EACCES). */
+export function isWriteDenied(e: unknown): e is NodeJS.ErrnoException {
+  const code = (e as NodeJS.ErrnoException)?.code;
+  return code === 'EROFS' || code === 'EACCES' || code === 'EPERM';
+}
+
 export function readText(p: string): string | null {
   try {
     return fs.readFileSync(p, 'utf8');
