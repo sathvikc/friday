@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import { type Config, saveConfig } from './config.js';
@@ -16,20 +15,10 @@ export interface InstallReport {
   id: string;
   target: string;
   changed: boolean;
-  backup?: string;
   skillsDir?: string;
   skills: string[];
   skippedSkills: string[];
   sandbox?: { file: string; status: 'added' | 'present' | 'profile-mode' | 'manual'; snippet?: string };
-}
-
-function backup(ctx: Ctx, adapter: AdapterSpec, file: string): string | undefined {
-  if (ctx.dryRun) return undefined;
-  const stamp = ctx.now().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(ctx.fridayHome, 'backups', `${adapter.id}-${path.basename(file)}-${stamp}`);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(file, dest);
-  return dest;
 }
 
 function walk(dir: string, rel = ''): string[] {
@@ -78,18 +67,9 @@ export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Ins
   const target = instructionTarget(ctx, adapter);
   const body = renderInstructions(ctx, cfg, adapter);
   const existing = readText(target);
-  let next: string;
-  let bak: string | undefined;
-
-  if (adapter.instructions.mode === 'file') {
-    next = fileModeContent(adapter, body);
-    if (existing !== null && !hasBlock(existing)) bak = backup(ctx, adapter, target);
-  } else {
-    next = upsertBlock(existing, body);
-    if (existing !== null && existing.trim() !== '' && !hasBlock(existing)) bak = backup(ctx, adapter, target);
-  }
+  const next = adapter.instructions.mode === 'file' ? fileModeContent(adapter, body) : upsertBlock(existing, body);
   const changed = writeText(ctx, target, next);
-  return { id: adapter.id, target, changed, backup: bak, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter) };
+  return { id: adapter.id, target, changed, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter) };
 }
 
 /** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
@@ -98,10 +78,7 @@ function allowSandboxWrites(ctx: Ctx, adapter: AdapterSpec): InstallReport['sand
   const file = resolvePath(adapter.sandbox.config, ctx);
   const existing = readText(file);
   const edit = ensureWritableRoot(existing ?? '', ctx.fridayHome);
-  if (edit.status === 'added') {
-    if (existing !== null && existing.trim() !== '') backup(ctx, adapter, file);
-    writeText(ctx, file, edit.text);
-  }
+  if (edit.status === 'added') writeText(ctx, file, edit.text);
   const snippet =
     edit.status === 'profile-mode'
       ? profileSnippet(ctx.fridayHome)
@@ -211,7 +188,6 @@ export function pendingSync(ctx: Ctx): string[] {
 
 export function describeReport(ctx: Ctx, r: InstallReport): string[] {
   const lines = [`  ${r.changed ? 'wrote' : 'up to date'}  ${pretty(r.target, ctx)}`];
-  if (r.backup) lines.push(`  backup     ${pretty(r.backup, ctx)}`);
   if (r.skillsDir) lines.push(`  skills     ${pretty(r.skillsDir, ctx)}: ${r.skills.join(', ') || '(none)'}`);
   for (const s of r.skippedSkills) lines.push(`  ! skipped skill "${s}": a skill with that name already exists and isn't Friday's`);
   if (r.sandbox?.status === 'added') lines.push(`  sandbox    ${pretty(r.sandbox.file, ctx)}: ${pretty(ctx.fridayHome, ctx)} is now writable from the sandbox`);

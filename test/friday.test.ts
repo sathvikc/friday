@@ -539,3 +539,55 @@ test('files: lists everything Friday wrote outside ~/.friday', async () => {
   assert.ok(lines[0]!.startsWith('Friday has nothing installed'), lines.join('\n'));
   assert.equal(fs.existsSync(path.join(home, '.codex/config.toml')), false);
 });
+
+test('backups: install is snapshotted, restore puts every file back, restore is undoable', async () => {
+  const { ctx, read, home, lines } = sandbox();
+  fs.mkdirSync(path.join(home, '.config/devin'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.config/devin/AGENTS.md'), '# Mine\n');
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.codex/config.toml'), 'model = "o3"\n');
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', 'codex');
+  assert.ok(lines.some((l) => /^Backup \d{8}-\d{6}-01-install /.test(l)));
+  const installed = read('.config/devin/AGENTS.md');
+
+  lines.length = 0;
+  await cli(ctx, 'sync');
+  assert.ok(!lines.some((l) => l.startsWith('Backup')), 'nothing changed, so no backup set');
+
+  await cli(ctx, 'backup', 'restore');
+  assert.equal(read('.config/devin/AGENTS.md'), '# Mine\n');
+  assert.equal(read('.codex/config.toml'), 'model = "o3"\n');
+  assert.equal(read('.codex/AGENTS.md'), null, 'files that did not exist before are removed');
+  assert.equal(fs.existsSync(path.join(home, '.agents/skills/friday-recall')), false);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, []);
+  assert.ok(read('.friday/IDENTITY.md'), 'memory is untouched');
+
+  lines.length = 0;
+  await cli(ctx, 'backup', 'list');
+  assert.ok(lines[0]!.includes('restore') && lines[1]!.includes('install'), lines.join('\n'));
+  await cli(ctx, 'backup', 'restore', '1');
+  assert.equal(read('.config/devin/AGENTS.md'), installed, 'undo the restore');
+  assert.ok(fs.existsSync(path.join(home, '.agents/skills/friday-recall')));
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'codex']);
+});
+
+test('backups: uninstall can be restored; only the newest backups.keep sets are kept', async () => {
+  const { ctx, read, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const cfgFile = path.join(home, '.friday/friday.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')), backups: { keep: 2 } }));
+  await cli(ctx, 'install', 'copilot');
+  await cli(ctx, 'uninstall', 'copilot');
+  assert.equal(read('.copilot/instructions/friday.instructions.md'), null);
+  await cli(ctx, 'backup', 'restore');
+  assert.ok(read('.copilot/instructions/friday.instructions.md')!.includes('friday:start'));
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['copilot']);
+  await cli(ctx, 'backup', 'create');
+  lines.length = 0;
+  await cli(ctx, 'backup', 'list');
+  const sets = lines.filter((l) => /^\s*\d+ {2}\d{8}/.test(l));
+  assert.equal(sets.length, 2, lines.join('\n'));
+  assert.ok(sets[0]!.includes('manual') && sets[1]!.includes('restore'));
+  await assert.rejects(cli(ctx, 'backup', 'restore', '9'), /No backup "9"/);
+});
