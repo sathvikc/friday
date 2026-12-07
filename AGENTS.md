@@ -33,6 +33,8 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/memory.ts` | remember / recall / teach / forget / save-conversation, journal, caps, routing, `friday-` skill prefix. |
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
+| `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |
+| `src/mcp-register.ts` | Registers/removes the server via each tool's CLI (`AdapterSpec.mcp`), records it in `friday.json`. |
 | `src/backup.ts` | Backup sets around install/uninstall/sync/restore: snapshot, drop if unchanged, keep last N, restore. |
 | `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
 | `src/codex-sandbox.ts` | Adds/removes `~/.friday` in Codex's `[sandbox_workspace_write].writable_roots`; snippet for permission profiles. |
@@ -73,8 +75,7 @@ node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns
 Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/harnesses.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
 
 ## Current state and next steps
-Milestone 1 (core) is done, plus source auto-detection, install backups, the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation` and `friday files`. Open questions: does the Copilot desktop app read `~/.copilot/instructions`? Can one Devin session read another's history (would make Devin transcripts searchable)? Next, in order (details in `docs/decisions.md` → Roadmap):
-1. **MCP server** (`friday mcp`), registered via each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`, `claude mcp add --scope user`).
-2. **Hooks**: session-start inject of `inbox/agent.md`; session-end capture. Codex needs one-time trust in `/hooks`.
-3. **Daemon**: mine transcripts, distill with the tool's own headless mode, journal, inbox, digest. Exclude Friday's own runs (`--ephemeral`, `FRIDAY_INTERNAL=1`).
-4. `friday reflect`, interactive `teach`, `import --from openclaw|hermes`, `friday test`, permission allowlisting of the `friday` command per tool.
+Milestone 1 (core) is done, plus source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation` and `friday files`. Open questions: does the Copilot desktop app read `~/.copilot/instructions`? Can one Devin session read another's history (would make Devin transcripts searchable)? Next, in order (details in `docs/decisions.md` → Roadmap):
+1. **Hooks**: session-start inject of `inbox/agent.md`; session-end capture. Codex needs one-time trust in `/hooks`.
+2. **Daemon**: mine transcripts, distill with the tool's own headless mode, journal, inbox, digest. Exclude Friday's own runs (`--ephemeral`, `FRIDAY_INTERNAL=1`).
+3. `friday reflect`, interactive `teach`, `import --from openclaw|hermes`, `friday test`, permission allowlisting of the `friday` command per tool.

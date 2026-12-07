@@ -54,6 +54,13 @@ export interface AdapterSpec {
    * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively).
    */
   transcripts?: { dir: PathSpec; match: string };
+  /**
+   * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
+   * `{name}` becomes the server name ("friday"), `{command}` expands to the server command and its
+   * arguments. `config` is the file the tool's CLI writes (snapshotted by backups unless
+   * `backup: false`, for files that also hold unrelated live state, like ~/.claude.json).
+   */
+  mcp?: { add: string[]; remove: string[]; config: PathSpec; backup?: boolean };
   sandbox?: { format: 'codex-toml'; config: PathSpec };
   capabilities: Capabilities;
   /** Extra lines appended to this tool's rendered instructions. */

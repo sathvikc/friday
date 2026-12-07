@@ -200,7 +200,8 @@ export function describeReport(ctx: Ctx, r: InstallReport): string[] {
 
 export interface FootprintEntry {
   tool: string;
-  kind: 'instructions' | 'managed block' | 'skill' | 'sandbox root';
+  /** instructions, managed block, skill, sandbox root, mcp server (joined with " + " when one file holds several). */
+  kind: string;
   path: string;
 }
 
@@ -208,11 +209,15 @@ export interface FootprintEntry {
  * Everything Friday has written outside ~/.friday, found by its markers rather than by config, so
  * leftovers from a tool that's no longer in friday.json still show up.
  */
-export function footprint(ctx: Ctx, _cfg: Config): FootprintEntry[] {
+export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
   const seen = new Set<string>();
   const out: FootprintEntry[] = [];
   const add = (e: FootprintEntry) => {
-    if (seen.has(e.path)) return;
+    const same = out.find((x) => x.path === e.path);
+    if (same) {
+      if (!same.kind.split(' + ').includes(e.kind)) same.kind += ` + ${e.kind}`;
+      return;
+    }
     seen.add(e.path);
     out.push(e);
   };
@@ -229,6 +234,8 @@ export function footprint(ctx: Ctx, _cfg: Config): FootprintEntry[] {
       const text = readText(file);
       if (text !== null && removeWritableRoot(text, ctx.fridayHome) !== text) add({ tool: a.id, kind: 'sandbox root', path: file });
     }
+    // Registered through the tool's CLI as "friday"; the file is the tool's, shared with its other servers.
+    if (a.mcp && cfg.mcp?.[a.id]) add({ tool: a.id, kind: 'mcp server', path: resolvePath(a.mcp.config, ctx) });
   }
   return out;
 }

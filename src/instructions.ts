@@ -31,6 +31,7 @@ export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec):
     name: identityName(ctx),
     harness: { id: adapter.id, name: adapter.name },
     caps: adapter.capabilities,
+    mcp: !!cfg.mcp?.[adapter.id],
     cmd: resolveCommand(ctx, cfg),
     home: homeLabel(ctx),
     identity: readCurated(ctx, 'identity').replace(/^\s*-?\s*Name:.*$/im, '').trim(),

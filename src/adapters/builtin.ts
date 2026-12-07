@@ -22,6 +22,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       path: { default: '~/.config/devin/AGENTS.md', win32: '${APPDATA:-~/AppData/Roaming}/devin/AGENTS.md' },
     },
     skills: { dir: '~/.agents/skills' },
+    // devin 3000.16.16: `devin mcp add <NAME> -- <COMMAND> [ARGS...]`, `-s user` → ~/.config/devin/mcp_config.json
+    mcp: {
+      add: ['devin', 'mcp', 'add', '-s', 'user', '{name}', '--', '{command}'],
+      remove: ['devin', 'mcp', 'remove', '-s', 'user', '{name}'],
+      config: { default: '~/.config/devin/mcp_config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/mcp_config.json' },
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: false },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -60,6 +66,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     skills: { dir: '~/.agents/skills' },
     transcripts: { dir: '${COPILOT_HOME:-~/.copilot}/session-state', match: '^events\\.jsonl$' },
+    // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
+    mcp: {
+      add: ['copilot', 'mcp', 'add', '{name}', '--', '{command}'],
+      remove: ['copilot', 'mcp', 'remove', '{name}'],
+      config: '${COPILOT_HOME:-~/.copilot}/mcp-config.json',
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Copilot already has a large system prompt and its own memory; keep the overlay short and about the overlap.
     overlay: [
@@ -96,6 +108,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     skills: { dir: '~/.agents/skills' },
     // workspace-write sandbox: everything outside the workspace is read-only, ~/.friday included.
     transcripts: { dir: '${CODEX_HOME:-~/.codex}/sessions', match: '^rollout-.*\\.jsonl$' },
+    // codex 0.174: `codex mcp add <NAME> -- <COMMAND>...` → [mcp_servers.<NAME>] in config.toml
+    mcp: {
+      add: ['codex', 'mcp', 'add', '{name}', '--', '{command}'],
+      remove: ['codex', 'mcp', 'remove', '{name}'],
+      config: '${CODEX_HOME:-~/.codex}/config.toml',
+    },
     sandbox: { format: 'codex-toml', config: '${CODEX_HOME:-~/.codex}/config.toml' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
@@ -127,6 +145,14 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     skills: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/skills' },
     transcripts: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects', match: '\\.jsonl$' },
+    // claude 2.1: `claude mcp add --scope user <name> -- <command> [args...]` → ~/.claude.json, which also
+    // holds live per-project state, so it's never restored from a backup.
+    mcp: {
+      add: ['claude', 'mcp', 'add', '--scope', 'user', '{name}', '--', '{command}'],
+      remove: ['claude', 'mcp', 'remove', '--scope', 'user', '{name}'],
+      config: '${CLAUDE_CONFIG_DIR:-~}/.claude.json',
+      backup: false,
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     overlay: "- Claude Code's auto memory is per-project and only Claude sees it. Also save anything the user would want in their other tools with `remember`.",
     sources: ['https://code.claude.com/docs/en/memory', 'https://code.claude.com/docs/en/skills'],

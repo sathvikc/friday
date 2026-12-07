@@ -16,6 +16,8 @@ export interface Config {
   git: boolean;
   /** Backup sets of files outside ~/.friday, taken before install, uninstall, sync and restore. */
   backups: { keep: number };
+  /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
+  mcp?: Record<string, string[]>;
 }
 
 export const DEFAULT_CONFIG: Config = {
