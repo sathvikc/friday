@@ -36,6 +36,12 @@ export interface AdapterSpec {
     frontmatter?: string;
     /** Warn in `doctor` when the rendered file exceeds this many bytes. */
     maxBytes?: number;
+    /**
+     * The tool resolves file imports itself (Claude Code: `@path`). Memory files are then imported
+     * live instead of inlined, so hand edits in ~/.friday apply without `friday sync`.
+     * `{path}` is replaced with each file's path.
+     */
+    imports?: { syntax: string };
   };
   skills?: { dir: PathSpec };
   capabilities: Capabilities;

@@ -1,0 +1,44 @@
+# Decisions
+
+Why Friday is shaped the way it is. Newest first within each section. Add an entry when you make a call someone might otherwise undo.
+
+## Product
+
+- **Wedge: personal AI on tools the company already approved.** OpenClaw, Hermes and similar can't be installed at most companies. Devin, Copilot, Codex and Claude Code can. Friday adds no runtime, API keys or vendor: markdown plus a small CLI.
+- **Tool priority: Devin, then Copilot (VS Code, CLI, app), then Codex, then Claude Code.** Install order and wording effort follow it.
+- **One adapter for all of Copilot.** VS Code agent mode, Copilot CLI and the GitHub Copilot desktop app share the Copilot runtime, the subscription, `~/.copilot` and skills. The app also has its own "App instructions" field, which Friday can't write.
+- **Mac and Windows are first-class.** Paths are per-OS where tools differ; CI runs on all three OSes.
+- **Don't duplicate what tools already do.** No secret scanner, no safety or permission rules, no generic coding advice. Every tool already has these, and repeating them costs tokens and causes conflicts. Friday adds identity, memory and continuity only.
+
+## Memory model
+
+- **Files follow the OpenClaw/Hermes convention**: SOUL, IDENTITY, USER, MEMORY, HEARTBEAT, a daily journal. This makes `import --from openclaw|hermes` trivial and familiar. OpenClaw's `AGENTS.md` is `RULES.md` here, because `AGENTS.md` means project instructions to every coding tool.
+- **Small always-loaded files, enforced with caps** (Hermes-style). Curation keeps memory useful; bloat kills it. `teach` refuses to exceed a cap without `--force`; `doctor` reports usage.
+- **Journal is append-only; curated files have one writer.** Agents and the CLI append to `journal/` (and later `inbox/`); only `teach`, `forget` and (later) `reflect` edit curated files. Concurrent writers would corrupt them.
+- **Terminal commands are the universal write path.** MCP can be disabled by org policy (Copilot and VS Code have switches for that). Every agent can run a shell command. MCP is an add-on, not the foundation.
+- **Passive capture beats asking agents to remember.** The daemon (later) mines local transcripts; `remember` and the skills are the high-signal fast path.
+- **Recent journal entries are inlined** (last 3 days, about 1,500 chars), so a note saved in Devin shows up in Codex's next session without a `recall`. `teach` entries are excluded because they're already in USER/RULES.
+- **Every change re-renders every installed tool**, and `~/.friday` is a git repo with auto-commit, `history` and `undo`.
+- **No redaction before distillation.** The model that produced a transcript already saw it, and the same tool distills it.
+
+## Rendering and installation
+
+- **Inline content, except where the tool can import.** Agents skip "go read this file" instructions. Only Claude Code resolves `@imports`, so it imports `~/.friday/*.md` live; the others get content rendered in and re-rendered on every change.
+- **Persona wording is layered, never "You are X".** Each tool's system prompt already asserts an identity (Devin's literally starts "You are Devin…"). See `docs/prompting.md`.
+- **Global and user-level locations only.** Never repo files: personal memory would be committed.
+- **Own file where the tool reads a folder** (Copilot `instructions/`, Claude `rules/`); a **managed block** where it reads one file (Devin and Codex `AGENTS.md`). Blocks are prepended (identity first), replaced in place, removed cleanly, and the file is backed up the first time.
+- **Codex `AGENTS.override.md`:** Codex reads only the override when it exists and isn't empty, so Friday writes there in that case.
+- **Shared skills folder.** Devin, Copilot and Codex all read `~/.agents/skills`; installing per tool would show duplicates (Devin also imports `~/.copilot/skills` and `~/.codex/skills`). Claude Code uses `~/.claude/skills`.
+- **Claude Code goes into `~/.claude/rules/`, not `CLAUDE.md`.** Devin reads `~/.claude/CLAUDE.md` as a global rule and would load Friday twice; it doesn't read `rules/` (verified with `devin rules list`).
+- **Adapters are pure data**, built-in or `~/.friday/adapters/*.json`. A tool moving its config is a JSON edit, not a release.
+- **The template is built in; `template --eject` makes it the user's.** Copying it at `init` would freeze users on old wording forever.
+- **`install` asks** which tools to combine (found ones pre-selected). `--yes` takes every found tool; naming tools skips the picker.
+- **Zero runtime dependencies**, so it's easy to approve at work.
+
+## Roadmap (agreed, not built)
+
+1. **Install backups with restore.** Before `install`, `sync` or an upgrade touches files spread across the machine, snapshot all of them into one backup set. Keep the last 5 sets. `friday backup list|restore [id]`. Goal: users upgrade with confidence.
+2. **MCP server** registered through each tool's own CLI.
+3. **Hooks**: session start injects `inbox/agent.md`; session end captures. Codex requires one-time trust.
+4. **Background daemon** (24/7 feel): watch each tool's transcripts; process sessions only when they're inactive (native signal, idle timeout as fallback); distill with the user's chosen tool in headless mode; write journal, `inbox/agent.md` (handoffs) and `inbox/user.md` (digest). Exclude Friday's own runs (feedback loop) and strip injected memory before distilling (echo).
+5. `reflect` (journal → curated memory), interactive `teach`, `import --from openclaw|hermes`, `friday test` (headless smoke test per tool), allowlisting the `friday` command in each tool's permissions.

@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 
 /** Everything that touches the outside world goes through Ctx, so tests can run against a fake home. */
 export interface Ctx {
@@ -10,6 +11,9 @@ export interface Ctx {
   dryRun: boolean;
   out: (line: string) => void;
   now: () => Date;
+  /** True when a person is at the terminal (enables pickers and prompts). */
+  interactive: boolean;
+  prompt: (question: string) => Promise<string>;
 }
 
 export function createCtx(over: Partial<Ctx> = {}): Ctx {
@@ -25,6 +29,8 @@ export function createCtx(over: Partial<Ctx> = {}): Ctx {
     dryRun: over.dryRun ?? false,
     out: over.out ?? ((line) => process.stdout.write(line + '\n')),
     now: over.now ?? (() => new Date()),
+    interactive: over.interactive ?? (!!process.stdin.isTTY && !!process.stdout.isTTY),
+    prompt: over.prompt ?? askTerminal,
   };
 }
 
@@ -61,5 +67,14 @@ export class FridayError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'FridayError';
+  }
+}
+
+async function askTerminal(question: string): Promise<string> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
   }
 }

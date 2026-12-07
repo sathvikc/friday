@@ -1,0 +1,64 @@
+# AGENTS.md: working on Friday
+
+Friday turns the AI coding tools a company already approves (Devin, GitHub Copilot, Codex, Claude Code) into **one personal AI**: one soul, one memory, one set of skills, kept in `~/.friday` and rendered into each tool's global config. This file is the handoff for any agent or person picking up the work. Read it fully before changing anything.
+
+## Read first
+- `README.md`: what users see, commands, layout, roadmap.
+- `docs/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
+- `docs/harnesses.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
+- `docs/prompting.md`: how instructions are worded per tool, and why.
+
+## Commands
+```
+npm install
+npm test             # tsc build + node:test (22 tests) against throwaway homes
+npm run build        # dist/src/cli.js is the bin
+node dist/src/cli.js <cmd>   # run locally; use HOME=/some/tmp to avoid touching your real config
+```
+Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
+
+## Code map
+| File | Owns |
+|---|---|
+| `src/cli.ts` | Arg parsing, commands, install picker. `run(argv, ctx)` is the testable entry point. |
+| `src/context.ts` | `Ctx`: home, env, platform, dry-run, output, clock, prompt. **All I/O goes through it**, so tests run against fake homes and fake platforms. `resolvePath` handles `~`, `${VAR:-default}` and per-OS `PathSpec`. |
+| `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude). |
+| `src/adapters/types.ts` | `AdapterSpec`, the contract for built-in and user JSON adapters. |
+| `src/adapters/registry.ts` | Loads built-ins + `~/.friday/adapters/*.json`, detection. |
+| `src/instructions.ts` | Renders what a tool receives: template + memory files + overlay, inline or `@import`. |
+| `src/templates.ts` | `BASE_TEMPLATE`, files created by `init`, built-in skills. |
+| `src/install.ts` | Writes instructions (managed block or own file), backups, skills, uninstall, sync. |
+| `src/block.ts` | `<!-- friday:start -->…<!-- friday:end -->` upsert and remove. |
+| `src/memory.ts` | remember / recall / teach / forget, journal, caps, routing. |
+| `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
+| `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
+| `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
+
+## Rules for changes
+- **Zero runtime dependencies.** Enterprise reviewers read `package.json`. Dev deps only (`typescript`, `@types/node`).
+- **Never write project or repo files** (`.github/copilot-instructions.md`, a repo's `AGENTS.md`, `CLAUDE.md`). Friday is personal; only global and user-level locations.
+- **Never clobber user content.** Shared files get a managed block (prepended, replaced in place, removed cleanly, backed up first). Prefer a file Friday owns when the tool reads a folder. Skills Friday didn't install are never overwritten (`.friday-managed` marker).
+- **Adapters are data.** A new tool, or a tool that moved its config, should need only an `AdapterSpec`, built-in or user JSON. If you need code for a tool, add a capability to the spec, not an `if (id === 'x')`.
+- **Verify tool facts** against official docs or the shipped CLI and record them in `docs/harnesses.md` with the source. Several things in this space change monthly.
+- **Wording follows `docs/prompting.md`**: no "You are X" (every tool's system prompt already says who it is), inline for tools that can't import, no instructions about plans, preambles or status updates.
+- **Don't duplicate what tools already do** (security rules, permission prompts, secret scanning, generic coding advice). Friday adds identity, memory and continuity only.
+- **Mac and Windows matter.** Every path goes through `resolvePath` with per-OS variants where tools differ (Devin uses `%APPDATA%` on Windows). Add a test with `platform: 'win32'` when you add a path.
+- Every behaviour change gets a test in `test/friday.test.ts` (sandboxed `Ctx`, `interactive: false`, fixed clock).
+- **Commits:** imperative subject, body explains why. Don't commit `dist/` or `node_modules/`.
+
+## Testing against real tools
+Real CLIs verified in this repo's history: Copilot CLI 1.0.121 (`copilot instruction list`, `copilot skill list`) and Devin 3000.16.16 (`devin rules list|show`, `devin skills list|paths`), both against a throwaway `HOME`. Neither needs a login for these commands. Codex 0.174 was checked via `--help` only. Repeat these when touching adapters:
+```
+export HOME=$(mktemp -d)
+node dist/src/cli.js init && node dist/src/cli.js install --yes
+copilot instruction list; copilot skill list           # npm i @github/copilot
+devin rules list; devin rules show AGENTS; devin skills list   # curl -fsSL https://cli.devin.ai/install.sh | bash
+```
+
+## Current state and next steps
+Milestone 1 (core) is done. Next, in order (details in `docs/decisions.md` → Roadmap):
+1. **Install backups**: snapshot every file `install`/`sync`/upgrade will touch, keep the last 5, `friday backup list|restore`.
+2. **MCP server** (`friday mcp`), registered via each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`, `claude mcp add --scope user`).
+3. **Hooks**: session-start inject of `inbox/agent.md`; session-end capture. Codex needs one-time trust in `/hooks`.
+4. **Daemon**: mine transcripts, distill with the tool's own headless mode, journal, inbox, digest. Exclude Friday's own runs (`--ephemeral`, `FRIDAY_INTERNAL=1`).
+5. `friday reflect`, interactive `teach`, `import --from openclaw|hermes`, `friday test`, permission allowlisting of the `friday` command per tool.

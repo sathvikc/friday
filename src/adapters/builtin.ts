@@ -2,7 +2,8 @@ import type { AdapterSpec } from './types.js';
 
 /**
  * Built-in adapters, in priority order: Devin, Copilot, Codex, then Claude Code.
- * Every path below was checked against official docs or the shipped CLI (see docs/harnesses.md).
+ * Every path was checked against official docs and the shipped CLIs (see docs/harnesses.md);
+ * the per-tool overlays follow docs/prompting.md.
  *
  * Shared skills: Devin, Copilot and Codex all read ~/.agents/skills, so Friday installs skills there
  * once instead of copying them into three tool-specific folders (which would show up as duplicates).
@@ -10,35 +11,45 @@ import type { AdapterSpec } from './types.js';
 export const BUILTIN_ADAPTERS: AdapterSpec[] = [
   {
     id: 'devin',
-    name: 'Devin (CLI + Devin Local)',
+    name: 'Devin',
     priority: 10,
     detect: {
-      paths: [{ default: '~/.config/devin', win32: '${APPDATA}/devin' }],
+      paths: [{ default: '~/.config/devin', win32: '${APPDATA:-~/AppData/Roaming}/devin' }, '~/.local/share/devin'],
       bins: ['devin'],
     },
     instructions: {
       mode: 'block',
-      path: { default: '~/.config/devin/AGENTS.md', win32: '${APPDATA}/devin/AGENTS.md' },
+      path: { default: '~/.config/devin/AGENTS.md', win32: '${APPDATA:-~/AppData/Roaming}/devin/AGENTS.md' },
     },
     skills: { dir: '~/.agents/skills' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
+    // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
+    // cross-session memory, so Devin gets explicit, imperative triggers.
+    overlay: [
+      '- Apply the Soul and Rules above to every reply (summaries, questions, plans), not only to code.',
+      '- You start every session with no memory of earlier ones. When a task touches earlier work, run `recall` first. Before you finish, `remember` decisions made and anything left open.',
+      '- When a skill fits (the `/friday-*` skills or ones the user taught), use it instead of improvising.',
+    ].join('\n'),
     sources: [
       'https://docs.devin.ai/cli/extensibility/rules.md',
       'https://docs.devin.ai/cli/extensibility/skills/overview.md',
-      'https://docs.devin.ai/cli/extensibility/mcp/configuration.md',
-      'https://docs.devin.ai/cli/extensibility/hooks/overview.md',
+      'devin 3000.16.16: `devin rules list` shows the global AGENTS.md as always-on; `devin skills list` shows ~/.agents/skills',
     ],
     notes: [
-      'Devin also reads ~/.claude/CLAUDE.md as a global rule. Friday writes Claude Code memory to ~/.claude/rules/friday.md instead, so Devin never loads it twice.',
-      'Devin also reads ~/.copilot/skills and ~/.codex/skills. Keep skills in ~/.agents/skills only to avoid duplicates.',
+      'Same config for Devin CLI and Devin Local (desktop).',
+      'Devin also reads ~/.claude/CLAUDE.md, but not ~/.claude/rules, so the Claude Code adapter never loads twice here.',
     ],
   },
   {
     id: 'copilot',
-    name: 'GitHub Copilot (VS Code + Copilot CLI)',
+    name: 'GitHub Copilot',
     priority: 20,
     detect: {
-      paths: ['${COPILOT_HOME:-~/.copilot}'],
+      paths: [
+        '${COPILOT_HOME:-~/.copilot}',
+        { default: '~/.config/Code/User', darwin: '~/Library/Application Support/Code/User', win32: '${APPDATA:-~/AppData/Roaming}/Code/User' },
+        { default: '~/.config/Code - Insiders/User', darwin: '~/Library/Application Support/Code - Insiders/User', win32: '${APPDATA:-~/AppData/Roaming}/Code - Insiders/User' },
+      ],
       bins: ['copilot', 'code', 'code-insiders'],
     },
     instructions: {
@@ -48,19 +59,26 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     skills: { dir: '~/.agents/skills' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
+    // Copilot already has a large system prompt and its own memory; keep the overlay short and about the overlap.
+    overlay: [
+      "- Copilot's own memory stays inside Copilot. Also save anything the user would want in their other tools with `remember`.",
+      "- In a cloud or remote session where the memory commands aren't available, skip them silently.",
+    ].join('\n'),
     sources: [
       'copilot help config (Copilot CLI 1.0.121): "copilot-instructions.md and instructions/*.instructions.md: personal custom instructions"',
       'copilot skill --help: "Personal ~/.copilot/skills/ or ~/.agents/skills/"',
       'https://github.com/microsoft/vscode-docs/blob/main/docs/agents/reference/custom-instructions-reference.md',
+      'https://docs.github.com/en/copilot/concepts/copilot-surfaces/github-copilot-app',
     ],
     notes: [
-      'VS Code agent mode and Copilot CLI share the Copilot runtime and ~/.copilot, so one adapter covers both.',
+      'One adapter covers VS Code agent mode, Copilot CLI and the GitHub Copilot app: they share the Copilot runtime and ~/.copilot.',
+      'The Copilot app also has its own "App instructions" field in its settings. Leave it empty or keep it short so it does not repeat Friday.',
       'Friday never writes .github/copilot-instructions.md: that file lives in the repo and would be committed.',
     ],
   },
   {
     id: 'codex',
-    name: 'OpenAI Codex (CLI + IDE)',
+    name: 'Codex',
     priority: 30,
     detect: {
       paths: ['${CODEX_HOME:-~/.codex}'],
@@ -75,10 +93,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     skills: { dir: '~/.agents/skills' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
+    // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
+    // Codex also has its own personality setting, so the Soul is scoped to tone.
+    overlay: "- The Soul shapes your tone with the user. Keep Codex's own working style for how you run tasks.",
     sources: [
       'https://learn.chatgpt.com/docs/agent-configuration/agents-md.md',
       'https://learn.chatgpt.com/docs/build-skills.md ($HOME/.agents/skills)',
-      'https://learn.chatgpt.com/docs/hooks.md',
+      'https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide.md',
     ],
     notes: ['Codex caps combined AGENTS.md content at 32 KiB (project_doc_max_bytes), global file included.'],
   },
@@ -93,10 +114,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     instructions: {
       mode: 'file',
       path: '${CLAUDE_CONFIG_DIR:-~/.claude}/rules/friday.md',
+      // Claude Code resolves @imports in user memory without prompting, so memory files load live.
+      imports: { syntax: '@{path}' },
     },
     skills: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/skills' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
+    overlay: "- Claude Code's auto memory is per-project and only Claude sees it. Also save anything the user would want in their other tools with `remember`.",
     sources: ['https://code.claude.com/docs/en/memory', 'https://code.claude.com/docs/en/skills'],
-    notes: ['Uses ~/.claude/rules/ so your ~/.claude/CLAUDE.md stays untouched.'],
+    notes: ['Uses ~/.claude/rules/ so your ~/.claude/CLAUDE.md stays untouched, and imports ~/.friday files live.'],
   },
 ];

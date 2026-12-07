@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { type Ctx, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { exists, findBin, readText } from './fsx.js';
-import { cleanForPrompt, identityName, readCurated, recentNotes } from './memory.js';
+import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE } from './templates.js';
 import type { AdapterSpec } from './adapters/types.js';
@@ -40,10 +40,23 @@ export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec):
     memory: readCurated(ctx, 'memory'),
     recent: recentNotes(ctx, cfg),
     overlay,
+    imports: importLines(ctx, adapter),
   };
   // Render overlay first so it can use the same variables.
   data.overlay = overlay ? renderTemplate(overlay, data).trim() : '';
   return renderTemplate(tpl, data);
+}
+
+/** For tools that resolve imports themselves: one import line per memory file that exists. */
+function importLines(ctx: Ctx, adapter: AdapterSpec): string {
+  const syntax = adapter.instructions.imports?.syntax;
+  if (!syntax) return '';
+  const order: CuratedKey[] = ['identity', 'soul', 'user', 'rules', 'memory'];
+  const home = homeLabel(ctx);
+  return order
+    .filter((k) => exists(curatedPath(ctx, k)))
+    .map((k) => syntax.replace('{path}', `${home}/${CURATED[k]}`))
+    .join('\n');
 }
 
 /** Where this tool's instructions go (honours preferExisting, e.g. Codex's AGENTS.override.md). */
