@@ -1,0 +1,47 @@
+import type { PathSpec } from '../context.js';
+
+export interface Capabilities {
+  /** Can register a Friday MCP server. */
+  mcp: boolean;
+  /** Has lifecycle hooks (session start/end) Friday can use to inject and capture. */
+  hooks: boolean;
+  /** Reads SKILL.md skills. */
+  skills: boolean;
+  /** Can run non-interactively (used later by the background daemon). */
+  headless: boolean;
+  /** Keeps local transcripts Friday can mine. */
+  transcripts: boolean;
+}
+
+/**
+ * An adapter is pure data, so new tools can be added without code: drop a JSON file with this
+ * shape into ~/.friday/adapters/. Built-in adapters use exactly the same format.
+ */
+export interface AdapterSpec {
+  id: string;
+  name: string;
+  /** Lower installs first and wins ties. */
+  priority?: number;
+  detect: { paths?: PathSpec[]; bins?: string[] };
+  instructions: {
+    /**
+     * block: Friday manages a marked block inside a shared file (prepended if the file exists).
+     * file:  Friday owns a dedicated file (preferred: never touches the user's own files).
+     */
+    mode: 'block' | 'file';
+    path: PathSpec;
+    /** If any of these exist and are non-empty, write there instead (e.g. Codex's AGENTS.override.md). */
+    preferExisting?: PathSpec[];
+    /** Raw text placed before the block in file mode (e.g. YAML frontmatter). */
+    frontmatter?: string;
+    /** Warn in `doctor` when the rendered file exceeds this many bytes. */
+    maxBytes?: number;
+  };
+  skills?: { dir: PathSpec };
+  capabilities: Capabilities;
+  /** Extra lines appended to this tool's rendered instructions. */
+  overlay?: string;
+  /** Where the facts in this spec come from, shown by `friday adapters`. */
+  sources?: string[];
+  notes?: string[];
+}
