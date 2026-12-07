@@ -23,6 +23,7 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   MEMORY.md                   curated long-term facts (small on purpose, capped)
   HEARTBEAT.md                checklist for the background daemon (coming)
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
+  conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
   inbox/agent.md, user.md     handoffs between sessions, digests (coming)
   skills/<name>/SKILL.md      shared skills, installed into every tool
@@ -48,6 +49,7 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 - **Your files are safe.** In a shared file Friday only owns the text between `<!-- friday:start -->` and `<!-- friday:end -->`, backs the file up before touching it the first time, and `friday uninstall` returns it byte-for-byte. Where a tool supports a folder of instruction files, Friday uses its own file and never touches yours.
 - **One skills folder for three tools.** Devin, Copilot and Codex all read `~/.agents/skills`, so skills are installed once there instead of being duplicated. Skills you wrote yourself are never overwritten.
 - **Repo files are never touched.** Personal memory never goes into `.github/copilot-instructions.md` or a project `AGENTS.md`.
+- **Easy to find and clean up.** Skills are always `friday-*` (`friday teach --skill deploy` installs `friday-deploy`), Friday's own files are `friday*`, shared files carry `friday:start`/`friday:end` markers, and `friday files` lists all of it.
 - `COPILOT_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `FRIDAY_HOME` are honoured.
 
 Agents reach memory through plain terminal commands, so it works even where an org has MCP disabled:
@@ -59,6 +61,10 @@ friday teach "never force-push shared branches"
 friday teach --skill deploy-ledger --description "Deploy the ledger service" - < steps.md
 friday forget "ledger postgres" --yes
 ```
+
+**When memory has nothing, `recall` searches the tools' own transcripts** on this machine (Claude Code, Codex and Copilot keep them locally) and points at the exact file and line, with tool calls and injected context filtered out. `--deep` searches both every time. Devin keeps its history in its cloud, so for Devin (or any session worth keeping word for word) ask the agent to run **`/friday-save-conversation`**: it writes the user and assistant messages verbatim, without tool noise, into `conversations/`, where every tool's `recall` finds them.
+
+**Codex's sandbox can't write outside the workspace**, so `friday install codex` adds `~/.friday` to `[sandbox_workspace_write].writable_roots` in `~/.codex/config.toml` (inside a marked block, removed on uninstall). Every other path stays read-only. If you use permission profiles, Friday prints the one line to add instead of editing your profile. When an agent saves memory from inside a sandbox, the note lands at once; other tools' files refresh at the next `friday sync` outside it.
 
 Agents never say who they are. Friday works out which tool ran the command (process tree first, then the env vars each tool sets), plus the model when the tool exposes it and the git project, and stamps the note: `- 09:30 [devin/opus · ledger-api] Ledger service moves to Postgres 17 in Q1`. `recall` shows that stamp, so you know where a memory came from. `--from <tool>` exists as an override and is rarely needed.
 
@@ -77,7 +83,9 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday render <tool>` | Print exactly what a tool receives. |
 | `friday edit <soul\|user\|rules\|memory\|identity>` | Open a memory file in your editor, then sync every tool. |
 | `friday template [--eject]` | Print the built-in template, or copy it to `~/.friday/instructions/base.md` to own it. |
-| `friday remember / recall / teach / forget` | Memory, see above. |
+| `friday remember / recall / teach / forget` | Memory, see above. `recall --deep` also searches local transcripts. |
+| `friday save-conversation [--title T] <- \| --file F>` | Save a verbatim conversation (agents run this via the skill). |
+| `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
 `--dry-run` works everywhere.

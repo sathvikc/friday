@@ -9,6 +9,8 @@ import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { renderTemplate } from '../src/render.js';
 import { routeTeaching } from '../src/memory.js';
 import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src/source.js';
+import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
+import { turnFromLine } from '../src/transcripts.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -103,7 +105,7 @@ test('install → every tool gets instructions and skills; user files preserved 
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
-    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-recall', 'friday-remember', 'friday-teach']);
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
   }
   assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
 
@@ -215,8 +217,11 @@ test('teach --skill creates a skill installed into every tool', async () => {
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'devin', 'claude');
   await cli(ctx, 'teach', '--skill', 'deploy-ledger', '--description', 'Deploy the ledger service', '1. Run make deploy');
-  assert.ok(read('.agents/skills/deploy-ledger/SKILL.md')!.includes('name: deploy-ledger'));
-  assert.ok(read('.claude/skills/deploy-ledger/SKILL.md')!.includes('1. Run make deploy'));
+  // Everything Friday installs is prefixed, so it's easy to find among a tool's other skills.
+  assert.ok(read('.agents/skills/friday-deploy-ledger/SKILL.md')!.includes('name: friday-deploy-ledger'));
+  assert.ok(read('.claude/skills/friday-deploy-ledger/SKILL.md')!.includes('1. Run make deploy'));
+  await cli(ctx, 'teach', '--skill', 'friday-standup', '--description', 'Write my standup', 'steps');
+  assert.ok(read('.agents/skills/friday-standup/SKILL.md'), 'an existing prefix is not doubled');
   await assert.rejects(cli(ctx, 'teach', '--skill', 'Bad Name', '--description', 'x', 'y'), /lowercase/);
 });
 
@@ -392,4 +397,145 @@ test('remember without --from records the detected tool and project', async () =
   await cli(ctx, 'init');
   await run(['remember', 'Ledger moves to Postgres 17'], { ...ctx, cwd: proj, ancestors: () => ['/bin/zsh', '/Users/me/.local/bin/devin'] });
   assert.ok(read('.friday/journal/2026-12-07.md')!.includes('- 09:30 [devin · payments] Ledger moves to Postgres 17'));
+});
+
+test('codex: install makes ~/.friday writable from the Codex sandbox; uninstall takes it back out', async () => {
+  const { ctx, read, home, lines } = sandbox();
+  const mine = 'model = "gpt-5.5"\n\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = ["/data"]\n';
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.codex/config.toml'), mine);
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  const root = JSON.stringify(path.join(home, '.friday').split('\\').join('/'));
+  const cfg = read('.codex/config.toml')!;
+  assert.ok(cfg.includes(`writable_roots = ["/data", ${root}]`), cfg);
+  assert.equal(cfg.match(/\[sandbox_workspace_write\]/g)?.length, 1, 'no duplicate table');
+  assert.ok(lines.some((l) => l.includes('writable from the sandbox')));
+  await cli(ctx, 'install', 'codex');
+  assert.equal(read('.codex/config.toml'), cfg, 'idempotent');
+  await cli(ctx, 'uninstall', 'codex');
+  assert.equal(read('.codex/config.toml'), mine, 'restored byte for byte');
+});
+
+test('codex sandbox config: new table, profile mode is left alone, Windows paths', () => {
+  const added = ensureWritableRoot('model = "o3"\n', '/u/.friday');
+  assert.equal(added.status, 'added');
+  assert.ok(added.text.startsWith('model = "o3"\n\n# friday:start'));
+  assert.equal(removeWritableRoot(added.text, '/u/.friday'), 'model = "o3"\n');
+  assert.equal(ensureWritableRoot('', '/u/.friday').status, 'added');
+
+  const profile = 'default_permissions = "dev"\n[permissions.dev]\nextends = ":workspace"\n';
+  assert.deepEqual(ensureWritableRoot(profile, '/u/.friday'), { text: profile, status: 'profile-mode' });
+
+  const table = '[sandbox_workspace_write]\nnetwork_access = true\n\n[tui]\nx = 1\n';
+  const inserted = ensureWritableRoot(table, '/u/.friday');
+  assert.ok(inserted.text.startsWith('[sandbox_workspace_write]\nwritable_roots = ["/u/.friday"] # friday\n'));
+  assert.equal(removeWritableRoot(inserted.text, '/u/.friday'), table);
+
+  const multi = '[sandbox_workspace_write]\nwritable_roots = [\n  "/a",\n]\n';
+  assert.equal(ensureWritableRoot(multi, '/u/.friday').status, 'manual');
+  const empty = '[sandbox_workspace_write]\nwritable_roots = []\n';
+  assert.equal(removeWritableRoot(ensureWritableRoot(empty, '/u/.friday').text, '/u/.friday'), empty);
+
+  assert.ok(ensureWritableRoot('', 'C:\\Users\\me\\.friday').text.includes('writable_roots = ["C:/Users/me/.friday"]'));
+});
+
+test('save-conversation: verbatim file under conversations/, journaled, recallable', async () => {
+  const { ctx, read, home, lines } = sandbox({ WINDSURF_CASCADE_TERMINAL: '1' });
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin');
+  const convo = '## User\nwhy did the ledger migration stall?\n\n## Assistant\nThe pgbouncer pool was capped at 20.\n';
+  const tmp = path.join(home, 'convo.md');
+  fs.writeFileSync(tmp, convo);
+  await cli(ctx, 'save-conversation', '--title', 'Ledger migration stall', '--file', tmp);
+  const rel = '.friday/conversations/2026-12-07/0930-devin-ledger-migration-stall.md';
+  const saved = read(rel)!;
+  assert.ok(saved.startsWith('# Ledger migration stall\n\n- Saved: 2026-12-07 09:30\n- From: [devin]\n\n'));
+  assert.ok(saved.endsWith(convo), 'body kept verbatim');
+  assert.ok(read('.friday/journal/2026-12-07.md')!.includes('[devin] saved conversation "Ledger migration stall"'));
+  assert.ok(read('.config/devin/AGENTS.md')!.includes('saved conversation'), 'other sessions see it in recent notes');
+
+  await cli(ctx, 'save-conversation', '--title', 'Ledger migration stall', '--file', tmp);
+  assert.ok(read(rel.replace('.md', '-2.md')), 'a second save never overwrites the first');
+
+  lines.length = 0;
+  await cli(ctx, 'recall', 'pgbouncer');
+  assert.ok(lines.some((l) => l.startsWith('conversations/2026-12-07/0930-devin-ledger-migration-stall.md:') && l.includes('capped at 20')));
+  await assert.rejects(cli(ctx, 'save-conversation', '--file', path.join(home, 'nope.md')), /No such file/);
+});
+
+test('transcripts: user and assistant text only; tool traffic and injected context are skipped', () => {
+  const j = (o: unknown) => JSON.stringify(o);
+  // Claude Code
+  assert.deepEqual(turnFromLine(j({ type: 'user', message: { role: 'user', content: 'move ledger to pg17' } })), { role: 'user', text: 'move ledger to pg17' });
+  assert.deepEqual(turnFromLine(j({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }, { type: 'tool_use', name: 'Bash' }] } })), { role: 'assistant', text: 'Done.' });
+  assert.equal(turnFromLine(j({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'user', isMeta: true, message: { role: 'user', content: 'x' } })), null);
+  assert.equal(turnFromLine(j({ type: 'user', message: { role: 'user', content: '<command-name>/clear</command-name>' } })), null);
+  assert.deepEqual(turnFromLine(j({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'also do X', origin: { kind: 'human' } } })), { role: 'user', text: 'also do X' });
+  assert.equal(turnFromLine(j({ type: 'queue-operation', operation: 'enqueue', content: 'also do X' })), null);
+  // Codex rollout
+  assert.deepEqual(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Bumped it.' }] } })), { role: 'assistant', text: 'Bumped it.' });
+  assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /x' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'function_call', name: 'shell' } })), null);
+  assert.equal(turnFromLine(j({ type: 'event_msg', payload: { type: 'user_message', message: 'dup' } })), null);
+  // Copilot
+  assert.deepEqual(turnFromLine(j({ type: 'user.message', data: { content: 'hi' } })), { role: 'user', text: 'hi' });
+  assert.deepEqual(turnFromLine(j({ type: 'assistant.message', data: { content: 'hello', toolRequests: [] } })), { role: 'assistant', text: 'hello' });
+  assert.equal(turnFromLine(j({ type: 'tool.execution_complete', data: { result: 'x' } })), null);
+  assert.equal(turnFromLine('not json'), null);
+});
+
+test('recall falls back to local transcripts and names the tool and file', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, rows: unknown[]) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  put('.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-abc.jsonl', [
+    { type: 'session_meta', payload: { cwd: '/w' } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'why is the kafka consumer lagging?' }] } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: 'kafka-consumer-groups' } },
+    { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The kafka consumer had max.poll.records at 10.' }] } },
+  ]);
+  put('.copilot/session-state/s1/events.jsonl', [{ type: 'user.message', data: { content: 'unrelated' } }]);
+  put('.claude/projects/-w/s.jsonl', [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'kafka retention is 7 days' }] } }]);
+
+  const code = await cli(ctx, 'recall', 'kafka consumer');
+  assert.equal(code, 0);
+  const text = lines.join('\n');
+  assert.ok(text.includes('Found in local transcripts'));
+  assert.ok(text.includes('[codex · ') && text.includes('max.poll.records'));
+  assert.ok(text.includes('~/.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-abc.jsonl:4'), 'points at the exact line');
+  assert.ok(text.includes('[claude · ') && !text.includes('unrelated'));
+  assert.ok(!text.includes('kafka-consumer-groups'), 'tool calls are not conversation');
+
+  lines.length = 0;
+  await cli(ctx, 'remember', 'kafka consumer lag fixed by raising max.poll.records');
+  lines.length = 0;
+  await cli(ctx, 'recall', 'kafka consumer');
+  assert.ok(!lines.join('\n').includes('local transcripts'), "transcripts are only a fallback when Friday's memory has it");
+  lines.length = 0;
+  await cli(ctx, 'recall', 'kafka consumer', '--deep');
+  assert.ok(lines.join('\n').includes('Also in local transcripts'), '--deep searches both');
+});
+
+test('files: lists everything Friday wrote outside ~/.friday', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', 'codex');
+  lines.length = 0;
+  await cli(ctx, 'files');
+  const text = lines.join('\n');
+  assert.ok(text.includes('managed block') && text.includes('~/.config/devin/AGENTS.md'));
+  assert.ok(text.includes('~/.codex/AGENTS.md'));
+  assert.ok(text.includes('sandbox root') && text.includes('~/.codex/config.toml'));
+  assert.ok(text.includes('~/.agents/skills/friday-save-conversation'));
+  await cli(ctx, 'uninstall', '--all');
+  lines.length = 0;
+  await cli(ctx, 'files');
+  assert.ok(lines[0]!.startsWith('Friday has nothing installed'), lines.join('\n'));
+  assert.equal(fs.existsSync(path.join(home, '.codex/config.toml')), false);
 });

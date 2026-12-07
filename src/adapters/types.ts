@@ -44,6 +44,17 @@ export interface AdapterSpec {
     imports?: { syntax: string };
   };
   skills?: { dir: PathSpec };
+  /**
+   * The tool runs commands in a sandbox that can't write to ~/.friday by default, so `remember`
+   * from inside it would fail. Friday adds ~/.friday as a writable root in the tool's config.
+   * `codex-toml`: `[sandbox_workspace_write].writable_roots` in Codex's config.toml.
+   */
+  /**
+   * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
+   * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively).
+   */
+  transcripts?: { dir: PathSpec; match: string };
+  sandbox?: { format: 'codex-toml'; config: PathSpec };
   capabilities: Capabilities;
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;

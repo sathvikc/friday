@@ -18,7 +18,8 @@ Source: docs.devin.ai (`/cli/extensibility/rules`, `/skills/overview`, `/mcp/con
 | MCP | `devin mcp add -s user <name> -- <cmd>` → `~/.config/devin/mcp_config.json`, `{"mcpServers": {...}}` (since v3000.3; older versions used `config.json`). |
 | Hooks | `"hooks"` in `~/.config/devin/config.json`; also reads Claude Code format from `~/.claude/settings.json`. Events: PreToolUse, PostToolUse, UserPromptSubmit, Stop, PostCompaction, SessionStart, SessionEnd. Inject context via `hookSpecificOutput.additionalContext` (UserPromptSubmit, SessionStart, PostToolUse). Same events fire in Devin Desktop. |
 | Headless | `devin -p "<prompt>"`, `--prompt-file`, `--model`, `--permission-mode`. `-p` fails in untrusted dirs unless `--respect-workspace-trust false`. |
-| Sessions | `devin list --format json`. Local store reported at `~/.local/share/devin/cli/sessions.db` (SQLite), not documented officially. |
+| Sessions | `devin list --format json`. Conversation history is kept encrypted in Devin's cloud; a local `~/.local/share/devin/cli/sessions.db` has been reported but isn't documented or readable by Friday. Use the `friday-save-conversation` skill. |
+| Sandbox | Off unless started with `--sandbox`. Writable paths then come from `Write(...)` scopes in `permissions.allow` in `~/.config/devin/config.json` (JSONC). Friday doesn't edit it; the error message explains. Exact scope syntax for a home path unverified. |
 
 ## GitHub Copilot (VS Code agent mode, Copilot CLI, GitHub Copilot app)
 
@@ -35,7 +36,7 @@ Source: `copilot help config`, `copilot help hooks`, `copilot help environment`,
 | MCP | `copilot mcp add <name> -- <cmd>` → `~/.copilot/mcp-config.json`, `{"mcpServers": {"x": {"type": "stdio", "command", "args", "tools": ["*"]}}}`. VS Code's profile `mcp.json` (`servers` key) is editor-only. |
 | Hooks | `~/.copilot/hooks/*.json` (`{"version": 1, "hooks": {...}}`) or `hooks` in `~/.copilot/settings.json`. Events: sessionStart, sessionEnd, userPromptSubmitted, preToolUse, postToolUse, preCompact, subagentStart/Stop, agentStop. Claude Code event names also work and get Claude field names. `additionalContext` is honoured on userPromptSubmitted and postToolUse. |
 | Headless | `copilot -p "<prompt>" -s --allow-all-tools --model <m> --output-format json`. `--no-custom-instructions` skips AGENTS.md and related files. |
-| Sessions | `~/.copilot/session-state/<id>/events.jsonl` + `workspace.yaml`; index in `~/.copilot/session-store.db`. |
+| Sessions | `~/.copilot/session-state/<id>/events.jsonl` + `workspace.yaml`; index in `~/.copilot/session-store.db`. Events are `{type:"user.message"|"assistant.message", data:{content}}` (from public reports; not verified against a logged-in session). |
 | Enterprise switches | `chat.mcp.access: "none"`, `allowedMcpServers: []`, policies `ChatMCP`, `ChatHooks`, `ChatAllowManagedHooksOnly`, `ChatStrictPluginOnlyCustomization` (blocks standalone user instructions, skills and MCP). |
 
 ## Codex (CLI + IDE)
@@ -51,6 +52,9 @@ Source: learn.chatgpt.com/docs (`agent-configuration/agents-md`, `build-skills`,
 | Hooks | `$CODEX_HOME/hooks.json` or `[hooks]` in `config.toml`. Events include SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, PostCompact, SubagentStart/Stop, Stop. **New or changed hooks must be trusted in `/hooks` before they run.** |
 | Headless | `codex exec "<prompt>" --ephemeral --json -o <file> --skip-git-repo-check -s read-only -m <model>`. `--ephemeral` keeps Friday's own runs out of the transcript store. |
 | Sessions | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (session_meta, turn_context, response_item, event_msg). Not officially documented. |
+| Sandbox | Default `workspace-write`: the workspace and temp dirs are writable, everything else read-only (writes fail with `EROFS`). Legacy config: `[sandbox_workspace_write] writable_roots = [...]`, used while `sandbox_mode = "workspace-write"`. Permission profiles (`default_permissions = "<name>"`, `[permissions.<name>] extends = ":workspace"`, `[permissions.<name>.filesystem] "<path>" = "write"`) replace it and can't be combined with it. |
+
+Sandbox verified with codex 0.174 on Linux (`codex sandbox`, throwaway HOME): without config, `friday remember` fails with EROFS. With Friday's block in `config.toml` and `-c sandbox_mode="workspace-write"`, `remember` writes `[codex · payments]` to the journal, `$HOME/outside.txt` is still refused, and after `friday uninstall codex` `~/.friday` is read-only again. A profile extending `:workspace` with `"<home>/.friday" = "write"` also works. `codex sandbox` alone (no `sandbox_mode`) models profiles, not the legacy table, so test legacy with `-c sandbox_mode=...`.
 
 ## Claude Code
 
@@ -63,7 +67,7 @@ Source: code.claude.com/docs (`memory`, `skills`, `hooks`, `mcp`, `sessions`, `c
 | MCP | `claude mcp add --scope user` → `~/.claude.json`. |
 | Hooks | `~/.claude/settings.json` `hooks`. SessionStart stdout or `hookSpecificOutput.additionalContext` is injected. Input includes `session_id`, `transcript_path`, `cwd`. |
 | Headless | `claude -p --output-format json --no-session-persistence --model <m>`. |
-| Sessions | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Format is internal and changes between versions. |
+| Sessions | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Format is internal and changes between versions. Turns are `{type:"user"|"assistant", message:{role, content}}` (content a string or parts: `text`, `tool_use`, `tool_result`); messages typed mid-turn are `{type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}` (verified on a real 2026-12 session). Skip `isMeta`, `isSidechain` and text starting with tags such as `<command-name>`. |
 
 ## Detecting which tool ran `friday`
 

@@ -6,14 +6,15 @@ import { type Ctx, createCtx, FridayError, pretty, resolvePath } from './context
 import { type Config, loadConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
-import { addHarness, describeReport, installAdapter, removeHarness, syncAll, uninstallAdapter } from './install.js';
-import { forget, recall, remember, teach, teachSkill } from './memory.js';
+import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
+import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
+import { searchTranscripts } from './transcripts.js';
 import { renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { BASE_TEMPLATE } from './templates.js';
 import { spawnSync } from 'node:child_process';
 import { CURATED, curatedPath } from './memory.js';
-import { readText, writeText } from './fsx.js';
+import { isWriteDenied, readText, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 
@@ -35,7 +36,10 @@ Memory
   friday recall "<keywords>" [--limit n]                  Search everything Friday knows
   friday teach [--as user|rule|memory] "<text>"
   friday teach --skill <name> --description "<when>" <steps | ->   Create a skill in every tool
+  friday recall ... --deep                                 Also search the tools' local transcripts
+  friday save-conversation [--title t] <- | --file f>      Save a verbatim conversation (from an agent)
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
+  friday files                                            Everything Friday wrote outside ~/.friday
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -46,7 +50,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep']);
 
 interface Args {
   cmd: string;
@@ -116,8 +120,25 @@ function version(): string {
 
 /** After any memory change: re-render every tool so the next session anywhere sees it. */
 function afterChange(ctx: Ctx, cfg: Config, message: string): void {
-  syncAll(ctx, cfg);
+  syncAll(ctx, cfg, { tolerateDenied: true });
   if (cfg.git) gitCommit(ctx, message);
+  const pending = pendingSync(ctx);
+  if (pending.length) ctx.out(`Note: this sandbox can't write ${pending.join(', ')} config, so those tools refresh at the next \`friday sync\` run outside it.`);
+}
+
+/** Turn a sandbox refusal on ~/.friday into a fix the user can apply. */
+export function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
+  const where = e.path ? pretty(e.path, ctx) : 'a file';
+  const home = ctx.fridayHome.split('\\').join('/');
+  const lines = [`can't write ${where} (${e.code}). The tool running this command is probably sandboxed.`];
+  if (e.path && !path.relative(ctx.fridayHome, e.path).startsWith('..')) {
+    lines.push(
+      `  Codex: \`friday install codex\` adds ${pretty(ctx.fridayHome, ctx)} to [sandbox_workspace_write].writable_roots in ~/.codex/config.toml.`,
+      `         With permission profiles, add \`"${home}" = "write"\` under [permissions.<profile>.filesystem] instead.`,
+      `  Devin (only with --sandbox): add a Write(...) scope for ${pretty(ctx.fridayHome, ctx)} to permissions.allow in ~/.config/devin/config.json.`,
+    );
+  }
+  return lines.join('\n');
 }
 
 /** Let the user choose which tools share Friday. Found tools are pre-selected. */
@@ -301,12 +322,24 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     case 'recall': {
       loadConfig(ctx);
       const limit = Number(str(args, 'limit') ?? 20);
-      const hits = recall(ctx, textArg(args), limit);
-      if (!hits.length) {
-        out('Nothing found.');
-        return 1;
+      const query = textArg(args);
+      const hits = recall(ctx, query, limit);
+      for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${h.text}`);
+      // Fallback: the tools' own local transcripts (Claude Code, Codex, Copilot). Devin keeps none locally.
+      // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
+      const full = hits.some((h) => h.score >= terms(query).length);
+      if (!full || args.flags.deep) {
+        const th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
+        if (th.length) out(hits.length ? '\nAlso in local transcripts:' : "Not in Friday's memory. Found in local transcripts:");
+        for (const h of th) {
+          out(`[${h.tool} · ${dayKey(h.mtime)}] ${h.role}: ${h.snippet}`);
+          out(`  ${pretty(h.file, ctx)}:${h.line}`);
+        }
+        if (!hits.length && !th.length) {
+          out('Nothing found.');
+          return 1;
+        }
       }
-      for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file)}:${h.line}  ${h.text}`);
       return 0;
     }
 
@@ -314,9 +347,9 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const cfg = loadConfig(ctx);
       const skill = str(args, 'skill');
       if (skill) {
-        const file = teachSkill(ctx, skill, str(args, 'description') ?? '', textArg(args));
-        afterChange(ctx, cfg, `friday: teach skill ${skill}`);
-        out(`Skill "${skill}" saved to ${pretty(file, ctx)} and installed into: ${cfg.harnesses.join(', ') || '(no tools yet)'}`);
+        const r = teachSkill(ctx, skill, str(args, 'description') ?? '', textArg(args));
+        afterChange(ctx, cfg, `friday: teach skill ${r.name}`);
+        out(`Skill "${r.name}" saved to ${pretty(r.file, ctx)} and installed into: ${cfg.harnesses.join(', ') || '(no tools yet)'}`);
         return 0;
       }
       const r = teach(ctx, cfg, textArg(args), { as: str(args, 'as'), from: str(args, 'from'), force: !!args.flags.force });
@@ -326,6 +359,28 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       }
       afterChange(ctx, cfg, `friday: teach ${r.target}`);
       out(`Learned → ${path.basename(r.file)}. Every installed tool now has it.`);
+      return 0;
+    }
+
+    case 'save-conversation': {
+      const cfg = loadConfig(ctx);
+      const fileArg = str(args, 'file');
+      const body = fileArg ? (readText(path.resolve(ctx.cwd, fileArg)) ?? (() => { throw new FridayError(`No such file: ${fileArg}`); })()) : textArg(args);
+      const file = saveConversation(ctx, body, { title: str(args, 'title'), from: str(args, 'from') });
+      afterChange(ctx, cfg, 'friday: save conversation');
+      out(`Saved to ${pretty(file, ctx)}`);
+      return 0;
+    }
+
+    case 'files': {
+      const cfg = loadConfig(ctx);
+      const files = footprint(ctx, cfg);
+      if (!files.length) {
+        out('Friday has nothing installed outside ' + pretty(ctx.fridayHome, ctx) + '.');
+        return 0;
+      }
+      for (const f of files) out(`${f.tool.padEnd(8)} ${f.kind.padEnd(13)} ${pretty(f.path, ctx)}`);
+      out(`\n\`friday uninstall --all\` removes all of these (shared files keep your own content).`);
       return 0;
     }
 
@@ -386,6 +441,10 @@ if (isMain) {
       if (e instanceof FridayError) {
         process.stderr.write(`friday: ${e.message}\n`);
         process.exit(2);
+      }
+      if (isWriteDenied(e)) {
+        process.stderr.write(`friday: ${explainWriteDenied(createCtx(), e)}\n`);
+        process.exit(3);
       }
       throw e;
     },

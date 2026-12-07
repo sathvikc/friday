@@ -22,7 +22,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       path: { default: '~/.config/devin/AGENTS.md', win32: '${APPDATA:-~/AppData/Roaming}/devin/AGENTS.md' },
     },
     skills: { dir: '~/.agents/skills' },
-    capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
+    capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: false },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
     overlay: [
@@ -38,6 +38,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     notes: [
       'Same config for Devin CLI and Devin Local (desktop).',
       'Devin also reads ~/.claude/CLAUDE.md, but not ~/.claude/rules, so the Claude Code adapter never loads twice here.',
+      "Devin's session history lives in its cloud, not in local files Friday can search. To keep a session, ask Devin to run /friday-save-conversation.",
     ],
   },
   {
@@ -58,6 +59,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       frontmatter: '---\nname: friday\ndescription: "Friday: your personal AI identity, user profile, rules and memory"\napplyTo: "**"\n---\n',
     },
     skills: { dir: '~/.agents/skills' },
+    transcripts: { dir: '${COPILOT_HOME:-~/.copilot}/session-state', match: '^events\\.jsonl$' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Copilot already has a large system prompt and its own memory; keep the overlay short and about the overlap.
     overlay: [
@@ -92,6 +94,9 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       maxBytes: 32 * 1024,
     },
     skills: { dir: '~/.agents/skills' },
+    // workspace-write sandbox: everything outside the workspace is read-only, ~/.friday included.
+    transcripts: { dir: '${CODEX_HOME:-~/.codex}/sessions', match: '^rollout-.*\\.jsonl$' },
+    sandbox: { format: 'codex-toml', config: '${CODEX_HOME:-~/.codex}/config.toml' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
     // Codex also has its own personality setting, so the Soul is scoped to tone.
@@ -101,7 +106,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       'https://learn.chatgpt.com/docs/build-skills.md ($HOME/.agents/skills)',
       'https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide.md',
     ],
-    notes: ['Codex caps combined AGENTS.md content at 32 KiB (project_doc_max_bytes), global file included.'],
+    notes: [
+      'Codex caps combined AGENTS.md content at 32 KiB (project_doc_max_bytes), global file included.',
+      "Install adds ~/.friday to [sandbox_workspace_write].writable_roots in config.toml so Codex can save memory. With permission profiles (default_permissions), Friday prints the line to add instead.",
+    ],
   },
   {
     id: 'claude',
@@ -118,6 +126,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       imports: { syntax: '@{path}' },
     },
     skills: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/skills' },
+    transcripts: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects', match: '\\.jsonl$' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     overlay: "- Claude Code's auto memory is per-project and only Claude sees it. Also save anything the user would want in their other tools with `remember`.",
     sources: ['https://code.claude.com/docs/en/memory', 'https://code.claude.com/docs/en/skills'],

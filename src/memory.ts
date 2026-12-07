@@ -149,10 +149,19 @@ export function skillsSourceDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'skills');
 }
 
-export function teachSkill(ctx: Ctx, name: string, description: string, body: string): string {
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 64) {
-    throw new FridayError('Skill names must be lowercase letters, digits and single dashes (max 64 chars), e.g. deploy-payments.');
+/** Skills Friday installs all start with `friday-`, so they're easy to spot (and clean up) among a tool's other skills. */
+export const SKILL_PREFIX = 'friday-';
+
+export function skillName(name: string): string {
+  return name.startsWith(SKILL_PREFIX) ? name : `${SKILL_PREFIX}${name}`;
+}
+
+export function teachSkill(ctx: Ctx, rawName: string, description: string, body: string): { name: string; file: string } {
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(rawName)) {
+    throw new FridayError('Skill names must be lowercase letters, digits and single dashes, e.g. deploy-payments.');
   }
+  const name = skillName(rawName);
+  if (name.length > 64) throw new FridayError(`"${name}" is longer than 64 characters (the skill name limit).`);
   const desc = oneLine(description);
   if (!desc) throw new FridayError('A skill needs --description "<what it does and when to use it>".');
   if (desc.length > 1024) throw new FridayError('Skill descriptions are limited to 1024 characters.');
@@ -161,6 +170,34 @@ export function teachSkill(ctx: Ctx, name: string, description: string, body: st
   const yamlDesc = JSON.stringify(desc);
   writeText(ctx, file, `---\nname: ${name}\ndescription: ${yamlDesc}\n---\n${body.trim()}\n`);
   journalAppend(ctx, `${formatSource(detectSource(ctx))} taught skill: ${name}: ${desc}`);
+  return { name, file };
+}
+
+// ---------- conversations ----------
+
+export function conversationsDir(ctx: Ctx): string {
+  return path.join(ctx.fridayHome, 'conversations');
+}
+
+/**
+ * Save a conversation the agent wrote out verbatim (user and assistant turns, no tool noise).
+ * This is the capture path for tools whose transcripts Friday can't read locally (Devin keeps them
+ * encrypted in its cloud). Saved under conversations/YYYY-MM-DD/, searchable by recall.
+ */
+export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string } = {}): string {
+  const text = body.replace(/\r\n/g, '\n').trim();
+  if (!text) throw new FridayError('The conversation is empty. Pass it on stdin with "-", or with --file <path>.');
+  const now = ctx.now();
+  const src = detectSource(ctx, opts.from);
+  const title = oneLine(opts.title ?? '') || `${src.tool} session`;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'conversation';
+  const dir = path.join(conversationsDir(ctx), dayKey(now));
+  const base = path.join(dir, `${timeKey(now).replace(':', '')}-${src.tool}-${slug}`);
+  let file = `${base}.md`;
+  for (let i = 2; readText(file) !== null; i++) file = `${base}-${i}.md`;
+  const header = `# ${title}\n\n- Saved: ${dayKey(now)} ${timeKey(now)}\n- From: ${formatSource(src)}\n\n`;
+  writeText(ctx, file, `${header}${text}\n`);
+  journalAppend(ctx, `${formatSource(src)} saved conversation "${title}": ${path.relative(ctx.fridayHome, file).split(path.sep).join('/')}`);
   return file;
 }
 
@@ -175,7 +212,7 @@ export interface Hit {
 
 const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'is', 'are', 'was', 'what', 'how', 'did', 'we', 'i', 'my', 'about', 'with', 'do']);
 
-function terms(query: string): string[] {
+export function terms(query: string): string[] {
   return [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter((t) => t.length > 1 && !STOP.has(t)))];
 }
 
@@ -186,6 +223,12 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   const topics = path.join(ctx.fridayHome, 'topics');
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
+  if (includeSoul) {
+    // Saved conversations are recalled but never edited by forget (they're verbatim records).
+    for (const day of listDir(conversationsDir(ctx)).reverse()) {
+      for (const f of listDir(path.join(conversationsDir(ctx), day)).reverse()) if (f.endsWith('.md')) files.push(path.join(conversationsDir(ctx), day, f));
+    }
+  }
   return files;
 }
 

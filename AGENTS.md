@@ -29,15 +29,18 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/templates.ts` | `BASE_TEMPLATE`, files created by `init`, built-in skills. |
 | `src/install.ts` | Writes instructions (managed block or own file), backups, skills, uninstall, sync. |
 | `src/block.ts` | `<!-- friday:start -->…<!-- friday:end -->` upsert and remove. |
-| `src/memory.ts` | remember / recall / teach / forget, journal, caps, routing. |
+| `src/memory.ts` | remember / recall / teach / forget / save-conversation, journal, caps, routing, `friday-` skill prefix. |
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
 | `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
+| `src/codex-sandbox.ts` | Adds/removes `~/.friday` in Codex's `[sandbox_workspace_write].writable_roots`; snippet for permission profiles. |
+| `src/transcripts.ts` | Shape-based extraction of user/assistant turns from local transcripts; the `recall` fallback. |
 | `src/source.ts` | Which tool, model and project wrote a note (process tree, then env markers). Agents never pass `--from`. |
 
 ## Rules for changes
 - **Zero runtime dependencies.** Enterprise reviewers read `package.json`. Dev deps only (`typescript`, `@types/node`).
 - **Never write project or repo files** (`.github/copilot-instructions.md`, a repo's `AGENTS.md`, `CLAUDE.md`). Friday is personal; only global and user-level locations.
+- **Name everything Friday installs `friday*`** (skills `friday-*`, files `friday.*`, markers `friday:start`/`friday:end`) and make `friday files` find it.
 - **Never clobber user content.** Shared files get a managed block (prepended, replaced in place, removed cleanly, backed up first). Prefer a file Friday owns when the tool reads a folder. Skills Friday didn't install are never overwritten (`.friday-managed` marker).
 - **Adapters are data.** A new tool, or a tool that moved its config, should need only an `AdapterSpec`, built-in or user JSON. If you need code for a tool, add a capability to the spec, not an `if (id === 'x')`.
 - **Verify tool facts** against official docs or the shipped CLI and record them in `docs/harnesses.md` with the source. Several things in this space change monthly.
@@ -57,7 +60,7 @@ devin rules list; devin rules show AGENTS; devin skills list   # curl -fsSL http
 ```
 
 ## Current state and next steps
-Milestone 1 (core) is done. Next, in order (details in `docs/decisions.md` → Roadmap):
+Milestone 1 (core) is done, plus source auto-detection, the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation` and `friday files`. Open questions: does the Copilot desktop app read `~/.copilot/instructions`? Can one Devin session read another's history (would make Devin transcripts searchable)? Next, in order (details in `docs/decisions.md` → Roadmap):
 1. **Install backups**: snapshot every file `install`/`sync`/upgrade will touch, keep the last 5, `friday backup list|restore`.
 2. **MCP server** (`friday mcp`), registered via each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`, `claude mcp add --scope user`).
 3. **Hooks**: session-start inject of `inbox/agent.md`; session-end capture. Codex needs one-time trust in `/hooks`.

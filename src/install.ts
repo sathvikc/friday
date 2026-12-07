@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import { type Config, saveConfig } from './config.js';
-import { exists, isDir, listDir, readText, removePath, writeText } from './fsx.js';
+import { exists, isDir, isWriteDenied, listDir, readText, removePath, writeText } from './fsx.js';
 import { hasBlock, removeBlock, upsertBlock } from './block.js';
 import { fileModeContent, instructionTarget, renderInstructions, renderSkill } from './instructions.js';
 import { skillsSourceDir } from './memory.js';
 import { getAdapter, loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
+import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-sandbox.js';
 
 export const MANAGED_MARKER = '.friday-managed';
 
@@ -19,6 +20,7 @@ export interface InstallReport {
   skillsDir?: string;
   skills: string[];
   skippedSkills: string[];
+  sandbox?: { file: string; status: 'added' | 'present' | 'profile-mode' | 'manual'; snippet?: string };
 }
 
 function backup(ctx: Ctx, adapter: AdapterSpec, file: string): string | undefined {
@@ -87,7 +89,26 @@ export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Ins
     if (existing !== null && existing.trim() !== '' && !hasBlock(existing)) bak = backup(ctx, adapter, target);
   }
   const changed = writeText(ctx, target, next);
-  return { id: adapter.id, target, changed, backup: bak, ...installSkills(ctx, cfg, adapter) };
+  return { id: adapter.id, target, changed, backup: bak, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter) };
+}
+
+/** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
+function allowSandboxWrites(ctx: Ctx, adapter: AdapterSpec): InstallReport['sandbox'] {
+  if (adapter.sandbox?.format !== 'codex-toml') return undefined;
+  const file = resolvePath(adapter.sandbox.config, ctx);
+  const existing = readText(file);
+  const edit = ensureWritableRoot(existing ?? '', ctx.fridayHome);
+  if (edit.status === 'added') {
+    if (existing !== null && existing.trim() !== '') backup(ctx, adapter, file);
+    writeText(ctx, file, edit.text);
+  }
+  const snippet =
+    edit.status === 'profile-mode'
+      ? profileSnippet(ctx.fridayHome)
+      : edit.status === 'manual'
+        ? `Add ${JSON.stringify(ctx.fridayHome.split('\\').join('/'))} to writable_roots under [sandbox_workspace_write].`
+        : undefined;
+  return { file, status: edit.status, snippet };
 }
 
 export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): string[] {
@@ -104,6 +125,19 @@ export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): s
       else writeText(ctx, file, rest);
     }
     touched.push(file);
+  }
+
+  if (adapter.sandbox?.format === 'codex-toml') {
+    const file = resolvePath(adapter.sandbox.config, ctx);
+    const text = readText(file);
+    if (text !== null) {
+      const rest = removeWritableRoot(text, ctx.fridayHome);
+      if (rest !== text) {
+        if (rest.trim() === '') removePath(ctx, file);
+        else writeText(ctx, file, rest);
+        touched.push(file);
+      }
+    }
   }
 
   if (adapter.skills) {
@@ -134,9 +168,18 @@ export function removeHarness(ctx: Ctx, cfg: Config, id: string): void {
   saveConfig(ctx, cfg);
 }
 
-/** Re-render every installed tool. Called after any memory change so all tools stay current. */
-export function syncAll(ctx: Ctx, cfg: Config): InstallReport[] {
+export const PENDING_SYNC = '.pending-sync';
+
+/**
+ * Re-render every installed tool. Called after any memory change so all tools stay current.
+ *
+ * From inside a sandboxed agent (Codex) the memory write succeeds but other tools' config files
+ * are read-only. That's expected: the note is saved, and the next sync from anywhere else
+ * (any friday command that changes memory, or `friday sync`) catches the tools up.
+ */
+export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean } = {}): InstallReport[] {
   const reports: InstallReport[] = [];
+  const denied: string[] = [];
   for (const id of cfg.harnesses) {
     let adapter: AdapterSpec;
     try {
@@ -148,9 +191,22 @@ export function syncAll(ctx: Ctx, cfg: Config): InstallReport[] {
       }
       throw e;
     }
-    reports.push(installAdapter(ctx, cfg, adapter));
+    try {
+      reports.push(installAdapter(ctx, cfg, adapter));
+    } catch (e) {
+      if (!opts.tolerateDenied || !isWriteDenied(e)) throw e;
+      denied.push(adapter.id);
+    }
   }
+  const marker = path.join(ctx.fridayHome, PENDING_SYNC);
+  if (denied.length) writeText(ctx, marker, `${denied.join('\n')}\n`);
+  else removePath(ctx, marker);
   return reports;
+}
+
+/** Tools whose last re-render was blocked by a sandbox. */
+export function pendingSync(ctx: Ctx): string[] {
+  return (readText(path.join(ctx.fridayHome, PENDING_SYNC)) ?? '').split('\n').filter(Boolean);
 }
 
 export function describeReport(ctx: Ctx, r: InstallReport): string[] {
@@ -158,5 +214,45 @@ export function describeReport(ctx: Ctx, r: InstallReport): string[] {
   if (r.backup) lines.push(`  backup     ${pretty(r.backup, ctx)}`);
   if (r.skillsDir) lines.push(`  skills     ${pretty(r.skillsDir, ctx)}: ${r.skills.join(', ') || '(none)'}`);
   for (const s of r.skippedSkills) lines.push(`  ! skipped skill "${s}": a skill with that name already exists and isn't Friday's`);
+  if (r.sandbox?.status === 'added') lines.push(`  sandbox    ${pretty(r.sandbox.file, ctx)}: ${pretty(ctx.fridayHome, ctx)} is now writable from the sandbox`);
+  if (r.sandbox?.snippet) {
+    lines.push(`  ! sandbox: Friday didn't edit ${pretty(r.sandbox.file, ctx)}. To let this tool save memory, add:`);
+    for (const l of r.sandbox.snippet.split('\n')) lines.push(`      ${l}`);
+  }
   return lines;
+}
+
+export interface FootprintEntry {
+  tool: string;
+  kind: 'instructions' | 'managed block' | 'skill' | 'sandbox root';
+  path: string;
+}
+
+/**
+ * Everything Friday has written outside ~/.friday, found by its markers rather than by config, so
+ * leftovers from a tool that's no longer in friday.json still show up.
+ */
+export function footprint(ctx: Ctx, _cfg: Config): FootprintEntry[] {
+  const seen = new Set<string>();
+  const out: FootprintEntry[] = [];
+  const add = (e: FootprintEntry) => {
+    if (seen.has(e.path)) return;
+    seen.add(e.path);
+    out.push(e);
+  };
+  for (const a of loadAdapters(ctx)) {
+    for (const file of [resolvePath(a.instructions.path, ctx), ...(a.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))]) {
+      if (hasBlock(readText(file))) add({ tool: a.id, kind: a.instructions.mode === 'file' ? 'instructions' : 'managed block', path: file });
+    }
+    if (a.skills) {
+      const dir = resolvePath(a.skills.dir, ctx);
+      for (const name of listDir(dir)) if (exists(path.join(dir, name, MANAGED_MARKER))) add({ tool: a.id, kind: 'skill', path: path.join(dir, name) });
+    }
+    if (a.sandbox?.format === 'codex-toml') {
+      const file = resolvePath(a.sandbox.config, ctx);
+      const text = readText(file);
+      if (text !== null && removeWritableRoot(text, ctx.fridayHome) !== text) add({ tool: a.id, kind: 'sandbox root', path: file });
+    }
+  }
+  return out;
 }

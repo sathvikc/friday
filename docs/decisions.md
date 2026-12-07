@@ -18,6 +18,9 @@ Why Friday is shaped the way it is. Newest first within each section. Add an ent
 - **Terminal commands are the universal write path.** MCP can be disabled by org policy (Copilot and VS Code have switches for that). Every agent can run a shell command. MCP is an add-on, not the foundation.
 - **Passive capture beats asking agents to remember.** The daemon (later) mines local transcripts; `remember` and the skills are the high-signal fast path.
 - **Agents never name themselves; Friday detects the source.** Making every call carry `--from devin` is something agents and users forget, and a wrong label is worse than none. Friday walks its process tree for the nearest known tool, falls back to env markers, and records `[tool/model · project]` on each note. Process tree beats env vars because env vars are inherited: Codex launched from a Claude Code terminal still carries `AI_AGENT=claude-code`. `--from` / `FRIDAY_SOURCE` stay as overrides.
+- **Transcripts are a fallback, not a source of truth.** `recall` searches `~/.friday` first and only reads the tools' local transcripts when memory has no full match (or with `--deep`). Results name the tool and the exact file and line. Extraction is shape-based (find a role and its text, skip tool traffic and injected context) because every tool's format is internal and changes.
+- **Verbatim capture by the agent, for tools Friday can't read.** Devin's history is encrypted in its cloud. The `friday-save-conversation` skill has the agent write the user/assistant turns word for word (no tool calls, no reasoning, a marker where its context was compacted) into `conversations/`. Agents are good at this and it beats downloading transcripts by hand.
+- **Everything Friday puts on the machine is identifiable by name.** Skills are `friday-*` (taught skills get the prefix automatically), files are `friday*`, shared files use `friday:start`/`friday:end` markers (`# friday:start` in TOML). `friday files` lists them by marker, so leftovers show up even after config drift.
 - **Recent journal entries are inlined** (last 3 days, about 1,500 chars), so a note saved in Devin shows up in Codex's next session without a `recall`. `teach` entries are excluded because they're already in USER/RULES.
 - **Every change re-renders every installed tool**, and `~/.friday` is a git repo with auto-commit, `history` and `undo`.
 - **No redaction before distillation.** The model that produced a transcript already saw it, and the same tool distills it.
@@ -35,6 +38,7 @@ Why Friday is shaped the way it is. Newest first within each section. Add an ent
 - **The template is built in; `template --eject` makes it the user's.** Copying it at `init` would freeze users on old wording forever.
 - **`install` asks** which tools to combine (found ones pre-selected). `--yes` takes every found tool; naming tools skips the picker.
 - **Zero runtime dependencies**, so it's easy to approve at work.
+- **Make the sandbox allow Friday, don't ask agents to escalate.** Codex's default workspace-write sandbox makes `~/.friday` read-only, so `remember` would fail or prompt every time. Install adds exactly one writable root (`~/.friday`) in a marked block. Permission-profile setups are someone's deliberate security config, so Friday prints the line instead of editing it. Re-rendering other tools from inside a sandbox is allowed to fail: the note is saved, and the next sync catches up.
 
 ## Roadmap (agreed, not built)
 
