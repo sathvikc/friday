@@ -46,7 +46,7 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 
 **Content is put into each tool, not referenced.** Agents skip "go read this file" instructions, so Devin, Copilot and Codex get your soul, profile, rules and memory rendered in, and Friday re-renders them after every change. Claude Code is the exception: it resolves `@imports` itself, so it reads `~/.friday` live. Each tool also gets wording tuned to how its own system prompt works (see [docs/prompting.md](docs/prompting.md)).
 
-- **Your files are safe.** In a shared file Friday only owns the text between `<!-- friday:start -->` and `<!-- friday:end -->`, backs the file up before touching it the first time, and `friday uninstall` returns it byte-for-byte. Where a tool supports a folder of instruction files, Friday uses its own file and never touches yours.
+- **Your files are safe.** In a shared file Friday only owns the text between `<!-- friday:start -->` and `<!-- friday:end -->`, snapshots everything it's about to change (`friday backup`), and `friday uninstall` returns the file byte-for-byte. Where a tool supports a folder of instruction files, Friday uses its own file and never touches yours.
 - **One skills folder for three tools.** Devin, Copilot and Codex all read `~/.agents/skills`, so skills are installed once there instead of being duplicated. Skills you wrote yourself are never overwritten.
 - **Repo files are never touched.** Personal memory never goes into `.github/copilot-instructions.md` or a project `AGENTS.md`.
 - **Easy to find and clean up.** Skills are always `friday-*` (`friday teach --skill deploy` installs `friday-deploy`), Friday's own files are `friday*`, shared files carry `friday:start`/`friday:end` markers, and `friday files` lists all of it.
@@ -85,6 +85,7 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday template [--eject]` | Print the built-in template, or copy it to `~/.friday/instructions/base.md` to own it. |
 | `friday remember / recall / teach / forget` | Memory, see above. `recall --deep` also searches local transcripts. |
 | `friday save-conversation [--title T] <- \| --file F>` | Save a verbatim conversation (agents run this via the skill). |
+| `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
@@ -111,7 +112,7 @@ The template engine is deliberately tiny: `{{var}}`, `{{#if x}}…{{else}}…{{/
 ## Roadmap
 
 1. ✅ Core: home layout, renderer, adapters (Devin, Copilot, Codex, Claude Code), remember / recall / teach / forget, doctor, dry-run, git history, install picker, per-tool wording
-2. Install backups: snapshot every file an install, sync or upgrade touches, keep the last 5, `friday backup list|restore`
+2. ✅ Install backups (`friday backup`), source auto-detection, Codex sandbox access, transcript fallback for `recall`, `friday-save-conversation`, `friday files`
 3. MCP server (`friday mcp`), registered through each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`)
 4. Hooks: inject `inbox/agent.md` at session start, capture at session end
 5. Background daemon: mine local transcripts from each tool, distill them with the tool's own headless mode (`devin -p`, `copilot -p`, `codex exec --ephemeral`), journal, inbox and daily digest

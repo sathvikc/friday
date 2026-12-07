@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, createCtx, FridayError, pretty, resolvePath } from './context.js';
-import { type Config, loadConfig } from './config.js';
+import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
@@ -17,6 +17,7 @@ import { CURATED, curatedPath } from './memory.js';
 import { isWriteDenied, readText, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
+import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
@@ -40,6 +41,7 @@ Memory
   friday save-conversation [--title t] <- | --file f>      Save a verbatim conversation (from an agent)
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
   friday files                                            Everything Friday wrote outside ~/.friday
+  friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -209,11 +211,14 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         out('Nothing selected.');
         return 0;
       }
-      for (const a of adapters) {
-        out(`${a.name}`);
-        for (const l of describeReport(ctx, installAdapter(ctx, cfg, a))) out(l);
-        if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
-      }
+      const { backup } = withBackup(ctx, cfg, 'install', adapters, () => {
+        for (const a of adapters) {
+          out(`${a.name}`);
+          for (const l of describeReport(ctx, installAdapter(ctx, cfg, a))) out(l);
+          if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
+        }
+      });
+      if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this install).`);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: install ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
     }
@@ -222,15 +227,18 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const cfg = loadConfig(ctx);
       const adapters = await selectAdapters(ctx, args, cfg, 'uninstall');
       if (!adapters.length) out('Nothing installed.');
-      for (const a of adapters) {
-        // Remove from config first so shared skill folders are cleaned when the last user goes.
-        const before = [...cfg.harnesses];
-        cfg.harnesses = cfg.harnesses.filter((h) => h !== a.id);
-        const touched = uninstallAdapter(ctx, cfg, a);
-        cfg.harnesses = before;
-        out(`${a.name}: ${touched.length ? touched.map((t) => pretty(t, ctx)).join(', ') : 'nothing to remove'}`);
-        if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
-      }
+      const { backup } = withBackup(ctx, cfg, 'uninstall', adapters, () => {
+        for (const a of adapters) {
+          // Remove from config first so shared skill folders are cleaned when the last user goes.
+          const before = [...cfg.harnesses];
+          cfg.harnesses = cfg.harnesses.filter((h) => h !== a.id);
+          const touched = uninstallAdapter(ctx, cfg, a);
+          cfg.harnesses = before;
+          out(`${a.name}: ${touched.length ? touched.map((t) => pretty(t, ctx)).join(', ') : 'nothing to remove'}`);
+          if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
+        }
+      });
+      if (backup) out(`Backup ${backup} (\`friday backup restore\` puts it back).`);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: uninstall ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
     }
@@ -241,10 +249,13 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         out('Nothing installed yet. Run `friday install`.');
         return 0;
       }
-      for (const r of syncAll(ctx, cfg)) {
+      const installed = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
+      const { result, backup } = withBackup(ctx, cfg, 'sync', installed, () => syncAll(ctx, cfg));
+      for (const r of result) {
         out(getAdapter(ctx, r.id).name);
         for (const l of describeReport(ctx, r)) out(l);
       }
+      if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this sync).`);
       if (cfg.git) gitCommit(ctx, 'friday: sync');
       return 0;
     }
@@ -400,6 +411,46 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       afterChange(ctx, cfg, `friday: forget ${hits.length} line(s)`);
       out(`\nForgot ${hits.length} line(s). \`friday undo\` brings them back.`);
       return 0;
+    }
+
+    case 'backup':
+    case 'backups': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      if (sub === 'list') {
+        const sets = listBackups(ctx);
+        if (!sets.length) {
+          out('No backups yet. Friday makes one whenever install, uninstall or sync changes files outside ~/.friday.');
+          return 0;
+        }
+        sets.forEach((b, i) => out(`${String(i + 1).padStart(2)}  ${b.id}  ${b.reason.padEnd(9)} ${b.tools.join(', ')}  (${b.entries.length} paths)`));
+        out(`\nKeeping the last ${cfg.backups.keep} (backups.keep in friday.json). \`friday backup restore [n|id]\` restores one (default: 1, the newest).`);
+        return 0;
+      }
+      if (sub === 'create') {
+        const installed = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
+        if (!installed.length) throw new FridayError('Nothing installed to back up.');
+        const { backup } = withBackup(ctx, cfg, 'manual', installed, () => undefined, { always: true });
+        out(backup ? `Backup ${backup}.` : 'Nothing to back up.');
+        return 0;
+      }
+      if (sub === 'restore') {
+        const set = findBackup(ctx, args.pos[1]);
+        const tools = loadAdapters(ctx).filter((a) => set.tools.includes(a.id) || cfg.harnesses.includes(a.id));
+        // The restore is itself backed up, so it can be undone the same way.
+        const { result, backup } = withBackup(ctx, cfg, 'restore', tools, () => restoreBackup(ctx, set));
+        if (!ctx.dryRun) {
+          cfg.harnesses = [...set.harnesses];
+          saveConfig(ctx, cfg);
+          if (cfg.git) gitCommit(ctx, `friday: restore backup ${set.id}`);
+        }
+        out(`Restored ${set.id} (from before that ${set.reason}): ${result.length ? '' : 'nothing differed.'}`);
+        for (const p of result) out(`  ${pretty(p, ctx)}`);
+        if (backup) out(`Backup ${backup} holds what was there just now.`);
+        out('Memory in ~/.friday is unchanged; use `friday history` / `friday undo` for that.');
+        return 0;
+      }
+      throw new FridayError('Usage: friday backup [list|create|restore [n|id]]');
     }
 
     case 'history': {

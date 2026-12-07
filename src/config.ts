@@ -14,6 +14,8 @@ export interface Config {
   recent: { days: number; maxChars: number };
   /** Auto-commit every change in ~/.friday. */
   git: boolean;
+  /** Backup sets of files outside ~/.friday, taken before install, uninstall, sync and restore. */
+  backups: { keep: number };
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -22,6 +24,7 @@ export const DEFAULT_CONFIG: Config = {
   caps: { identity: 600, soul: 2500, user: 2000, rules: 2500, memory: 3000 },
   recent: { days: 3, maxChars: 1500 },
   git: true,
+  backups: { keep: 5 },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -42,6 +45,7 @@ export function loadConfig(ctx: Ctx): Config {
     ...parsed,
     caps: { ...DEFAULT_CONFIG.caps, ...(parsed.caps ?? {}) },
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
+    backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     harnesses: parsed.harnesses ?? [],
   };
 }
