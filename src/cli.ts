@@ -9,6 +9,11 @@ import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js'
 import { addHarness, describeReport, installAdapter, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { forget, recall, remember, teach, teachSkill } from './memory.js';
 import { renderInstructions } from './instructions.js';
+import type { AdapterSpec } from './adapters/types.js';
+import { BASE_TEMPLATE } from './templates.js';
+import { spawnSync } from 'node:child_process';
+import { CURATED, curatedPath } from './memory.js';
+import { readText, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 
@@ -16,12 +21,14 @@ const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Cl
 
 Setup
   friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
-  friday install [tool...] [--all]     Add Friday to tools (default: every tool found on this machine)
+  friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
   friday render <tool>                 Print exactly what a tool receives
+  friday edit <soul|user|rules|...>    Open a memory file in your editor, then sync every tool
+  friday template [--eject]            Print the instruction template (--eject: copy it to edit)
 
 Memory
   friday remember [--from <tool>] [--tag <t>] "<fact>"    Add a note to today's journal
@@ -36,9 +43,9 @@ Flags
   --dry-run   Show what would change without writing anything
   FRIDAY_HOME overrides ~/.friday
 
-Tools: devin, copilot (VS Code + CLI), codex, claude`;
+Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject']);
 
 interface Args {
   cmd: string;
@@ -112,9 +119,37 @@ function afterChange(ctx: Ctx, cfg: Config, message: string): void {
   if (cfg.git) gitCommit(ctx, message);
 }
 
-function selectAdapters(ctx: Ctx, args: Args, cfg: Config | null, mode: 'install' | 'uninstall') {
+/** Let the user choose which tools share Friday. Found tools are pre-selected. */
+export async function pickAdapters(ctx: Ctx, cfg: Config): Promise<AdapterSpec[]> {
+  const all = loadAdapters(ctx);
+  const found = all.map((a) => detectAdapter(ctx, a).detected);
+  ctx.out('Which tools should share Friday?');
+  all.forEach((a, i) => {
+    const tags = [found[i] ? 'found' : 'not found', cfg.harnesses.includes(a.id) ? 'installed' : ''].filter(Boolean).join(', ');
+    ctx.out(`  ${i + 1}. [${found[i] ? 'x' : ' '}] ${a.name.padEnd(16)} ${tags}`);
+  });
+  const answer = (await ctx.prompt('Numbers or names, comma-separated. Enter = the [x] ones, a = all, q = cancel: ')).trim().toLowerCase();
+  if (answer === 'q') return [];
+  if (answer === 'a' || answer === 'all') return all;
+  if (answer === '') {
+    const picked = all.filter((_a, i) => found[i]);
+    if (!picked.length) throw new FridayError('None of the supported tools were found. Type their numbers or names instead.');
+    return picked;
+  }
+  const picked: AdapterSpec[] = [];
+  for (const token of answer.split(/[\s,]+/).filter(Boolean)) {
+    const n = Number(token);
+    const a = Number.isInteger(n) ? all[n - 1] : all.find((x) => x.id === token || x.name.toLowerCase() === token);
+    if (!a) throw new FridayError(`"${token}" isn't one of the options.`);
+    if (!picked.includes(a)) picked.push(a);
+  }
+  return picked;
+}
+
+async function selectAdapters(ctx: Ctx, args: Args, cfg: Config, mode: 'install' | 'uninstall'): Promise<AdapterSpec[]> {
   const all = loadAdapters(ctx);
   if (args.pos.length) return args.pos.map((id) => getAdapter(ctx, id));
+  if (mode === 'install' && !args.flags.all && !args.flags.yes && ctx.interactive) return pickAdapters(ctx, cfg);
   if (args.flags.all) return mode === 'install' ? all : all.filter((a) => cfg?.harnesses.includes(a.id));
   if (mode === 'uninstall') return all.filter((a) => cfg?.harnesses.includes(a.id));
   const found = all.filter((a) => detectAdapter(ctx, a).detected);
@@ -147,7 +182,11 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
 
     case 'install': {
       const cfg = loadConfig(ctx);
-      const adapters = selectAdapters(ctx, args, cfg, 'install');
+      const adapters = await selectAdapters(ctx, args, cfg, 'install');
+      if (!adapters.length) {
+        out('Nothing selected.');
+        return 0;
+      }
       for (const a of adapters) {
         out(`${a.name}`);
         for (const l of describeReport(ctx, installAdapter(ctx, cfg, a))) out(l);
@@ -159,7 +198,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
 
     case 'uninstall': {
       const cfg = loadConfig(ctx);
-      const adapters = selectAdapters(ctx, args, cfg, 'uninstall');
+      const adapters = await selectAdapters(ctx, args, cfg, 'uninstall');
       if (!adapters.length) out('Nothing installed.');
       for (const a of adapters) {
         // Remove from config first so shared skill folders are cleaned when the last user goes.
@@ -219,6 +258,34 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const id = args.pos[0];
       if (!id) throw new FridayError('Usage: friday render <tool>');
       out(renderInstructions(ctx, cfg, getAdapter(ctx, id)).trimEnd());
+      return 0;
+    }
+
+    case 'template': {
+      const target = path.join(ctx.fridayHome, 'instructions', 'base.md');
+      if (!args.flags.eject) {
+        out((readText(target) ?? BASE_TEMPLATE).trimEnd());
+        return 0;
+      }
+      if (readText(target) !== null) throw new FridayError(`${pretty(target, ctx)} already exists.`);
+      writeText(ctx, target, BASE_TEMPLATE);
+      out(`Wrote ${pretty(target, ctx)}. Friday now renders from your copy (delete it to get built-in upgrades again).`);
+      return 0;
+    }
+
+    case 'edit': {
+      const cfg = loadConfig(ctx);
+      const name = (args.pos[0] ?? '').toLowerCase().replace(/\.md$/, '');
+      const extra: Record<string, string> = { heartbeat: 'HEARTBEAT.md', template: 'instructions/base.md' };
+      const key = Object.keys(CURATED).find((k) => k === name) as keyof typeof CURATED | undefined;
+      const file = key ? curatedPath(ctx, key) : extra[name] ? path.join(ctx.fridayHome, extra[name]!) : null;
+      if (!file) throw new FridayError(`Usage: friday edit <${[...Object.keys(CURATED), ...Object.keys(extra)].join('|')}>`);
+      if (name === 'template' && readText(file) === null) writeText(ctx, file, BASE_TEMPLATE);
+      const editor = ctx.env.VISUAL || ctx.env.EDITOR || (ctx.platform === 'win32' ? 'notepad' : ctx.platform === 'darwin' ? 'open -W -t' : 'vi');
+      const r = spawnSync(`${editor} "${file}"`, { stdio: 'inherit', shell: true });
+      if (r.status !== 0) throw new FridayError(`Editor exited with status ${r.status}.`);
+      afterChange(ctx, cfg, `friday: edit ${path.basename(file)}`);
+      out(`Saved ${pretty(file, ctx)} and synced ${cfg.harnesses.length} tool(s).`);
       return 0;
     }
 

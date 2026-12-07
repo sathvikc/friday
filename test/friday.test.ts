@@ -18,6 +18,7 @@ function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; li
     platform: 'linux',
     out: (l) => lines.push(l),
     now: () => new Date(2026, 11, 7, 9, 30),
+    interactive: false,
   });
   const read = (p: string) => {
     try {
@@ -79,7 +80,9 @@ test('install → every tool gets instructions and skills; user files preserved 
   const devin = read('.config/devin/AGENTS.md')!;
   assert.ok(devin.startsWith('<!-- friday:start'), 'block is prepended');
   assert.ok(devin.endsWith('# My rules\n- Use pnpm\n'), 'user rules kept');
-  assert.ok(devin.includes('You are **Jarvis**'));
+  assert.ok(devin.includes('The user calls you **Jarvis**'));
+  assert.ok(!/\bYou are \*\*/.test(devin), 'never fights the tool identity');
+  assert.ok(devin.includes('## In Devin'), 'devin overlay');
   assert.ok(devin.includes('remember --from devin'));
   assert.equal(fs.readdirSync(path.join(home, '.friday/backups')).length, 1);
 
@@ -89,7 +92,11 @@ test('install → every tool gets instructions and skills; user files preserved 
   assert.ok(copilot.includes('--from copilot'));
 
   assert.ok(read('.codex/AGENTS.md')!.includes('--from codex'));
-  assert.ok(read('.claude/rules/friday.md')!.includes('--from claude'));
+  const claude = read('.claude/rules/friday.md')!;
+  assert.ok(claude.includes('--from claude'));
+  assert.ok(claude.includes('@~/.friday/SOUL.md'), 'Claude imports memory files live');
+  assert.ok(!claude.includes('## Soul'), 'and does not inline them');
+  assert.ok(devin.includes('## Soul') && devin.includes('Be direct'), 'other tools get the content inline');
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
@@ -247,7 +254,7 @@ test('custom adapters from ~/.friday/adapters/*.json', async () => {
   await cli(ctx, 'install', 'acme');
   const text = read('.acme/RULES.md')!;
   assert.ok(text.includes('remember --from acme'));
-  assert.ok(text.includes('## Notes for Acme Internal Agent'));
+  assert.ok(text.includes('## In Acme Internal Agent'));
   assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
 });
 
@@ -283,4 +290,45 @@ test('git history: every change is committed and undo reverts it', async (t) => 
   await cli(ctx, 'undo');
   assert.ok(!read('.friday/RULES.md')!.includes('Never use tabs'));
   assert.ok(!read('.codex/AGENTS.md')!.includes('Never use tabs'), 'tools re-synced after undo');
+});
+
+test('install picker: Enter takes found tools, numbers and names work, q cancels', async () => {
+  const { ctx, home, read } = sandbox();
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  await cli(ctx, 'init');
+  const answers = ['', '1, copilot', 'q'];
+  const shown: string[] = [];
+  const ictx = { ...ctx, interactive: true, out: (l: string) => shown.push(l), prompt: async () => answers.shift()! };
+
+  await run(['install'], ictx);
+  assert.ok(shown.some((l) => /3\. \[x\] Codex/.test(l)), 'found tool pre-selected');
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['codex']);
+
+  await run(['install'], ictx);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
+
+  await run(['install'], ictx);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
+  await assert.rejects(run(['install'], { ...ictx, prompt: async () => '9' }), /isn't one of the options/);
+});
+
+test('windows paths: Devin under %APPDATA%, others under the user profile', async () => {
+  const { ctx, home } = sandbox();
+  const appdata = path.join(home, 'AppData', 'Roaming');
+  const wctx = { ...ctx, platform: 'win32' as NodeJS.Platform, env: { PATH: '', APPDATA: appdata } };
+  await cli(wctx, 'init');
+  await cli(wctx, 'install', 'devin', 'codex');
+  assert.ok(hasBlock(fs.readFileSync(path.join(appdata, 'devin', 'AGENTS.md'), 'utf8')));
+  assert.ok(hasBlock(fs.readFileSync(path.join(home, '.codex', 'AGENTS.md'), 'utf8')));
+});
+
+test('template: built in by default, --eject gives the user a copy that wins', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex');
+  await cli(ctx, 'template', '--eject');
+  const base = path.join(home, '.friday/instructions/base.md');
+  fs.writeFileSync(base, fs.readFileSync(base, 'utf8').replace('## Using memory', '## Memory tools (custom)'));
+  await cli(ctx, 'sync');
+  assert.ok(read('.codex/AGENTS.md')!.includes('## Memory tools (custom)'));
 });

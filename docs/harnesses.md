@@ -4,6 +4,10 @@ What each tool reads and offers, verified on 2026-12-07 against official docs an
 
 ## Devin (CLI + Devin Local)
 
+Verified with **devin 3000.16.16** on a throwaway HOME (no login needed): `devin rules list` shows `~/.config/devin/AGENTS.md` as `Standard · always-on` and `~/.claude/CLAUDE.md` as `Claude · always-on` (but not `~/.claude/rules/*`); `devin skills list` shows Friday's skills from `~/.agents/skills`; `devin skills paths` lists user skills in `~/.config/devin/skills`, `~/.config/cognition/skills`, `~/.agents/skills`. Base prompt starts "You are Devin, a powerful agentic AI coding assistant created by Cognition".
+
+Install: `curl -fsSL https://cli.devin.ai/install.sh | bash` (macOS/Linux, into `~/.local/share/devin` + `~/.local/bin/devin`), `brew install --cask devin-cli`, or `irm https://static.devin.ai/cli/setup.ps1 | iex` (Windows).
+
 Source: docs.devin.ai (`/cli/extensibility/rules`, `/skills/overview`, `/mcp/configuration`, `/hooks/overview`, `/hooks/lifecycle-hooks`, `/reference/commands`, `/reference/configuration/read-config-from`).
 
 | | |
@@ -16,7 +20,9 @@ Source: docs.devin.ai (`/cli/extensibility/rules`, `/skills/overview`, `/mcp/con
 | Headless | `devin -p "<prompt>"`, `--prompt-file`, `--model`, `--permission-mode`. `-p` fails in untrusted dirs unless `--respect-workspace-trust false`. |
 | Sessions | `devin list --format json`. Local store reported at `~/.local/share/devin/cli/sessions.db` (SQLite), not documented officially. |
 
-## GitHub Copilot (VS Code agent mode + Copilot CLI)
+## GitHub Copilot (VS Code agent mode, Copilot CLI, GitHub Copilot app)
+
+The GitHub Copilot app (macOS, Windows, Linux) "is built on GitHub Copilot CLI": skills and MCP servers configured for the CLI are automatically available in it, and it has its own "App instructions" field (Settings → Sessions). The docs don't say outright that it reads `~/.copilot/instructions`; it should, since it runs on the CLI runtime. Verify on a real install. Source: https://docs.github.com/en/copilot/concepts/copilot-surfaces/github-copilot-app, https://docs.github.com/en/copilot/how-tos/github-copilot-app/customize-github-copilot-app
 
 Source: `copilot help config`, `copilot help hooks`, `copilot help environment`, `copilot skill --help`, `copilot instruction list` (Copilot CLI 1.0.121), and microsoft/vscode-docs `docs/agents/reference/*` (approved 2026-12-02). VS Code's "Copilot" harness is the same runtime as the CLI and reads the same `~/.copilot`.
 
@@ -59,9 +65,20 @@ Source: code.claude.com/docs (`memory`, `skills`, `hooks`, `mcp`, `sessions`, `c
 | Headless | `claude -p --output-format json --no-session-persistence --model <m>`. |
 | Sessions | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`. Format is internal and changes between versions. |
 
+## macOS / Windows paths
+
+| Tool | macOS / Linux | Windows |
+|---|---|---|
+| Devin rules | `~/.config/devin/AGENTS.md` | `%APPDATA%\devin\AGENTS.md` |
+| Copilot | `~/.copilot/` | `%USERPROFILE%\.copilot\` |
+| Codex | `~/.codex/` | `%USERPROFILE%\.codex\` |
+| Claude Code | `~/.claude/` | `%USERPROFILE%\.claude\` |
+| Shared skills | `~/.agents/skills/` | `%USERPROFILE%\.agents\skills\` |
+| VS Code user data (detection only) | `~/Library/Application Support/Code/User` (mac), `~/.config/Code/User` | `%APPDATA%\Code\User` |
+
 ## Cross-tool overlaps to remember
 
-- Devin reads `~/.claude/CLAUDE.md`, so Friday writes Claude Code memory to `~/.claude/rules/` to avoid double-loading in Devin.
+- Devin reads `~/.claude/CLAUDE.md`, so Friday writes Claude Code memory to `~/.claude/rules/` to avoid double-loading in Devin (verified: `devin rules list` doesn't show `rules/`).
 - Devin, Copilot and Codex all read `~/.agents/skills`, so skills are installed there once. Devin also imports `~/.copilot/skills` and `~/.codex/skills`, so Friday never writes those.
 - VS Code can load `~/.claude/rules` for some harnesses. If Copilot in VS Code shows Friday twice, keep only one of the copilot or claude adapters on that machine.
 - Codex and Copilot both read a repo's `AGENTS.md`/`CLAUDE.md`. That's project territory and Friday stays out of it.
