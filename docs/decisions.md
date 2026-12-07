@@ -44,8 +44,6 @@ Why Friday is shaped the way it is. Newest first within each section. Add an ent
 - **Which write path escapes a sandbox.** A command the agent runs (`friday remember`) is a child of the sandboxed shell, so it inherits the sandbox no matter where `friday` is installed (verified: EROFS inside `codex sandbox`). MCP servers and hooks are started by the tool itself, outside the agent's command sandbox, so they're the clean write path where available (verify per tool when building them). MCP and hooks can be switched off by org policy, so the CLI stays the universal path, and the writable root below keeps it working. Allowlisting `friday` in each tool's permissions (roadmap) removes approval prompts; it doesn't lift a sandbox.
 - **Make the sandbox allow Friday, don't ask agents to escalate.** Codex's default workspace-write sandbox makes `~/.friday` read-only, so `remember` would fail or prompt every time. Install adds exactly one writable root (`~/.friday`) in a marked block. Permission-profile setups are someone's deliberate security config, so Friday prints the line instead of editing it. Re-rendering other tools from inside a sandbox is allowed to fail: the note is saved, and the next sync catches up.
 
-## Roadmap (agreed, not built)
+## Roadmap
 
-1. **Hooks**: session start injects `inbox/agent.md`; session end captures. Codex requires one-time trust.
-2. **Background daemon** (24/7 feel): watch each tool's transcripts; process sessions only when they're inactive (native signal, idle timeout as fallback); distill with the user's chosen tool in headless mode; write journal, `inbox/agent.md` (handoffs) and `inbox/user.md` (digest). Exclude Friday's own runs (feedback loop) and strip injected memory before distilling (echo).
-3. `reflect` (journal → curated memory), interactive `teach`, `import --from openclaw|hermes`, `friday test` (headless smoke test per tool), allowlisting the `friday` command in each tool's permissions.
+Moved to [roadmap.md](roadmap.md), one checklist with stable IDs (R1, R2, …).

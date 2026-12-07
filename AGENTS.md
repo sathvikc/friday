@@ -4,7 +4,8 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 
 ## Read first
 - `PENDING.md` if present: local-only handoff notes (gitignored, never pushed). What is left, in order, including what needs the user.
-- `README.md`: what users see, commands, layout, roadmap.
+- `README.md`: what users see, commands, layout.
+- `docs/roadmap.md`: what to build next, in order.
 - `docs/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
 - `docs/harnesses.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
 - `docs/prompting.md`: how instructions are worded per tool, and why.
@@ -55,7 +56,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 - **Commits:** imperative subject, body explains why. Don't commit `dist/` or `node_modules/`.
 
 ## Testing against real tools
-Real CLIs verified in this repo's history: Copilot CLI 1.0.121 (`copilot instruction list`, `copilot skill list`) and Devin 3000.16.16 (`devin rules list|show`, `devin skills list|paths`), both against a throwaway `HOME`. Neither needs a login for these commands. Codex 0.174 was checked via `--help` only. Repeat these when touching adapters:
+Real CLIs verified in this repo's history, all against a throwaway `HOME` and none needing a login: Copilot CLI 1.0.121 (`copilot instruction list`, `skill list`, `mcp get`), Devin 3000.16.16 (`devin rules list|show`, `skills list|paths`, `mcp list`), Codex 0.174 (`codex sandbox`, `mcp list`) and Claude Code 2.1.337 (`claude mcp list` health check). Repeat these when touching adapters:
 ```
 export HOME=$(mktemp -d)
 node dist/src/cli.js init && node dist/src/cli.js install --yes
@@ -75,7 +76,4 @@ node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns
 Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/harnesses.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
 
 ## Current state and next steps
-Milestone 1 (core) is done, plus source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation` and `friday files`. Open questions: does the Copilot desktop app read `~/.copilot/instructions`? Can one Devin session read another's history (would make Devin transcripts searchable)? Next, in order (details in `docs/decisions.md` → Roadmap):
-1. **Hooks**: session-start inject of `inbox/agent.md`; session-end capture. Codex needs one-time trust in `/hooks`.
-2. **Daemon**: mine transcripts, distill with the tool's own headless mode, journal, inbox, digest. Exclude Friday's own runs (`--ephemeral`, `FRIDAY_INTERNAL=1`).
-3. `friday reflect`, interactive `teach`, `import --from openclaw|hermes`, `friday test`, permission allowlisting of the `friday` command per tool.
+Shipped: core, source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation`, `friday files`. **What's next is `docs/roadmap.md`**, in order, with stable IDs (R1…). Work it top to bottom; when you finish an item, tick it, add the decision to `docs/decisions.md` and verified facts to `docs/harnesses.md`. Things that need a logged-in tool or the user are in `PENDING.md` (local only, if present).
