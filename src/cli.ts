@@ -31,9 +31,9 @@ Setup
   friday template [--eject]            Print the instruction template (--eject: copy it to edit)
 
 Memory
-  friday remember [--from <tool>] [--tag <t>] "<fact>"    Add a note to today's journal
+  friday remember [--tag <t>] "<fact>"                   Add a note to today's journal (tool + project detected)
   friday recall "<keywords>" [--limit n]                  Search everything Friday knows
-  friday teach [--as user|rule|memory] [--from <tool>] "<text>"
+  friday teach [--as user|rule|memory] "<text>"
   friday teach --skill <name> --description "<when>" <steps | ->   Create a skill in every tool
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
   friday history [-n 20]                                  Recent memory changes
@@ -41,6 +41,7 @@ Memory
 
 Flags
   --dry-run   Show what would change without writing anything
+  --from <x>  Override the detected source tool (rarely needed)
   FRIDAY_HOME overrides ~/.friday
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;

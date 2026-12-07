@@ -54,11 +54,13 @@ Agents reach memory through plain terminal commands, so it works even where an o
 
 ```
 friday recall "ledger postgres"
-friday remember --from devin "Ledger service moves to Postgres 17 in Q1"
-friday teach --from copilot "never force-push shared branches"
+friday remember "Ledger service moves to Postgres 17 in Q1"
+friday teach "never force-push shared branches"
 friday teach --skill deploy-ledger --description "Deploy the ledger service" - < steps.md
 friday forget "ledger postgres" --yes
 ```
+
+Agents never say who they are. Friday works out which tool ran the command (process tree first, then the env vars each tool sets), plus the model when the tool exposes it and the git project, and stamps the note: `- 09:30 [devin/opus · ledger-api] Ledger service moves to Postgres 17 in Q1`. `recall` shows that stamp, so you know where a memory came from. `--from <tool>` exists as an override and is rarely needed.
 
 Every change re-renders every installed tool immediately, so something taught in Copilot is known in Devin's next session.
 
