@@ -112,12 +112,11 @@ The template engine is deliberately tiny: `{{var}}`, `{{#if x}}…{{else}}…{{/
 
 ## Roadmap
 
+Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped so far:
+
 1. ✅ Core: home layout, renderer, adapters (Devin, Copilot, Codex, Claude Code), remember / recall / teach / forget, doctor, dry-run, git history, install picker, per-tool wording
 2. ✅ Install backups (`friday backup`), source auto-detection, Codex sandbox access, transcript fallback for `recall`, `friday-save-conversation`, `friday files`
 3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
-4. Hooks: inject `inbox/agent.md` at session start, capture at session end
-5. Background daemon: mine local transcripts from each tool, distill them with the tool's own headless mode (`devin -p`, `copilot -p`, `codex exec --ephemeral`), journal, inbox and daily digest
-6. `friday reflect` (journal → curated memory, single writer), interactive `teach`, `friday import --from openclaw|hermes`, `friday test`
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 
