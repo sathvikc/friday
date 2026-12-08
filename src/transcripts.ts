@@ -176,7 +176,15 @@ function devinTurn(raw: unknown): Turn | null {
  * branch, `message_nodes.parent_node_id` links back to the first. Devin keeps writing to the database
  * (WAL mode), so Friday reads a private copy of it and its -wal/-shm files, never the live file.
  */
-export function devinSessions(db: string): Array<{ id: string; mtime: Date; turns: LineTurn[] }> {
+export interface DevinSession {
+  id: string;
+  started: Date;
+  mtime: Date;
+  cwd?: string;
+  turns: LineTurn[];
+}
+
+export function devinSessions(db: string): DevinSession[] {
   const lib = loadSqlite();
   if (!lib || !fs.existsSync(db)) return [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-devin-'));
@@ -187,7 +195,7 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
     const conn = new lib.DatabaseSync(path.join(tmp, 'sessions.db'), { readOnly: true });
     try {
       const nodes = conn.prepare('SELECT node_id, parent_node_id, chat_message FROM message_nodes WHERE session_id = ?');
-      const out: Array<{ id: string; mtime: Date; turns: LineTurn[] }> = [];
+      const out: DevinSession[] = [];
       for (const s of conn.prepare('SELECT * FROM sessions').all()) {
         if (s.hidden) continue;
         const byId = new Map(nodes.all(s.id as string).map((r) => [r.node_id, r]));
@@ -198,7 +206,14 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
           const t = devinTurn(n.chat_message);
           if (t) turns.unshift({ ...t, line: Number(n.node_id) });
         }
-        out.push({ id: String(s.id), mtime: new Date(Number(s.last_activity_at ?? s.created_at) * 1000), turns });
+        const at = (v: unknown) => new Date(Number(v) * 1000);
+        out.push({
+          id: String(s.id),
+          started: at(s.created_at ?? s.last_activity_at),
+          mtime: at(s.last_activity_at ?? s.created_at),
+          cwd: typeof s.working_directory === 'string' ? s.working_directory : undefined,
+          turns,
+        });
       }
       return out;
     } finally {
@@ -209,6 +224,22 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * Turns as markdown in the friday-save-conversation format: `## User` / `## Assistant` sections, text
+ * word for word. One reply is often split across lines (text, tool call, text), so consecutive
+ * assistant parts are joined; separate user messages stay separate. Empty string for no turns.
+ */
+export function renderConversation(turns: Turn[]): string {
+  const parts: string[] = [];
+  let last: Turn['role'] | null = null;
+  for (const turn of turns) {
+    if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
+    else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
+    last = turn.role;
+  }
+  return parts.join('');
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -229,17 +260,8 @@ export function sessionConversation(ctx: Ctx, tool: string): { tool: string; fil
     const sources = adapterSources(ctx, a)
       .filter((src) => re.test(src.file))
       .sort((x, y) => (x.file < y.file ? -1 : 1));
-    const parts: string[] = [];
-    let last: Turn['role'] | null = null;
-    for (const src of sources) {
-      for (const turn of src.turns({ dedupe: false })) {
-        // One reply is often split across lines (text, tool call, text); separate user messages stay separate.
-        if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
-        else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
-        last = turn.role;
-      }
-    }
-    if (parts.length) return { tool: a.id, files: sources.map((src) => src.file), markdown: parts.join('') };
+    const markdown = renderConversation(sources.flatMap((src) => src.turns({ dedupe: false })));
+    if (markdown) return { tool: a.id, files: sources.map((src) => src.file), markdown };
   }
   return null;
 }
@@ -299,7 +321,28 @@ export interface TranscriptSource {
   /** A file, or `<db>#<session id>` for a session inside a database. */
   file: string;
   mtime: Date;
+  /** One conversation, even when it spans several files (adapter `transcripts.key`). */
+  key: string;
+  started: Date;
+  /** The working directory the session ran in, when the transcript records one. */
+  cwd: () => string | undefined;
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
+}
+
+/** The first `"cwd":"…"` in a transcript's first 64 KB (Claude lines, Codex session_meta, Copilot session.start). */
+function cwdOf(file: string): string | undefined {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      const m = /"cwd":\s*"((?:[^"\\]|\\.)*)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+      return m ? (JSON.parse(`"${m[1]}"`) as string) : undefined;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /** One adapter's transcripts, subagent threads left out. */
@@ -307,17 +350,36 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   const t = a.transcripts;
   if (!t) return [];
   const exclude = t.exclude ? new RegExp(t.exclude) : null;
+  const keyRe = t.key ? new RegExp(t.key) : null;
+  const keyOf = (file: string) => keyRe?.exec(file)?.[1] ?? path.basename(file).replace(/\.[^.]+$/, '');
   const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match)).filter((f) => !exclude?.test(f));
   if (t.format === 'devin-sqlite') {
     return files.flatMap((db) =>
-      devinSessions(db).map((s) => ({ tool: a.id, file: `${db}#${s.id}`, mtime: s.mtime, turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)) })),
+      devinSessions(db).map((s) => ({
+        tool: a.id,
+        file: `${db}#${s.id}`,
+        key: keyOf(`${db}#${s.id}`),
+        mtime: s.mtime,
+        started: s.started,
+        cwd: () => s.cwd,
+        turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)),
+      })),
     );
   }
   const out: TranscriptSource[] = [];
   for (const file of files) {
     if (isSubagentThread(file)) continue;
     try {
-      out.push({ tool: a.id, file, mtime: fs.statSync(file).mtime, turns: (o) => readTurns(file, o) });
+      const st = fs.statSync(file);
+      out.push({
+        tool: a.id,
+        file,
+        key: keyOf(file),
+        mtime: st.mtime,
+        started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
+        cwd: () => cwdOf(file),
+        turns: (o) => readTurns(file, o),
+      });
     } catch {
       /* vanished */
     }
@@ -326,14 +388,14 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
 }
 
 /** Every tool's transcripts, newest first; subagent threads are left out before the cap applies. */
-export function transcriptSources(ctx: Ctx, max = 300): TranscriptSource[] {
+export function transcriptSources(ctx: Ctx, max = Infinity): TranscriptSource[] {
   return loadAdapters(ctx)
     .flatMap((a) => adapterSources(ctx, a))
     .sort((x, y) => y.mtime.getTime() - x.mtime.getTime())
     .slice(0, max);
 }
 
-function snippetAround(text: string, terms: string[], width = 220): string {
+export function snippetAround(text: string, terms: string[], width = 220): string {
   const flat = text.replace(/\s+/g, ' ');
   const lower = flat.toLowerCase();
   const at = Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0));
@@ -344,7 +406,7 @@ function snippetAround(text: string, terms: string[], width = 220): string {
 
 export function searchTranscripts(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
   const hits: TranscriptHit[] = [];
-  for (const { tool, file, mtime, turns } of transcriptSources(ctx)) {
+  for (const { tool, file, mtime, turns } of transcriptSources(ctx, 300)) {
     for (const t of turns()) {
       const lower = t.text.toLowerCase();
       const score = terms.filter((x) => lower.includes(x)).length;

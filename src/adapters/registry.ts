@@ -16,7 +16,7 @@ function validate(spec: AdapterSpec, source: string): AdapterSpec {
   if (!spec.instructions || !['block', 'file'].includes(spec.instructions.mode)) problems.push('instructions.mode must be "block" or "file"');
   if (!spec.instructions?.path) problems.push('instructions.path is required');
   if (!spec.capabilities) problems.push('capabilities is required');
-  for (const key of ['match', 'exclude'] as const) {
+  for (const key of ['match', 'exclude', 'key'] as const) {
     const re = spec.transcripts?.[key];
     if (re === undefined) continue;
     try {

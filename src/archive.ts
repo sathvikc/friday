@@ -1,0 +1,160 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { type Ctx, pretty } from './context.js';
+import { listDir, readText, writeText } from './fsx.js';
+import { projectName } from './source.js';
+import { renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
+
+/**
+ * Every tool's sessions as plain conversation: `~/.friday/sessions/<tool>/<YYYY-MM>/<file>.md`, the
+ * user's and the agent's messages word for word, nothing else (no tool calls, tool output or injected
+ * context). One file per conversation, kept current as the session grows, and still there after the
+ * tool deletes its own transcript. `sessions/` is outside Friday's git history: it's a copy, and a
+ * forgotten session must be really gone.
+ *
+ * `.index.json` maps each conversation to its archive file and the sources it was built from, so a
+ * refresh only re-reads what changed. A file the user deletes stays deleted.
+ */
+interface IndexEntry {
+  /** Archive file relative to sessions/, unset while the session has no turns yet. */
+  out?: string;
+  /** Source path → mtime (ms) at the last refresh. */
+  sources: Record<string, number>;
+  removed?: true;
+}
+interface ArchiveIndex {
+  version: 1;
+  sessions: Record<string, IndexEntry>;
+}
+
+export const sessionsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'sessions');
+const indexPath = (ctx: Ctx) => path.join(sessionsDir(ctx), '.index.json');
+
+function loadIndex(ctx: Ctx): ArchiveIndex {
+  try {
+    const parsed = JSON.parse(readText(indexPath(ctx)) ?? '') as ArchiveIndex;
+    if (parsed.version === 1 && parsed.sessions) return parsed;
+  } catch {
+    /* missing or unreadable: start over, files are rewritten in place */
+  }
+  return { version: 1, sessions: {} };
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const stamp = (d: Date) => `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+
+function render(ctx: Ctx, group: TranscriptSource[], body: string, project: string | undefined, cwd: string | undefined): string {
+  const first = body.match(/^## User\n\n(.*)$/m)?.[1] ?? '';
+  const title = first.replace(/\s+/g, ' ').trim().slice(0, 80) || `${group[0]!.tool} session`;
+  const started = new Date(Math.min(...group.map((s) => s.started.getTime())));
+  const last = new Date(Math.max(...group.map((s) => s.mtime.getTime())));
+  const lines = [
+    `# ${title}`,
+    '',
+    `- Tool: ${group[0]!.tool}`,
+    ...(cwd ? [`- Project: ${project ?? path.basename(cwd)} (${pretty(cwd, ctx)})`] : []),
+    `- Session: ${group[0]!.key}`,
+    `- Started: ${stamp(started)} · last activity ${stamp(last)}`,
+    `- Source: ${group.map((s) => pretty(s.file, ctx)).join(', ')}`,
+    '',
+    '',
+  ];
+  return lines.join('\n') + body;
+}
+
+/**
+ * Bring the archive up to date with every tool's transcripts. Throws a write error (EROFS, EACCES)
+ * when ~/.friday isn't writable here, e.g. inside an agent's sandbox: callers fall back to the raw
+ * transcripts.
+ */
+export function archiveSessions(ctx: Ctx): { created: number; updated: number; total: number } {
+  const root = sessionsDir(ctx);
+  const index = loadIndex(ctx);
+  const groups = new Map<string, TranscriptSource[]>();
+  for (const src of transcriptSources(ctx)) {
+    const id = `${src.tool}:${src.key}`;
+    groups.set(id, [...(groups.get(id) ?? []), src]);
+  }
+  let created = 0;
+  let updated = 0;
+  let dirty = false;
+  for (const [id, group] of groups) {
+    group.sort((x, y) => (x.file < y.file ? -1 : 1));
+    const entry = index.sessions[id];
+    if (entry?.removed) continue;
+    if (entry?.out && !fs.existsSync(path.join(root, entry.out))) {
+      index.sessions[id] = { ...entry, removed: true }; // the user deleted it: don't bring it back
+      dirty = true;
+      continue;
+    }
+    const sources = Object.fromEntries(group.map((s) => [s.file, s.mtime.getTime()]));
+    if (entry && JSON.stringify(entry.sources) === JSON.stringify(sources)) continue;
+    // The tool pruned part of a multi-file session: re-rendering would drop those turns from the copy.
+    if (entry && Object.keys(entry.sources).some((f) => !(f in sources))) continue;
+    const body = renderConversation(group.flatMap((s) => s.turns({ dedupe: false })));
+    let out = entry?.out;
+    if (body) {
+      if (!ctx.dryRun) fs.mkdirSync(root, { recursive: true, mode: 0o700 }); // every conversation, verbatim: owner only
+      const cwd = group.map((s) => s.cwd()).find(Boolean);
+      const project = cwd ? projectName(cwd, ctx.home) : undefined;
+      if (!out) {
+        const started = new Date(Math.min(...group.map((s) => s.started.getTime())));
+        const name = [day(started), `${pad(started.getHours())}${pad(started.getMinutes())}`, slug(project ?? (cwd ? path.basename(cwd) : '')), group[0]!.key.slice(0, 8)];
+        out = path.join(group[0]!.tool, day(started).slice(0, 7), `${name.filter(Boolean).join('-')}.md`);
+      }
+      if (writeText(ctx, path.join(root, out), render(ctx, group, body, project, cwd))) entry?.out ? updated++ : created++;
+    }
+    index.sessions[id] = { ...(out ? { out } : {}), sources };
+    dirty = true;
+  }
+  if (dirty) writeText(ctx, indexPath(ctx), JSON.stringify(index) + '\n');
+  const total = Object.values(index.sessions).filter((e) => e.out && !e.removed).length;
+  return { created, updated, total };
+}
+
+/** Search the archive: one hit per matching turn, best first, newer sessions first on ties. */
+export function searchArchive(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
+  const root = sessionsDir(ctx);
+  const files: Array<{ tool: string; file: string; mtime: Date }> = [];
+  for (const tool of listDir(root)) {
+    for (const month of listDir(path.join(root, tool))) {
+      for (const name of listDir(path.join(root, tool, month))) {
+        if (!name.endsWith('.md')) continue;
+        const file = path.join(root, tool, month, name);
+        try {
+          files.push({ tool, file, mtime: fs.statSync(file).mtime });
+        } catch {
+          /* vanished */
+        }
+      }
+    }
+  }
+  files.sort((x, y) => y.mtime.getTime() - x.mtime.getTime());
+  const hits: TranscriptHit[] = [];
+  for (const { tool, file, mtime } of files) {
+    const lines = (readText(file) ?? '').split('\n');
+    let role: TranscriptHit['role'] | null = null;
+    let start = 0;
+    let text: string[] = [];
+    const flush = () => {
+      if (!role || !text.length) return;
+      const body = text.join('\n').trim();
+      const lower = body.toLowerCase();
+      const score = terms.filter((t) => lower.includes(t)).length;
+      if (score) hits.push({ tool, file, line: start, role, snippet: snippetAround(body, terms), mtime, score });
+    };
+    lines.forEach((l, i) => {
+      const h = /^## (User|Assistant)$/.exec(l);
+      if (h) {
+        flush();
+        role = h[1] === 'User' ? 'user' : 'assistant';
+        start = i + 3;
+        text = [];
+      } else if (role) text.push(l);
+    });
+    flush();
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+}

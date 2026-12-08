@@ -504,7 +504,7 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
   assert.equal(turnFromLine('not json'), null);
 });
 
-test('recall falls back to local transcripts and names the tool and file', async () => {
+test('recall falls back to past sessions, archived as plain conversation, and points at the line', async () => {
   const { ctx, home, lines } = sandbox();
   await cli(ctx, 'init');
   const put = (rel: string, rows: unknown[]) => {
@@ -529,9 +529,13 @@ test('recall falls back to local transcripts and names the tool and file', async
   const code = await cli(ctx, 'recall', 'kafka consumer');
   assert.equal(code, 0);
   const text = lines.join('\n');
-  assert.ok(text.includes('Found in local transcripts'));
+  assert.ok(text.includes('Found in past sessions'));
   assert.ok(text.includes('[codex · ') && text.includes('max.poll.records'));
-  assert.ok(text.includes('~/.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-abc.jsonl:4'), 'points at the exact line');
+  const at = /max\.poll\.records.*\n\s+~\/\.friday\/sessions\/codex\/(\d{4}-\d{2}\/\S+\.md):(\d+)/.exec(text);
+  assert.ok(at, 'points into the archive');
+  const archived = fs.readFileSync(path.join(home, '.friday/sessions/codex', at[1]!), 'utf8');
+  assert.ok(archived.split('\n')[Number(at[2]) - 1]!.includes('max.poll.records'), 'at the exact line');
+  assert.ok(archived.includes('- Source: ~/.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-abc.jsonl'));
   assert.ok(text.includes('[claude · ') && !text.includes('unrelated'));
   assert.ok(!text.includes('kafka-consumer-groups'), 'tool calls are not conversation');
   assert.ok(!text.includes('guardian') && !text.includes('subagent'), "subagent threads aren't the user's conversations");
@@ -540,10 +544,10 @@ test('recall falls back to local transcripts and names the tool and file', async
   await cli(ctx, 'remember', 'kafka consumer lag fixed by raising max.poll.records');
   lines.length = 0;
   await cli(ctx, 'recall', 'kafka consumer');
-  assert.ok(!lines.join('\n').includes('local transcripts'), "transcripts are only a fallback when Friday's memory has it");
+  assert.ok(!lines.join('\n').includes('past sessions'), "sessions are only a fallback when Friday's memory has it");
   lines.length = 0;
   await cli(ctx, 'recall', 'kafka consumer', '--deep');
-  assert.ok(lines.join('\n').includes('Also in local transcripts'), '--deep searches both');
+  assert.ok(lines.join('\n').includes('Also in past sessions'), '--deep searches both');
 });
 
 test('save-conversation --session copies the calling session from its transcript, every turn in order', async () => {
@@ -624,9 +628,84 @@ test('recall reads Devin CLI sessions from its SQLite store, active branch only'
   await cli(ctx, 'recall', 'pgbouncer');
   const text = lines.join('\n');
   assert.ok(text.includes('[devin · ') && text.includes('user: why is pgbouncer refusing connections?'));
-  assert.ok(text.includes('assistant: pgbouncer max_client_conn is 100') && text.includes('~/.local/share/devin/cli/sessions.db#good-cuticle:4'));
+  assert.ok(text.includes('assistant: pgbouncer max_client_conn is 100') && /~\/\.friday\/sessions\/devin\/\d{4}-\d{2}\/\S+-good-cut\.md:\d+/.test(text));
   for (const no of ['You are Devin', 'pgbouncer 1.23 output', 'pgbouncer -V', 'abandoned', 'hidden']) assert.ok(!text.includes(no), no);
   assert.ok(fs.readdirSync(os.tmpdir()).every((f) => !f.startsWith('friday-devin-') || !fs.existsSync(path.join(os.tmpdir(), f, 'sessions.db'))), 'the private copy is removed');
+});
+
+test('archive: one plain-conversation file per session, kept current, deletions stick', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const id = '01a21f51-4a25-7b11-89bf-434a391e657c';
+  const say = (role: string, text: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
+  const put = (rel: string, rows: string[]) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), rows.join('\n') + '\n');
+  };
+  const page1 = `.codex/sessions/2026/11/27/rollout-2026-11-27T17-22-30-${id}.jsonl`;
+  put(page1, [JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/w/captcha' } }), say('user', 'name the captcha lib'), say('assistant', 'Glyph CAPTCHA.')]);
+  put(`.codex/sessions/2026/11/28/rollout-2026-11-28T00-59-04-${id}_01a220f3-488d-7e40-a5b4-fbb262bc363d.jsonl`, [say('user', 'shorter?'), say('assistant', 'glyph.')]);
+  put('.claude/projects/-w/c1.jsonl', [JSON.stringify({ type: 'user', cwd: '/w', message: { role: 'user', content: 'hello' } }), JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }] } })]);
+
+  await cli(ctx, 'archive');
+  assert.match(lines.at(-1)!, /^2 sessions in ~\/\.friday\/sessions \(2 new, 0 updated\)\.$/);
+  const codexDir = path.join(home, '.friday/sessions/codex');
+  const codexFiles = () => fs.readdirSync(codexDir, { recursive: true }).map(String).filter((f) => f.endsWith('.md'));
+  assert.equal(codexFiles().length, 1, 'continuation files are one conversation');
+  const file = path.join(codexDir, codexFiles()[0]!);
+  assert.match(path.basename(file), /-captcha-01a21f51\.md$/);
+  const body = fs.readFileSync(file, 'utf8');
+  assert.ok(body.startsWith('# name the captcha lib\n') && body.includes(`- Session: ${id}`) && body.includes('- Project: captcha (/w/captcha)'));
+  assert.ok(body.endsWith('## User\n\nname the captcha lib\n\n## Assistant\n\nGlyph CAPTCHA.\n\n## User\n\nshorter?\n\n## Assistant\n\nglyph.\n'));
+  assert.ok(fs.readFileSync(path.join(home, '.friday/.gitignore'), 'utf8').includes('sessions/'), 'never in git');
+
+  await cli(ctx, 'archive');
+  assert.match(lines.at(-1)!, /\(0 new, 0 updated\)/, 'nothing changed, nothing written');
+  lines.length = 0;
+  await cli(ctx, 'recall', 'captcha');
+  assert.ok(lines[0]!.startsWith("Not in Friday's memory"), 'the archive is not memory');
+  assert.ok(!lines.some((l) => l.startsWith('sessions/')));
+
+  // The session goes on: same file, updated.
+  fs.appendFileSync(path.join(home, page1), say('user', 'ship it') + '\n');
+  fs.utimesSync(path.join(home, page1), new Date(), new Date(Date.now() + 5000));
+  await cli(ctx, 'archive');
+  assert.match(lines.at(-1)!, /\(0 new, 1 updated\)/);
+  assert.equal(codexFiles().length, 1);
+  assert.ok(fs.readFileSync(file, 'utf8').includes('ship it'));
+
+  // The tool prunes the first file of the session: the copy keeps every turn.
+  const page2 = fs.readdirSync(path.join(home, '.codex/sessions/2026/11/28'))[0]!;
+  const p2 = path.join(home, '.codex/sessions/2026/11/28', page2);
+  const keep = fs.readFileSync(path.join(home, page1));
+  fs.rmSync(path.join(home, page1));
+  fs.appendFileSync(p2, say('user', 'page two grows') + '\n');
+  fs.utimesSync(p2, new Date(), new Date(Date.now() + 7000));
+  await cli(ctx, 'archive');
+  assert.ok(fs.readFileSync(file, 'utf8').includes('name the captcha lib'), 'pruned turns stay in the copy');
+  fs.writeFileSync(path.join(home, page1), keep);
+
+  // Deleted by the user: it stays gone, even when the session changes again.
+  fs.rmSync(file);
+  fs.appendFileSync(path.join(home, page1), say('user', 'one more') + '\n');
+  fs.utimesSync(path.join(home, page1), new Date(), new Date(Date.now() + 10000));
+  await cli(ctx, 'archive');
+  assert.equal(codexFiles().length, 0);
+  assert.match(lines.at(-1)!, /^1 sessions in/);
+
+  // Where ~/.friday can't be written (an agent's sandbox), recall reads the transcripts directly.
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(home, '.friday/sessions')).mode & 0o777, 0o700, 'owner only');
+    put('.claude/projects/-w/c2.jsonl', [JSON.stringify({ type: 'user', message: { role: 'user', content: 'zookeeper quorum is 5' } })]);
+    fs.chmodSync(path.join(home, '.friday/sessions'), 0o500);
+    try {
+      lines.length = 0;
+      await cli(ctx, 'recall', 'zookeeper quorum');
+      assert.ok(lines.join('\n').includes('zookeeper quorum is 5') && lines.join('\n').includes('~/.claude/projects/-w/c2.jsonl:1'));
+    } finally {
+      fs.chmodSync(path.join(home, '.friday/sessions'), 0o700);
+    }
+  }
 });
 
 test('files: lists everything Friday wrote outside ~/.friday', async () => {
