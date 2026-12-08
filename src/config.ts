@@ -30,18 +30,28 @@ export interface Config {
   /** The background job that distills finished sessions into memory (see job.ts). */
   job: {
     enabled: boolean;
-    /** Tool that runs headless to distill (an adapter id). Default: the first installed tool that can. */
-    tool?: string;
+    /**
+     * Who distills, tried in order until one succeeds: `[{ "tool": "claude", "model": "haiku" },
+     * { "tool": "codex" }]`. A missing model uses the tool's default. Empty: the first installed tool
+     * that can run headless.
+     */
+    runners: Array<{ tool: string; model?: string }>;
     /** Minutes between runs. */
     every: number;
-    /** Sessions distilled per run, newest first, so a big backfill spreads out. */
-    perRun: number;
+    /** How far back the first runs reach, in days before `liveFrom`, or "all" for every transcript on disk. */
+    backfillDays: number | 'all';
+    /** When the job was set up (ISO time). Sessions after it are live and go ahead of the backlog. */
+    liveFrom?: string;
+    /** Model calls per run and per day, so a backfill spreads over days instead of burning quota. */
+    callsPerRun: number;
+    callsPerDay: number;
     /** A session counts as finished after this many minutes without changes. */
     idleMinutes: number;
-    /** Characters of a conversation sent to the model; longer ones keep the start and the end. */
+    /** Characters sent per model call; sessions of one project are batched up to it, long ones keep start and end. */
     maxChars: number;
-    /** Sessions older than this (ISO time) are left alone. Set at install: back 90 days with import, else now. */
-    since?: string;
+    /** Sessions where the user typed less than this are skipped as trivial. */
+    minUserTurns: number;
+    minUserChars: number;
     /** PATH captured at install, since schedulers start jobs without the user's shell PATH. */
     path?: string;
   };
@@ -59,7 +69,18 @@ export const DEFAULT_CONFIG: Config = {
   hooks: true,
   capture: 'full',
   context: { maxChars: 1500 },
-  job: { enabled: true, every: 15, perRun: 5, idleMinutes: 20, maxChars: 60_000 },
+  job: {
+    enabled: true,
+    runners: [],
+    every: 15,
+    backfillDays: 90,
+    callsPerRun: 3,
+    callsPerDay: 40,
+    idleMinutes: 20,
+    maxChars: 60_000,
+    minUserTurns: 2,
+    minUserChars: 200,
+  },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -83,11 +104,23 @@ export function loadConfig(ctx: Ctx): Config {
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
-    job: { ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) },
+    job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     harnesses: parsed.harnesses ?? [],
   };
 }
 
 export function saveConfig(ctx: Ctx, cfg: Config): void {
   writeText(ctx, configPath(ctx), JSON.stringify(cfg, null, 2) + '\n');
+}
+
+/** Earlier configs named one `tool` and a `since` cutoff; keep their meaning. */
+function migrateJob(job: Config['job'] & { tool?: string; since?: string; perRun?: number }): Config['job'] {
+  const { tool, since, perRun, ...rest } = job;
+  if (tool && !rest.runners.length) rest.runners = [{ tool }];
+  if (since && !rest.liveFrom) {
+    rest.liveFrom = since;
+    rest.backfillDays = 0;
+  }
+  void perRun;
+  return rest;
 }

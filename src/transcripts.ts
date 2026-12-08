@@ -352,17 +352,18 @@ export interface TranscriptSource {
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
 }
 
-/** The first `"cwd":"…"` in a transcript's first 64 KB (Claude lines, Codex session_meta, Copilot session.start). */
-function cwdOf(file: string): string | undefined {
+/** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
+export function transcriptCwd(file: string): string | undefined {
   try {
     const fd = fs.openSync(file, 'r');
-    try {
-      const buf = Buffer.alloc(64 * 1024);
-      const m = /"cwd":\s*"((?:[^"\\]|\\.)*)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
-      return m ? (JSON.parse(`"${m[1]}"`) as string) : undefined;
-    } finally {
-      fs.closeSync(fd);
-    }
+    const buf = Buffer.alloc(64 * 1024);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
+    if (m) return JSON.parse(`"${m[1]}"`) as string;
+    // Copilot keeps the session's folder beside its events, in workspace.yaml.
+    const ws = /^cwd:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8'));
+    return ws?.[1];
   } catch {
     return undefined;
   }
@@ -400,7 +401,7 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
         key: keyOf(file),
         mtime: st.mtime,
         started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
-        cwd: () => cwdOf(file),
+        cwd: () => transcriptCwd(file),
         turns: (o) => readTurns(file, o),
       });
     } catch {

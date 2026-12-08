@@ -109,7 +109,11 @@ export interface AdapterSpec {
    * stdin; `{out}` in the argv is a file the tool writes its final answer to (else stdout is read).
    * Runs must use no tools and must not be saved as sessions.
    */
-  headless?: { argv: string[] };
+  headless?: {
+    argv: string[];
+    /** Arguments appended when a model is chosen; `{model}` is replaced by its name. */
+    model?: string[];
+  };
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;
   /** Where the facts in this spec come from, shown by `friday adapters`. */
