@@ -494,6 +494,8 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
     turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: attached }, { type: 'input_text', text: '<image name=[Image #1] path="/tmp/shot.png">' }, { type: 'input_image', image_url: 'data:' }, { type: 'input_text', text: '</image>' }] } })),
     { role: 'user', text: 'make the button float' },
   );
+  const pasted = '# Files pasted by the user:\n\n## brief.md\nBuild a mobile-first expense tracker.\n\n## My request:\nstart with the ledger';
+  assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: pasted }] } }))?.text, pasted, 'pasted text is the user\'s own');
   // Copilot
   assert.deepEqual(turnFromLine(j({ type: 'user.message', data: { content: 'hi' } })), { role: 'user', text: 'hi' });
   assert.deepEqual(turnFromLine(j({ type: 'assistant.message', data: { content: 'hello', toolRequests: [] } })), { role: 'assistant', text: 'hello' });

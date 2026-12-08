@@ -43,8 +43,9 @@ export interface TranscriptHit {
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
 const TAG_ONLY = /^<\/?[a-z_-]+(\s[^>]*)?>$/i;
 const TURN_TYPE = /^(user|assistant)([._]message)?$/;
-// Codex puts attached files ahead of the request: "# Files mentioned by the user: … ## My request:\n<text>".
-const ATTACHMENTS = /^# Files (?:mentioned|pasted) by the user:[\s\S]*?\n## My request:\n/;
+// Codex lists attached files ahead of the request: "# Files mentioned by the user: <paths> … ## My request:\n<text>".
+// Pasted files ("# Files pasted by the user:") are the user's own text and stay.
+const ATTACHMENTS = /^# Files mentioned by the user:[\s\S]*?\n## My request:\n/;
 
 function roleOf(o: Record<string, unknown>): Turn['role'] | null {
   const pick = (v: unknown) => (v === 'user' || v === 'assistant' ? v : null);
@@ -272,8 +273,9 @@ export function isSubagentThread(file: string): boolean {
       // Most first lines are short; only read further when the first line is longer than 4 KB.
       for (const size of [4 * 1024, 64 * 1024]) {
         const buf = Buffer.alloc(size);
-        head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, size, 0));
-        if (head.includes('\n') || head.length < size) break;
+        const read = fs.readSync(fd, buf, 0, size, 0);
+        head = buf.toString('utf8', 0, read);
+        if (head.includes('\n') || read < size) break;
       }
     } finally {
       fs.closeSync(fd);
