@@ -1,5 +1,7 @@
 import type { PathSpec } from '../context.js';
 
+export type HookEvent = 'start' | 'end' | 'compact';
+
 export interface Capabilities {
   /** Can register a Friday MCP server. */
   mcp: boolean;
@@ -53,8 +55,9 @@ export interface AdapterSpec {
    * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
    * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively);
    * `exclude` is a regex on the full path for files that aren't the user's conversations (subagents).
-   * `session` finds the calling session's own transcript for `save-conversation --session`: `env` is the
-   * variable the tool sets in commands it runs, `match` a regex on the full path where `{id}` is its value.
+   * `session` finds one session's transcript by its id: `match` is a regex on the full path where `{id}`
+   * is the id; `env` is the variable the tool sets to that id in commands it runs (`save-conversation
+   * --session`). Hooks get the id from their input instead, so `env` is optional.
    * Several matching files are one session continued across files, read in path order.
    * `key`: regex on the full path whose first group names the conversation, so files that continue one
    * session archive together (default: the file name without extension).
@@ -67,7 +70,7 @@ export interface AdapterSpec {
     exclude?: string;
     key?: string;
     format?: 'jsonl' | 'devin-sqlite';
-    session?: { env: string; match: string };
+    session?: { env?: string; match: string };
   };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
@@ -77,6 +80,23 @@ export interface AdapterSpec {
    */
   mcp?: { add: string[]; remove: string[]; config: PathSpec; backup?: boolean };
   sandbox?: { format: 'codex-toml'; config: PathSpec };
+  /**
+   * Lifecycle hooks Friday installs: `start` adds project notes to the session's context, `end` and
+   * `compact` capture the session (see `capture` in friday.json). `events` maps each to the tool's own
+   * event name; leave one out to skip it.
+   * `claude`: Claude Code's settings shape, `{ hooks: { Event: [{ hooks: [{ type, command, timeout }] }] } }`,
+   * merged into a JSON file the tool also uses for other settings; only Friday's handlers are touched.
+   * `copilot`: a hook file Friday owns, `{ version: 1, hooks: { event: [{ type, bash, powershell, timeoutSec }] } }`.
+   * `timeouts` are seconds per event, where the tool's default is too short or its maximum is lower.
+   */
+  hooks?: {
+    format: 'claude' | 'copilot';
+    file: PathSpec;
+    events: Partial<Record<HookEvent, string>>;
+    timeouts?: Partial<Record<HookEvent, number>>;
+    /** Shown after install, e.g. a trust step the user has to take once. */
+    notice?: string;
+  };
   capabilities: Capabilities;
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;

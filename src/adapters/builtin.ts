@@ -30,7 +30,15 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // devin 3000.16.16: CLI sessions in SQLite (Devin Desktop and cloud sessions aren't readable here).
     // Location on Windows unverified.
-    transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite', key: '#(.+)$' },
+    transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite', key: '#(.+)$', session: { match: '#{id}$' } },
+    // Global hooks live under "hooks" in config.json, which also holds permissions. Devin has no
+    // pre-compaction event (only PostCompaction), and also runs the hooks in ~/.claude/settings.json.
+    hooks: {
+      format: 'claude',
+      file: { default: '~/.config/devin/config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/config.json' },
+      events: { start: 'SessionStart', end: 'SessionEnd' },
+      timeouts: { end: 10 },
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -74,6 +82,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       match: '^events\\.jsonl$',
       key: '([^\\\\/]+)[\\\\/]events\\.jsonl$',
       session: { env: 'COPILOT_AGENT_SESSION_ID', match: '[\\\\/]{id}[\\\\/]events\\.jsonl$' },
+    },
+    // copilot 1.0.123 (`copilot help hooks`): every *.json in ~/.copilot/hooks runs in every repository,
+    // so Friday owns friday.json there. Only userPromptSubmitted and postToolUse can add context, so no start hook.
+    hooks: {
+      format: 'copilot',
+      file: '${COPILOT_HOME:-~/.copilot}/hooks/friday.json',
+      events: { end: 'sessionEnd', compact: 'preCompact' },
     },
     // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
     mcp: {
@@ -131,6 +146,15 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       config: '${CODEX_HOME:-~/.codex}/config.toml',
     },
     sandbox: { format: 'codex-toml', config: '${CODEX_HOME:-~/.codex}/config.toml' },
+    // codex 0.174: hooks are on by default (`codex features list`); SessionEnd is capped at 3 seconds,
+    // and a new or changed hook runs only after the user trusts it in /hooks.
+    hooks: {
+      format: 'claude',
+      file: '${CODEX_HOME:-~/.codex}/hooks.json',
+      events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
+      timeouts: { end: 3 },
+      notice: "Codex runs new hooks only once you trust them: open Codex and approve Friday's in /hooks.",
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
     // Codex also has its own personality setting, so the Soul is scoped to tone.
@@ -167,6 +191,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       match: '\\.jsonl$',
       exclude: '[\\\\/]subagents[\\\\/]',
       session: { env: 'CLAUDE_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
+    },
+    // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
+    hooks: {
+      format: 'claude',
+      file: '${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json',
+      events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
+      timeouts: { end: 10 },
     },
     // claude 2.1: `claude mcp add --scope user <name> -- <command> [args...]` → ~/.claude.json, which also
     // holds live per-project state, so it's never restored from a backup.

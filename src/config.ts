@@ -16,6 +16,16 @@ export interface Config {
   git: boolean;
   /** Backup sets of files outside ~/.friday, taken before install, uninstall, sync and restore. */
   backups: { keep: number };
+  /** Install session hooks into tools that have them (project context at start, capture at end). */
+  hooks: boolean;
+  /**
+   * What the end and pre-compaction hooks keep. `pointer`: one journal line per session (tool,
+   * project, first prompt, transcript). `full`: the whole conversation, verbatim, under
+   * conversations/. `off`: nothing.
+   */
+  capture: 'off' | 'pointer' | 'full';
+  /** Characters of project notes the start hook adds to a session. */
+  context: { maxChars: number };
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
 }
@@ -27,6 +37,9 @@ export const DEFAULT_CONFIG: Config = {
   recent: { days: 3, maxChars: 1500 },
   git: true,
   backups: { keep: 5 },
+  hooks: true,
+  capture: 'pointer',
+  context: { maxChars: 1500 },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -48,6 +61,7 @@ export function loadConfig(ctx: Ctx): Config {
     caps: { ...DEFAULT_CONFIG.caps, ...(parsed.caps ?? {}) },
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
+    context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
     harnesses: parsed.harnesses ?? [],
   };
 }

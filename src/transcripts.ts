@@ -247,24 +247,44 @@ export function renderConversation(turns: Turn[]): string {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+export interface SessionConversation {
+  tool: string;
+  files: string[];
+  markdown: string;
+  /** The first thing the user typed, for a title. */
+  firstPrompt: string;
+}
+
 /**
- * The calling session's own transcript, as markdown in the friday-save-conversation format: every
- * user and assistant turn in order and word for word, consecutive assistant parts joined. Finds it
- * through the session id the tool puts in the environment of commands it runs (adapter
- * `transcripts.session`), trying the tool Friday detected first. Returns null when no tool's session
- * can be found, so the agent writes the conversation out instead.
+ * One session's transcript as markdown in the friday-save-conversation format: every user and
+ * assistant turn in order and word for word, consecutive assistant parts joined. `id` is the
+ * session id the tool uses (adapter `transcripts.session.match`, where `{id}` stands for it).
  */
-export function sessionConversation(ctx: Ctx, tool: string): { tool: string; files: string[]; markdown: string } | null {
-  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session && ctx.env[a.transcripts.session.env]);
+export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionConversation | null {
+  const match = a.transcripts?.session?.match;
+  if (!match || !id) return null;
+  const re = new RegExp(match.replace('{id}', escapeRe(id)));
+  const sources = adapterSources(ctx, a)
+    .filter((src) => re.test(src.file))
+    .sort((x, y) => (x.file < y.file ? -1 : 1));
+  const turns = sources.flatMap((src) => src.turns({ dedupe: false }));
+  const markdown = renderConversation(turns);
+  const firstPrompt = turns.find((t) => t.role === 'user')?.text ?? '';
+  return markdown ? { tool: a.id, files: sources.map((src) => src.file), markdown, firstPrompt } : null;
+}
+
+/**
+ * The calling session's own transcript. Finds it through the session id the tool puts in the
+ * environment of commands it runs (adapter `transcripts.session.env`), trying the tool Friday
+ * detected first. Returns null when no tool's session can be found, so the agent writes the
+ * conversation out instead.
+ */
+export function sessionConversation(ctx: Ctx, tool: string): SessionConversation | null {
+  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session?.env && ctx.env[a.transcripts.session.env]);
   adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
   for (const a of adapters) {
-    const { env, match } = a.transcripts!.session!;
-    const re = new RegExp(match.replace('{id}', escapeRe(ctx.env[env]!)));
-    const sources = adapterSources(ctx, a)
-      .filter((src) => re.test(src.file))
-      .sort((x, y) => (x.file < y.file ? -1 : 1));
-    const markdown = renderConversation(sources.flatMap((src) => src.turns({ dedupe: false })));
-    if (markdown) return { tool: a.id, files: sources.map((src) => src.file), markdown };
+    const found = conversationFor(ctx, a, ctx.env[a.transcripts!.session!.env!]!);
+    if (found) return found;
   }
   return null;
 }

@@ -70,6 +70,10 @@ Agents never say who they are. Friday works out which tool ran the command (proc
 
 Every change re-renders every installed tool immediately, so something taught in Copilot is known in Devin's next session.
 
+**Session hooks** (on by default, `"hooks": false` in `friday.json` turns them off). At session start, Claude Code, Codex and Devin get the notes from earlier sessions in the current project, which global instructions can't carry. At session end, and before Claude Code, Codex or Copilot compact the context, Friday captures the session: by default one journal line pointing at the transcript (`"capture": "pointer"`), or the whole conversation verbatim (`"full"`), or nothing (`"off"`). Codex runs new hooks only once you approve them in `/hooks`.
+
+`recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
+
 ## Commands
 
 | | |
@@ -88,6 +92,7 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday save-conversation [--title T] <--session \| - \| --file F>` | Save a verbatim conversation (agents run this via the skill). `--session` copies the calling Claude Code, Codex or Copilot CLI session from its transcript. |
 | `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
 | `friday mcp` | The MCP server (stdio). Tools start it; you don't. `install --no-mcp` skips registering it. |
+| `friday hook <start\|end\|compact> --tool <id>` | The session hook. Tools run it; you don't. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
@@ -118,6 +123,7 @@ Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped 
 1. ✅ Core: home layout, renderer, adapters (Devin, Copilot, Codex, Claude Code), remember / recall / teach / forget, doctor, dry-run, git history, install picker, per-tool wording
 2. ✅ Install backups (`friday backup`), source auto-detection, Codex sandbox access, transcript fallback for `recall`, `friday-save-conversation`, `friday files`
 3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
+4. ✅ Session hooks: project notes at start, capture at end and before compaction; BM25 recall
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 

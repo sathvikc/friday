@@ -41,7 +41,7 @@ export function identityName(ctx: Ctx): string {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const timeKey = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const timeKey = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export function journalDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'journal');
@@ -57,7 +57,7 @@ function guard(text: string): string {
   return line;
 }
 
-function journalAppend(ctx: Ctx, entry: string): string {
+export function journalAppend(ctx: Ctx, entry: string): string {
   const now = ctx.now();
   const file = path.join(journalDir(ctx), `${dayKey(now)}.md`);
   const header = readText(file) === null ? `# ${dayKey(now)}\n\n` : '';
@@ -84,7 +84,7 @@ export function recentNotes(ctx: Ctx, cfg: Config): string {
   let used = 0;
   outer: for (const f of files) {
     const day = f.slice(0, 10);
-    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] taught /.test(l)).reverse();
+    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session) /.test(l)).reverse();
     for (const l of lines) {
       const entry = `- ${day} ${l.slice(2)}`;
       if (used + entry.length + 1 > cfg.recent.maxChars) break outer;
@@ -176,6 +176,10 @@ export function teachSkill(ctx: Ctx, rawName: string, description: string, body:
 
 // ---------- conversations ----------
 
+export function slugify(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50).replace(/-$/, '') || 'conversation';
+}
+
 export function conversationsDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'conversations');
 }
@@ -191,7 +195,7 @@ export function saveConversation(ctx: Ctx, body: string, opts: { title?: string;
   const now = ctx.now();
   const src = detectSource(ctx, opts.from);
   const title = oneLine(opts.title ?? '') || `${src.tool} session`;
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'conversation';
+  const slug = slugify(title);
   const dir = path.join(conversationsDir(ctx), dayKey(now));
   const base = path.join(dir, `${timeKey(now).replace(':', '')}-${src.tool}-${slug}`);
   let file = `${base}.md`;

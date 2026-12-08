@@ -13,6 +13,8 @@ import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js'
 import { turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
+import { runHook } from '../src/hooks.js';
+import { loadConfig } from '../src/config.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -365,9 +367,13 @@ test('windows paths: Devin under %APPDATA%, others under the user profile', asyn
   const appdata = path.join(home, 'AppData', 'Roaming');
   const wctx = { ...ctx, platform: 'win32' as NodeJS.Platform, env: { PATH: '', APPDATA: appdata } };
   await cli(wctx, 'init');
-  await cli(wctx, 'install', 'devin', 'codex');
+  await cli(wctx, 'install', 'devin', 'codex', 'copilot');
   assert.ok(hasBlock(fs.readFileSync(path.join(appdata, 'devin', 'AGENTS.md'), 'utf8')));
   assert.ok(hasBlock(fs.readFileSync(path.join(home, '.codex', 'AGENTS.md'), 'utf8')));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(appdata, 'devin', 'config.json'), 'utf8')).hooks.SessionStart);
+  assert.ok(fs.existsSync(path.join(home, '.codex', 'hooks.json')));
+  const copilot = JSON.parse(fs.readFileSync(path.join(home, '.copilot', 'hooks', 'friday.json'), 'utf8'));
+  assert.match(copilot.hooks.sessionEnd[0].powershell, /^& /, 'PowerShell needs the call operator to run a quoted path');
 });
 
 test('template: built in by default, --eject gives the user a copy that wins', async () => {
@@ -871,4 +877,130 @@ test('mcp registration: through each tool\'s CLI, once, removed on uninstall', {
   await cli(c, 'uninstall', 'codex');
   assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp remove friday$/m);
   assert.deepEqual(Object.keys(JSON.parse(read('.friday/friday.json')!).mcp), ['devin']);
+});
+
+test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  const userHook = { hooks: [{ type: 'command', command: 'my-lint.sh' }] };
+  put('.claude/settings.json', JSON.stringify({ model: 'opus', hooks: { SessionStart: [userHook] } }));
+  put('.config/devin/config.json', JSON.stringify({ permissions: { allow: ['Read'] } }));
+  put('.codex/hooks.json', '{ not json');
+  await cli(ctx, 'install', 'devin', 'copilot', 'codex', 'claude', '--no-mcp');
+
+  const claude = JSON.parse(read('.claude/settings.json')!);
+  assert.equal(claude.model, 'opus', 'other settings kept');
+  assert.deepEqual(claude.hooks.SessionStart[0], userHook, "the user's hook stays first");
+  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /cli\.js" hook start --tool claude$|cli\.js hook start --tool claude$/);
+  assert.equal(claude.hooks.SessionEnd[0].hooks[0].timeout, 10);
+  assert.ok(claude.hooks.PreCompact);
+
+  const devin = JSON.parse(read('.config/devin/config.json')!);
+  assert.deepEqual(devin.permissions, { allow: ['Read'] });
+  assert.deepEqual(Object.keys(devin.hooks), ['SessionStart', 'SessionEnd'], 'Devin has no pre-compaction event');
+
+  const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
+  assert.equal(copilot.version, 1);
+  assert.deepEqual(Object.keys(copilot.hooks), ['sessionEnd', 'preCompact']);
+  assert.match(copilot.hooks.sessionEnd[0].powershell, /^& .* hook end --tool copilot$/);
+
+  assert.equal(read('.codex/hooks.json'), '{ not json', 'unparseable file left alone');
+  assert.ok(lines.some((l) => l.includes("hooks.json isn't valid JSON")));
+
+  const before = read('.claude/settings.json');
+  await cli(ctx, 'sync');
+  assert.equal(read('.claude/settings.json'), before, 'idempotent');
+
+  lines.length = 0;
+  await cli(ctx, 'files');
+  assert.ok(lines.some((l) => l.includes('hooks') && l.includes('.claude/settings.json')), lines.join('\n'));
+
+  // capture off: only the start hooks stay; Copilot has none, so its file goes.
+  const cfg = JSON.parse(read('.friday/friday.json')!);
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...cfg, capture: 'off' }));
+  await cli(ctx, 'sync');
+  assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart']);
+  assert.equal(read('.copilot/hooks/friday.json'), null);
+
+  await cli(ctx, 'uninstall', '--all');
+  assert.deepEqual(JSON.parse(read('.claude/settings.json')!), { model: 'opus', hooks: { SessionStart: [userHook] } });
+  assert.deepEqual(JSON.parse(read('.config/devin/config.json')!), { permissions: { allow: ['Read'] } });
+});
+
+test('hook start: adds older notes from this project only, once per session', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(
+    path.join(home, '.friday/journal/2026-11-20.md'),
+    '# 2026-11-20\n\n- 10:00 [codex · ledger] pool size is 50\n- 11:00 [claude · billing] invoices run nightly\n- 12:00 [codex · ledger] taught (RULES.md): use pnpm\n',
+  );
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-07.md'), '# 2026-12-07\n\n- 09:00 [codex · ledger] already in the instructions\n');
+  const repo = path.join(home, 'src/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const cfg = loadConfig(ctx);
+
+  const out = runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'startup' });
+  const context = JSON.parse(out).hookSpecificOutput;
+  assert.equal(context.hookEventName, 'SessionStart');
+  assert.match(context.additionalContext, /notes from earlier sessions in ledger/);
+  assert.match(context.additionalContext, /- 2026-11-20 10:00 \[codex · ledger\] pool size is 50/);
+  assert.doesNotMatch(context.additionalContext, /billing|taught|already in the instructions/);
+
+  assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'resume' }), '', 'once per session');
+  assert.notEqual(runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'compact' }), '', 'again after compaction');
+  // Devin also runs ~/.claude/settings.json hooks: both copies count as one Devin session.
+  const devin = { ...ctx, env: { ...ctx.env, DEVIN_PROJECT_DIR: repo } };
+  assert.notEqual(runHook(devin, cfg, 'start', 'devin', { session_id: 'd1' }), '');
+  assert.equal(runHook(devin, cfg, 'start', 'claude', { session_id: 'd1' }), '');
+  assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 's2', cwd: home }), '', 'no project, no context');
+  assert.equal(fs.readFileSync(path.join(home, '.friday/.cache/.gitignore'), 'utf8'), '*\n');
+});
+
+test('hook end/compact: pointer journals the session once; full keeps one verbatim copy per session', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', '--no-mcp');
+  const transcript = path.join(home, '.claude/projects/-w/c1.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const write = (rows: unknown[]) => fs.writeFileSync(transcript, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const turns = [
+    { type: 'user', message: { role: 'user', content: 'Why is the ledger pool exhausted?' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'pgbouncer caps it at 20.' }] } },
+  ];
+  write(turns);
+
+  let cfg = loadConfig(ctx);
+  assert.equal(cfg.capture, 'pointer');
+  runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
+  assert.equal(read('.friday/journal/2026-12-07.md'), null, 'pointer: nothing on compaction');
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  const journal = read('.friday/journal/2026-12-07.md')!;
+  assert.equal(journal.match(/session "/g)?.length, 1, journal);
+  assert.ok(journal.includes('[claude] session "Why is the ledger pool exhausted?": ~/.claude/projects/-w/c1.jsonl'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('ledger pool'), 'session lines stay out of the always-loaded notes');
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'unknown', cwd: home });
+
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), capture: 'full' }));
+  cfg = loadConfig(ctx);
+  runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
+  write([...turns, { type: 'user', message: { role: 'user', content: 'raise it to 50' } }]);
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  const dir = path.join(home, '.friday/conversations/2026-12-07');
+  assert.deepEqual(fs.readdirSync(dir), ['0930-claude-why-is-the-ledger-pool-exhausted.md'], 'one file per session');
+  const saved = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]!), 'utf8');
+  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50\n'), saved);
+  assert.equal(read('.friday/journal/2026-12-07.md')!.match(/session "/g)?.length, 2, 'journaled once more for the saved copy');
+});
+
+test('friday hook never fails a session', async () => {
+  const { ctx, home } = sandbox();
+  assert.equal(await cli(ctx, 'hook', 'start', '--tool', 'claude'), 0, 'no ~/.friday yet');
+  await cli(ctx, 'init');
+  assert.equal(await cli(ctx, 'hook', 'bogus'), 0);
+  assert.match(fs.readFileSync(path.join(home, '.friday/.cache/hooks.log'), 'utf8'), /unknown event "bogus"/);
 });

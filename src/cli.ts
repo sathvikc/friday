@@ -22,6 +22,8 @@ import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
+import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
+import type { HookEvent } from './adapters/types.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
@@ -49,6 +51,7 @@ Memory
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
+  friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -503,6 +506,28 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       // Started by the tools themselves (registered at install). Speaks MCP on stdin/stdout.
       loadConfig(ctx);
       await serve({ ...ctx, out: (l) => process.stderr.write(l + '\n') }, run, version());
+      return 0;
+    }
+
+    case 'hook': {
+      // Run by the tools at session start, end and compaction, with the event as JSON on stdin.
+      // Never fails the session: errors go to ~/.friday/.cache/hooks.log and the exit code is always 0.
+      try {
+        const event = args.pos[0] as HookEvent;
+        if (!HOOK_EVENTS.includes(event)) throw new FridayError(`friday hook: unknown event "${args.pos[0] ?? ''}"`);
+        if (!fs.existsSync(path.join(ctx.fridayHome, 'friday.json'))) return 0;
+        const raw = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+        let input: HookInput = {};
+        try {
+          input = raw.trim() ? (JSON.parse(raw) as HookInput) : {};
+        } catch {
+          /* not JSON: run with what the environment says */
+        }
+        const printed = runHook(ctx, loadConfig(ctx), event, str(args, 'tool') ?? 'cli', input);
+        if (printed) process.stdout.write(`${printed}\n`);
+      } catch (e) {
+        logHookError(ctx, e);
+      }
       return 0;
     }
 
