@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
 import { readText, writeText } from './fsx.js';
+import { protectHome } from './home.js';
 
 export interface Config {
   version: 1;
@@ -19,9 +20,9 @@ export interface Config {
   /** Install session hooks into tools that have them (project context at start, capture at end). */
   hooks: boolean;
   /**
-   * What the end and pre-compaction hooks keep. `pointer`: one journal line per session (tool,
-   * project, first prompt, transcript). `full`: the whole conversation, verbatim, under
-   * conversations/. `off`: nothing.
+   * What the end and pre-compaction hooks keep. `full` (default): the whole conversation, verbatim,
+   * under conversations/, kept by Friday's own policy whatever the tool later deletes. `pointer`: one
+   * journal line per session (tool, project, first prompt, transcript). `off`: nothing.
    */
   capture: 'off' | 'pointer' | 'full';
   /** Characters of project notes the start hook adds to a session. */
@@ -38,7 +39,7 @@ export const DEFAULT_CONFIG: Config = {
   git: true,
   backups: { keep: 5 },
   hooks: true,
-  capture: 'pointer',
+  capture: 'full',
   context: { maxChars: 1500 },
 };
 
@@ -49,6 +50,7 @@ export function configPath(ctx: Ctx): string {
 export function loadConfig(ctx: Ctx): Config {
   const raw = readText(configPath(ctx));
   if (raw === null) throw new FridayError(`No Friday home at ${ctx.fridayHome}. Run \`friday init\` first.`);
+  protectHome(ctx); // homes created before this existed get closed on their next use
   let parsed: Partial<Config>;
   try {
     parsed = JSON.parse(raw) as Partial<Config>;

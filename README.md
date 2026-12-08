@@ -21,11 +21,11 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   IDENTITY.md  SOUL.md        who your AI is (name, vibe, personality); hand-written
   USER.md  RULES.md           who you are, how it should work (`friday teach` appends)
   MEMORY.md                   curated long-term facts (small on purpose, capped)
-  HEARTBEAT.md                checklist for the background daemon (coming)
+  HEARTBEAT.md                checklist for the background job (not active yet, R11)
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
-  inbox/agent.md, user.md     handoffs between sessions, digests (coming)
+  inbox/agent.md, user.md     handoffs and digests from the background job (not active yet, R11)
   skills/<name>/SKILL.md      shared skills, installed into every tool
   instructions/base.md        the template every tool receives (edit it)
   instructions/harness/*.md   per-tool additions (devin.md, copilot.md, ...)
@@ -70,7 +70,7 @@ Agents never say who they are. Friday works out which tool ran the command (proc
 
 Every change re-renders every installed tool immediately, so something taught in Copilot is known in Devin's next session.
 
-**Session hooks** (on by default, `"hooks": false` in `friday.json` turns them off). At session start, Claude Code, Codex and Devin get the notes from earlier sessions in the current project, which global instructions can't carry. At session end, and before Claude Code, Codex or Copilot compact the context, Friday captures the session: by default one journal line pointing at the transcript (`"capture": "pointer"`), or the whole conversation verbatim (`"full"`), or nothing (`"off"`). Codex runs new hooks only once you approve them in `/hooks`.
+**Session hooks** (on by default, `"hooks": false` in `friday.json` turns them off). At session start, Claude Code, Codex and Devin get the notes from earlier sessions in the current project, which global instructions can't carry. At session end, and before Claude Code, Codex or Copilot compact the context, Friday captures the session: by default the whole conversation verbatim into `conversations/` (`"capture": "full"`), kept by Friday whatever the tool later deletes; or one journal line pointing at the transcript (`"pointer"`); or nothing (`"off"`). `~/.friday` is readable only by you. Codex runs new hooks only once you approve them in `/hooks`.
 
 `recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
 

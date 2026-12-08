@@ -2,6 +2,8 @@
 
 One checklist, in the order to build. Each item says why it matters and when it's done. Tick it, add the decision to `docs/decisions.md` and the verified facts to `docs/harnesses.md`. IDs are stable, so commits and issues can reference them (`R3`).
 
+**Order now:** R18 and R12 (make Friday visible and prove agents use it), R9 (reflect), R11 (background job), R8 (import), then the rest. A strict review scored Friday 4/10 as "one personal AI": it stores well but doesn't yet distill, act on its own, or show that it's working.
+
 **The principle behind the order:** capture should be exact and passive, retrieval should be cheap and scoped, and the agent should do as little bookkeeping as possible. Anything Friday can do deterministically from files on disk, it does itself, not through a model.
 
 ## Now: make capture exact
@@ -78,4 +80,4 @@ One checklist, in the order to build. Each item says why it matters and when it'
 - [ ] **R14. Upgrades.** Stamp the Friday version in rendered blocks. `doctor` flags renders from an older version. `friday upgrade` = backup, update, sync.
 - [ ] **R15. Several machines.** Optional: push `~/.friday` (already a git repo) to a private remote of the user's choosing. Off by default, since personal memory leaving a work laptop is a policy question for the user.
 - [ ] **R16. Windows process-tree detection.** Source detection on Windows uses env markers only. Add a cheap ancestor lookup (one PowerShell CIM query, cached per process) if env markers prove too coarse.
-- [ ] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim, and nothing is redacted, by decision.
+- [x] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim, and nothing is redacted, by decision.
