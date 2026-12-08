@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 import { appendText, findBin, readText, removePath, writeText } from './fsx.js';
 import { dayKey, journalDir, teach, timeKey } from './memory.js';
 import { projectName } from './source.js';
-import { transcriptSources, type TranscriptSource } from './transcripts.js';
+import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { gitCommit } from './git.js';
@@ -53,38 +53,51 @@ function readJson<T>(file: string, fallback: T): T {
 
 // ---------- who distills ----------
 
-export interface JobRunner {
-  tool: string;
-  model?: string;
-}
+export type JobRunner = Config['job']['runners'][number];
 
-/** `job.runners` in order, or the first installed tool that can run headless, with its default model. */
-export function jobRunners(ctx: Ctx, cfg: Config): Array<{ adapter: AdapterSpec; model?: string }> {
+/**
+ * `job.runners` in order, or every installed tool that can run headless with its recommended setting
+ * (the cheapest capable one: Copilot's efficiency routing, Claude Haiku, a small Codex model).
+ */
+export function jobRunners(ctx: Ctx, cfg: Config): Array<{ adapter: AdapterSpec } & JobRunner> {
   const all = loadAdapters(ctx);
-  if (cfg.job.runners?.length) {
-    return cfg.job.runners.flatMap((r) => {
-      const adapter = all.find((a) => a.id === r.tool && a.headless);
-      return adapter ? [{ adapter, model: r.model }] : [];
-    });
-  }
-  const first = all.find((a) => cfg.harnesses.includes(a.id) && a.headless);
-  return first ? [{ adapter: first }] : [];
+  const list: JobRunner[] = cfg.job.runners?.length
+    ? cfg.job.runners
+    : all.filter((a) => cfg.harnesses.includes(a.id) && a.headless).map((a) => ({ tool: a.id, ...a.headless!.recommended }));
+  return list.flatMap((r) => {
+    const adapter = all.find((a) => a.id === r.tool && a.headless);
+    return adapter ? [{ ...r, adapter }] : [];
+  });
 }
 
-export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string, model?: string) => string;
+export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string, choice?: Omit<JobRunner, 'tool'>) => string;
 
-/** Run the tool headless with the prompt on stdin, from an empty folder so no repo instructions load. */
-export const runHeadless: Runner = (ctx, adapter, prompt, model) => {
+/** Windows caps a command line at 32,767 characters; a prompt passed as an argument must fit. */
+const ARG_PROMPT_MAX_WIN32 = 30_000;
+
+/** Run the tool headless from an empty folder (no repo instructions load); prompt on stdin unless the argv takes `{prompt}`. */
+export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
   const spec = adapter.headless!;
+  const inline = spec.argv.includes('{prompt}');
+  if (inline && ctx.platform === 'win32' && prompt.length > ARG_PROMPT_MAX_WIN32) {
+    throw new FridayError(`the prompt is too long to pass to ${adapter.name} on Windows`);
+  }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-'));
   const out = path.join(work, 'answer.txt');
   try {
-    const argv = [...spec.argv, ...(model && spec.model ? spec.model : [])].map((a) => a.replace('{out}', out).replace('{model}', model ?? ''));
+    const extra = [
+      ...(choice.model && spec.model ? spec.model : []),
+      ...(choice.effort && spec.effort ? spec.effort : []),
+      ...(choice.tier && spec.tier ? spec.tier : []),
+    ];
+    const fill = (a: string) =>
+      a === '{prompt}' ? prompt : a.replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
+    const argv = [...spec.argv, ...extra].map(fill);
     const bin = path.isAbsolute(argv[0]!) ? argv[0]! : findBin(argv[0]!, ctx);
     if (!bin) throw new FridayError(`${argv[0]} isn't on PATH for the background job.`);
     const r = spawnSync(bin, argv.slice(1), {
       cwd: work,
-      input: prompt,
+      input: inline ? '' : prompt,
       encoding: 'utf8',
       timeout: 10 * 60_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -106,6 +119,8 @@ interface Done {
 
 interface SurveyEntry {
   mtime: number;
+  /** A session the job itself ran (Copilot and Devin save them). */
+  internal?: boolean;
   project?: string;
   userTurns: number;
   userChars: number;
@@ -156,6 +171,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
       const cwd = source.cwd();
       e = {
         mtime,
+        internal: isJobRun(cwd) || undefined,
         project: cwd ? (projectName(cwd, ctx.home) ?? path.basename(cwd)) : undefined,
         userTurns: user.length,
         userChars: user.reduce((n, t) => n + t.text.length, 0),
@@ -163,6 +179,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
       };
     }
     next[source.file] = e;
+    if (e.internal) continue;
     if (done[source.file] === mtime) continue;
     // Nothing to learn from a one-line question or a session the user barely typed in.
     if (e.userTurns < cfg.job.minUserTurns || e.userChars < cfg.job.minUserChars) {
@@ -177,6 +194,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const recency = (t: number) => Math.exp(-(now - t) / (30 * DAY));
   const score = new Map<string, number>();
   for (const e of Object.values(next)) {
+    if (e.internal) continue;
     const k = e.project ?? '';
     score.set(k, (score.get(k) ?? 0) + recency(e.mtime) * Math.log(2 + e.userChars));
   }
@@ -433,7 +451,7 @@ function lock(ctx: Ctx): boolean {
   }
 }
 
-const runnerName = (r: { adapter: AdapterSpec; model?: string }) => `${r.adapter.id}${r.model ? `/${r.model}` : ''}`;
+const runnerName = (r: JobRunner) => [r.tool, r.model, r.tier, r.effort].filter(Boolean).join('/');
 
 /** One run: plan, then up to `limit` (default `callsPerRun`) model calls within today's budget. */
 export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: number } = {}): JobState {
@@ -465,10 +483,11 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       // A batch holds one oversized session (cut to maxChars) or several that fit together.
       const convs = batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, cfg.job.maxChars) }));
       const prompt = distillPrompt(project, convs, knownFor(ctx, project));
-      let answer: string | undefined;
+      let result: Distilled | undefined;
       for (const r of runners) {
         try {
-          answer = (opts.runner ?? runHeadless)(rctx, r.adapter, prompt, r.model);
+          // A runner that answers without usable JSON counts as failed, so the next one gets the batch.
+          result = parseDistilled((opts.runner ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier }));
           state.tool = runnerName(r);
           break;
         } catch (e) {
@@ -477,8 +496,8 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       }
       state.calls = (state.calls ?? 0) + 1;
       // Every runner failed (quota, login, network): stop and leave the batch for the next run.
-      if (answer === undefined) break;
-      applyDistilled(ctx, parseDistilled(answer), batch.map((b) => b.source), project);
+      if (!result) break;
+      applyDistilled(ctx, result, batch.map((b) => b.source), project);
       for (const b of batch) done[b.source.file] = b.source.mtime.getTime();
       writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
       count += batch.length;

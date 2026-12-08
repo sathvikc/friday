@@ -15,6 +15,23 @@ export interface Capabilities {
   transcripts: boolean;
 }
 
+/** One model a tool can run. Everything but `id` is optional: discovery fills what it can. */
+export interface ModelInfo {
+  /** What the tool's model flag takes (an alias or a full name). */
+  id: string;
+  name?: string;
+  /** Context window in tokens. */
+  context?: number;
+  efforts?: string[];
+  defaultEffort?: string;
+  /** For a router (Copilot Auto / Fusion): the routing profiles it takes. */
+  tiers?: string[];
+  router?: boolean;
+  /** USD per million tokens, when the tool bills per token. Optional: subscriptions don't. */
+  price?: { input: number; output: number };
+  note?: string;
+}
+
 /**
  * An adapter is pure data, so new tools can be added without code: drop a JSON file with this
  * shape into ~/.friday/adapters/. Built-in adapters use exactly the same format.
@@ -107,9 +124,23 @@ export interface AdapterSpec {
    * Runs must use no tools and must not be saved as sessions.
    */
   headless?: {
+    /**
+     * `{out}`: a file the tool writes its answer to (else stdout is read). `{prompt}`: the prompt as
+     * an argument, for tools that can't read it from stdin (else it goes to stdin).
+     */
     argv: string[];
-    /** Arguments appended when a model is chosen; `{model}` is replaced by its name. */
+    /** Appended when a runner names a model, effort or routing tier: `{model}`, `{effort}`, `{tier}`. */
     model?: string[];
+    effort?: string[];
+    tier?: string[];
+    /** What install offers for background work: usually the tool's cheapest capable setting. */
+    recommended?: { model?: string; effort?: string; tier?: string };
+  };
+  /** The tool's models: what Friday ships, plus what the tool's own CLI lists (see models.ts). */
+  models?: {
+    /** A command that prints the model catalog without a login, and the shape of its output. */
+    discover?: { argv: string[]; format: 'codex-catalog' | 'copilot-config-help' };
+    known?: ModelInfo[];
   };
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;

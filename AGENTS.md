@@ -37,6 +37,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes at start, capture at end and before compaction. |
 | `src/import.ts` | `friday import`: copies each tool's own instructions and local memory into `imports/<tool>/` (`AdapterSpec.import`). |
 | `src/job.ts` | The background job: model-free survey and plan (live first, busiest projects, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`. |
+| `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday job use`. |
 | `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
 | `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |

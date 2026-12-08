@@ -76,15 +76,16 @@ Every change re-renders every installed tool immediately, so something taught in
 
 **Import and the background job.** After you pick tools, `friday install` asks whether to import what they already know. Friday copies your own global instructions from each tool (never its own block) and their local memory: Claude Code's auto memory, Codex memories, Devin rules. The copies go into `~/.friday/imports/`, where `recall` finds them at once. Saying yes also asks how far back the background job should read your sessions: 90 days by default, any number, or `all` (`--backfill <days|all>` answers it up front); saying no starts it from now. The job runs every 15 minutes through your OS scheduler (launchd, a systemd user timer or cron, Task Scheduler) and distills finished sessions with a tool you already have, run headless: no API key, nothing saved as a session. It plans before it spends: it reads every transcript once without a model, skips sessions you barely typed in, distills new sessions first, then works the backlog by your busiest projects, newest first, and sends several sessions of one project in a single call. Calls are capped per run and per day (3 and 40), so a long history fills in over days instead of using up your quota. Notes land in the journal, open work in `inbox/agent.md`, and facts about you and stated preferences wait in `inbox/user.md` until you keep them with `friday review`. `friday job` shows the plan: which projects are next, how much is left and how many calls today used.
 
-Pick who distills, and with which model, in `friday.json`; they are tried in order, so a quota or login failure falls through to the next:
+Install asks who does background work. By default every installed tool is tried in order, each with its cheapest capable setting: Copilot Fusion on the efficiency profile (Copilot routes each request itself), Codex `gpt-6-luna` at low effort, Claude Code `haiku` at low effort. A quota or login failure, or an answer that isn't usable, falls through to the next. `friday models` lists what each tool takes: context window, effort levels, routing tiers and, where known, price per million tokens. It reads Codex's and Copilot's own model lists, so new models show up without a Friday update. Pick with `friday job use copilot/fusion/efficiency claude/haiku/low`, or in `friday.json`, where `models` also takes prices from your own contract:
 
 ```json
 "job": {
-  "runners": [{ "tool": "claude", "model": "haiku" }, { "tool": "codex", "model": "gpt-5-mini" }],
+  "runners": [{ "tool": "copilot", "model": "fusion", "tier": "efficiency" }, { "tool": "claude", "model": "haiku", "effort": "low" }],
   "backfillDays": 90,
   "callsPerRun": 3,
   "callsPerDay": 40
-}
+},
+"models": { "codex": [{ "id": "gpt-6-luna", "price": { "input": 0.2, "output": 1.6 } }] }
 ```
 
 `recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
@@ -109,6 +110,8 @@ Pick who distills, and with which model, in `friday.json`; they are tried in ord
 | `friday hook <start\|end\|compact> --tool <id>` | The session hook. Tools run it; you don't. |
 | `friday import [tool...]` | Copy what the tools already know into `~/.friday/imports/` (install asks; this refreshes). |
 | `friday job [status\|run\|on\|off]` | The background job that distills finished sessions. |
+| `friday job use <tool>[/model[/effort\|tier]] ...` | Who does background work, tried in order. |
+| `friday models [tool...] [--refresh] [--json]` | Models each tool takes: context, effort levels, routing tiers, price. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |

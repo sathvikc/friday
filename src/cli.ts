@@ -22,7 +22,8 @@ import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js'
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
 import { type ImportReport, importFrom } from './import.js';
-import { describeJob, jobRunners, proposals, review, runJob } from './job.js';
+import { describeJob, type JobRunner, jobRunners, proposals, review, runJob } from './job.js';
+import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
 import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
@@ -57,6 +58,8 @@ Memory
   friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
   friday import [tool...]                                 Copy what the tools already know into ~/.friday/imports
   friday job [status | run | on | off]                    Background job: distills finished sessions into memory
+  friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
+  friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
   friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
@@ -155,6 +158,39 @@ function describeImport(ctx: Ctx, out: (l: string) => void, r: ImportReport): vo
   for (const f of r.removed) out(`  removed  ${pretty(f, ctx)} (its source is gone)`);
 }
 
+/**
+ * `tool[/model[/setting]]` as a runner; the setting is a routing tier when the model is a router, else
+ * an effort level. A number picks from `offered` (the install question).
+ */
+function parseRunner(ctx: Ctx, cfg: Config, spec: string, offered: JobRunner[] = []): JobRunner {
+  const t = spec.trim();
+  if (/^\d+$/.test(t)) {
+    const r = offered[Number(t) - 1];
+    if (!r) throw new FridayError(`${t} isn't one of the options.`);
+    return r;
+  }
+  const [tool, model, setting] = t.split('/');
+  const adapter = getAdapter(ctx, tool!);
+  if (!adapter.headless) throw new FridayError(`${adapter.name} can't run headless, so it can't do background work.`);
+  const r: JobRunner = { tool: adapter.id, ...(model ? { model } : {}) };
+  if (setting) {
+    const m = modelsFor(ctx, cfg, adapter).find((x) => x.id === model);
+    if (m?.router || m?.tiers?.includes(setting)) r.tier = setting;
+    else r.effort = setting;
+  }
+  return r;
+}
+
+/** Set job.runners, warning (not failing) when the catalog says a setting doesn't fit: catalogs lag. */
+function useRunners(ctx: Ctx, cfg: Config, out: (l: string) => void, runners: JobRunner[]): void {
+  for (const r of runners) {
+    const problem = checkRunner(modelsFor(ctx, cfg, getAdapter(ctx, r.tool)), r);
+    if (problem) out(`Note: ${problem}.`);
+  }
+  cfg.job.runners = runners;
+  if (!ctx.dryRun) saveConfig(ctx, cfg);
+}
+
 /** Install or remove the scheduled background job to match friday.json. `backfill` sets how far back it reads. */
 function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: number | 'all'): void {
   const runners = jobRunners(ctx, cfg);
@@ -171,7 +207,7 @@ function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: nu
   if (!ctx.dryRun) saveConfig(ctx, cfg);
   const r = installSchedule(ctx, cfg);
   const back = cfg.job.backfillDays === 'all' ? ', reading all past sessions' : cfg.job.backfillDays ? `, reading the last ${cfg.job.backfillDays} days` : '';
-  const what = `every ${cfg.job.every} min with ${runners.map((x) => `${x.adapter.name}${x.model ? ` (${x.model})` : ''}`).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`;
+  const what = `every ${cfg.job.every} min with ${runners.map((x) => describeRunner(x, x.adapter.name)).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`;
   if (r.status === 'active') out(`Background job: on, ${what}. \`friday job\` shows progress, \`friday review\` what it proposes.`);
   else out(`Background job: set up (${what}), but not scheduled. Run:\n  ${r.manual ?? 'friday job run'}`);
 }
@@ -298,6 +334,20 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (backfill === undefined && withImport) {
         backfill = ctx.interactive && !args.flags.yes ? parseBackfill(await ctx.prompt(`How many days back should it read? (a number, or "all") [${BACKFILL_DAYS}] `), BACKFILL_DAYS) : BACKFILL_DAYS;
       }
+      // Who does background work. Enter keeps the recommended order (the cheapest capable setting of
+      // each tool); numbers reorder or drop, `tool/model/effort` picks anything `friday models` lists.
+      if (ctx.interactive && !args.flags.yes && !cfg.job.runners.length && cfg.job.enabled) {
+        const offered = jobRunners(ctx, cfg);
+        if (offered.length) {
+          out('\nBackground work runs on the first of these that works:');
+          offered.forEach((r, i) => out(`  ${i + 1}. ${describeRunner(r, r.adapter.name)}`));
+          const answer = (await ctx.prompt('Enter keeps this; or type numbers or tool/model/effort, comma-separated (`friday models` lists options): ')).trim();
+          if (answer) {
+            const plain = offered.map(({ adapter: _a, ...r }) => r);
+            useRunners(ctx, cfg, out, answer.split(',').filter((x) => x.trim()).map((x) => parseRunner(ctx, cfg, x, plain)));
+          }
+        }
+      }
       setupJob(ctx, cfg, out, backfill);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: install ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
@@ -330,7 +380,36 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const l of describeJob(ctx, cfg)) out(l);
         return 0;
       }
-      throw new FridayError('friday job [status | run [--limit n] | on | off]');
+      if (sub === 'use') {
+        const specs = args.pos.slice(1).flatMap((x) => x.split(',')).filter((x) => x.trim());
+        useRunners(ctx, cfg, out, specs.map((x) => parseRunner(ctx, cfg, x)));
+        out(cfg.job.runners.length ? `Background work: ${cfg.job.runners.map((r) => describeRunner(r, getAdapter(ctx, r.tool).name)).join(', then ')}.` : 'Background work: each installed tool, with its recommended setting.');
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: job runners');
+        return 0;
+      }
+      throw new FridayError('friday job [status | run [--limit n] | on | off | use <tool>[/model[/effort|tier]] ...]');
+    }
+
+    case 'models': {
+      const cfg = loadConfig(ctx);
+      const ids = args.pos.length ? args.pos : loadAdapters(ctx).filter((a) => a.headless && (cfg.harnesses.includes(a.id) || detectAdapter(ctx, a).detected)).map((a) => a.id);
+      const all = ids.map((id) => {
+        const adapter = getAdapter(ctx, id);
+        return { adapter, models: modelsFor(ctx, cfg, adapter, { refresh: !!args.flags.refresh }) };
+      });
+      if (args.flags.json) {
+        out(JSON.stringify(Object.fromEntries(all.map((x) => [x.adapter.id, x.models])), null, 2));
+        return 0;
+      }
+      for (const { adapter, models } of all) {
+        const rec = adapter.headless?.recommended;
+        out(`${adapter.name}${rec ? `: recommended for background work ${describeRunner({ tool: adapter.id, ...rec }, '').trim()}` : ''}`);
+        out(models.length ? `  ${'model'.padEnd(22)} ${'context'.padEnd(7)} ${'effort / tiers'.padEnd(34)} ${'$/M in/out'.padEnd(12)} about` : '  (no list: the tool picks its default model; set one in friday.json `models`)');
+        for (const l of modelRows(models)) out(l);
+        out('');
+      }
+      out('Use one: `friday job use copilot/fusion/efficiency claude/haiku/low`. Add prices or private models under `models` in friday.json.');
+      return 0;
     }
 
     case 'review': {

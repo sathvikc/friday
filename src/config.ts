@@ -1,3 +1,4 @@
+import type { ModelInfo } from './adapters/types.js';
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
 import { readText, writeText } from './fsx.js';
@@ -31,11 +32,12 @@ export interface Config {
   job: {
     enabled: boolean;
     /**
-     * Who distills, tried in order until one succeeds: `[{ "tool": "claude", "model": "haiku" },
-     * { "tool": "codex" }]`. A missing model uses the tool's default. Empty: the first installed tool
-     * that can run headless.
+     * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
+     * "tier": "efficiency" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
+     * the tool's own default; `friday models` lists what each tool takes. Empty: every installed tool
+     * that can run headless, with its recommended setting.
      */
-    runners: Array<{ tool: string; model?: string }>;
+    runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
     /** Minutes between runs. */
     every: number;
     /** How far back the first runs reach, in days before `liveFrom`, or "all" for every transcript on disk. */
@@ -55,6 +57,8 @@ export interface Config {
     /** PATH captured at install, since schedulers start jobs without the user's shell PATH. */
     path?: string;
   };
+  /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
+  models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
 }
