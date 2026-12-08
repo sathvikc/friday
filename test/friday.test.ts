@@ -14,8 +14,8 @@ import { turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
 import { runHook } from '../src/hooks.js';
-import { loadConfig } from '../src/config.js';
-import { distillPrompt, parseDistilled, runJob } from '../src/job.js';
+import { loadConfig, saveConfig } from '../src/config.js';
+import { batches, distillPrompt, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -347,7 +347,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
   const { ctx, home, read } = sandbox();
   fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   await cli(ctx, 'init');
-  const answers = ['', 'n', '1, copilot', 'y', 'q'];
+  const answers = ['', 'n', '1, copilot', 'y', '', 'q'];
   const shown: string[] = [];
   const ictx = { ...ctx, interactive: true, out: (l: string) => shown.push(l), prompt: async () => answers.shift()! };
 
@@ -981,7 +981,10 @@ test('job: distills finished sessions into journal, open work and proposals; rev
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
   const cfg = loadConfig(ctx);
-  assert.equal(cfg.job.since!.slice(0, 10), '2026-09-08', 'backfill window: 90 days');
+  assert.equal(cfg.job.backfillDays, 90, 'import reads the last 90 days by default');
+  assert.equal(new Date(windowStart(cfg)).toISOString().slice(0, 10), '2026-09-08');
+  cfg.job.minUserTurns = 1;
+  cfg.job.minUserChars = 0;
   assert.ok(lines.some((l) => l.startsWith('Background job: set up')), 'no scheduler on PATH: says what to run');
 
   const t = path.join(home, '.claude/projects/-w-ledger/s1.jsonl');
@@ -1010,7 +1013,7 @@ test('job: distills finished sessions into journal, open work and proposals; rev
   const s = runJob(ctx, cfg, { runner });
   assert.equal(prompts.length, 1, 'only the finished session (the other changed 5 minutes ago)');
   assert.ok(prompts[0]!.startsWith('codex:'), 'the first installed tool that can run headless distills');
-  assert.ok(prompts[0]!.includes('AI coding tool (claude, project ledger, 2026-12-06)') && prompts[0]!.includes('User: pool keeps running out'), prompts[0]);
+  assert.ok(prompts[0]!.includes('in project ledger') && prompts[0]!.includes('### Session 1 (claude, 2026-12-06)') && prompts[0]!.includes('User: pool keeps running out'), prompts[0]);
   assert.equal(s.distilled, 1);
   assert.ok(read('.friday/journal/2026-12-06.md')!.includes('15:00 [claude · ledger] ledger pgbouncer pool raised from 20 to 50 #distilled'));
   assert.ok(read('.friday/inbox/agent.md')!.includes('- [ ] 2026-12-06 [ledger] load-test the ledger at 50 connections (claude)'));
@@ -1040,10 +1043,10 @@ test('job: distills finished sessions into journal, open work and proposals; rev
 
 test('job: parses answers strictly, skips its own headless runs, and reports a missing tool', async () => {
   assert.throws(() => parseDistilled('no json here'), /JSON/);
-  const d = parseDistilled('{"notes":["a","b","c","d","e","f","g"],"open":[1,"x"],"user":[],"rules":[]}');
-  assert.equal(d.notes.length, 6);
+  const d = parseDistilled('{"notes":["a",{"session":2,"text":"b"},{"text":""}],"open":[1,"x"],"user":[],"rules":[]}');
+  assert.deepEqual(d.notes, [{ session: 1, text: 'a' }, { session: 2, text: 'b' }]);
   assert.deepEqual(d.open, ['x']);
-  assert.match(distillPrompt('codex', undefined, '2026-12-07', { notes: [], open: [] }, 'User: hi'), /Known:\n\(nothing yet\)/);
+  assert.match(distillPrompt(undefined, [{ tool: 'codex', date: '2026-12-07', text: 'User: hi' }], { notes: [], open: [] }), /Known:\n\(nothing yet\)/);
 
   const { ctx } = sandbox({ FRIDAY_INTERNAL: '1' });
   await cli(ctx, 'init');
@@ -1053,6 +1056,71 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
   const lines: string[] = [];
   await run(['job', 'run'], { ...ctx, out: (l) => lines.push(l) });
   assert.match(lines[0]!, /No installed tool can run headless/);
+});
+
+test('job plan: live sessions first, busiest project next, batched per project, within budget, runners in order', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--backfill', 'all');
+  const cfg = loadConfig(ctx);
+  assert.equal(cfg.job.backfillDays, 'all');
+  cfg.job.liveFrom = new Date(2026, 11, 7, 0, 0).toISOString();
+  cfg.job.runners = [{ tool: 'claude', model: 'haiku' }, { tool: 'codex', model: 'gpt-5-mini' }];
+  cfg.job.callsPerRun = 2;
+  cfg.job.callsPerDay = 3;
+  cfg.job.maxChars = 5000;
+  saveConfig(ctx, cfg);
+
+  const said = 'please look at the retry logic in the worker and explain why jobs are getting dropped '.repeat(2);
+  let n = 0;
+  const session = (project: string, when: Date, user = [said, said]) => {
+    const f = path.join(home, `.claude/projects/-w-${project}/s${++n}.jsonl`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const rows = user.flatMap((u) => [
+      { type: 'user', cwd: path.join(home, 'w', project), message: { role: 'user', content: u } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `ok (${project} ${n})` }] } },
+    ]);
+    fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    fs.utimesSync(f, when, when);
+    return f;
+  };
+  for (let d = 1; d <= 4; d++) session('billing', new Date(2026, 10, 20 + d, 10));
+  session('docs', new Date(2026, 10, 1, 10));
+  session('billing', new Date(2025, 0, 5, 10)); // a year old: still read with "all", last in line
+  session('scratch', new Date(2026, 10, 30, 10), ['hi']); // trivial
+  session('api', new Date(2026, 11, 7, 8, 0)); // live: after liveFrom, idle long enough
+
+  const p = plan(ctx, cfg);
+  assert.equal(p.skipped, 1, 'one-line session skipped');
+  assert.deepEqual(p.queue.map((q) => q.project), ['api', 'billing', 'billing', 'billing', 'billing', 'docs', 'billing']);
+  assert.deepEqual(p.projects[0], { name: 'billing', pending: 5, score: p.projects[0]!.score });
+  const b = batches(p.queue, cfg.job.maxChars, 10);
+  assert.deepEqual(b.map((x) => x.map((s) => s.project)), [['api'], ['billing', 'billing', 'billing', 'billing', 'billing'], ['docs']]);
+
+  const calls: string[] = [];
+  const runner = (_c: unknown, a: { id: string }, prompt: string, model?: string) => {
+    calls.push(`${a.id}/${model}`);
+    if (a.id === 'claude') throw new Error('usage limit reached');
+    return prompt.includes('5 conversations') ? '{"notes":[{"session":1,"text":"billing retries were dropped by a 5s timeout"}],"open":[],"closed":[],"user":[],"rules":[]}' : '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
+  };
+  const s = runJob(ctx, cfg, { runner });
+  assert.deepEqual(calls, ['claude/haiku', 'codex/gpt-5-mini', 'claude/haiku', 'codex/gpt-5-mini'], 'falls back to the next runner');
+  assert.equal(s.distilled, 6);
+  assert.equal(s.pending, 1);
+  assert.equal(s.calls, 2);
+  assert.equal(s.tool, 'codex/gpt-5-mini');
+  assert.match(s.lastError!, /claude\/haiku: usage limit reached/);
+  assert.ok(read('.friday/journal/2025-01-05.md')!.includes('[claude · billing] billing retries were dropped by a 5s timeout #distilled'), 'note dated by its own session');
+
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 7, 'third call of the day');
+  session('docs', new Date(2026, 10, 2, 10));
+  assert.equal(runJob(ctx, cfg, { runner }).pending, 1, 'daily budget spent: nothing more today');
+
+  const lines: string[] = [];
+  await run(['job'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines[0]!.includes('distilling with claude/haiku, then codex/gpt-5-mini'), lines[0]);
+  assert.ok(lines.some((l) => /next up\s+docs \(1\)/.test(l)), lines.join('\n'));
+  await assert.rejects(run(['install', 'claude', '--backfill', 'soon'], ctx), /number of days or "all"/);
 });
 
 test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed with the last tool', async () => {

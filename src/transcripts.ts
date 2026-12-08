@@ -179,7 +179,7 @@ function devinTurn(raw: unknown): Turn | null {
  * branch, `message_nodes.parent_node_id` links back to the first. Devin keeps writing to the database
  * (WAL mode), so Friday reads a private copy of it and its -wal/-shm files, never the live file.
  */
-export function devinSessions(db: string): Array<{ id: string; mtime: Date; turns: LineTurn[] }> {
+export function devinSessions(db: string): Array<{ id: string; mtime: Date; cwd?: string; turns: LineTurn[] }> {
   const lib = loadSqlite();
   if (!lib || !fs.existsSync(db)) return [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-devin-'));
@@ -190,7 +190,7 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
     const conn = new lib.DatabaseSync(path.join(tmp, 'sessions.db'), { readOnly: true });
     try {
       const nodes = conn.prepare('SELECT node_id, parent_node_id, chat_message FROM message_nodes WHERE session_id = ?');
-      const out: Array<{ id: string; mtime: Date; turns: LineTurn[] }> = [];
+      const out: Array<{ id: string; mtime: Date; cwd?: string; turns: LineTurn[] }> = [];
       for (const s of conn.prepare('SELECT * FROM sessions').all()) {
         if (s.hidden) continue;
         const byId = new Map(nodes.all(s.id as string).map((r) => [r.node_id, r]));
@@ -201,7 +201,8 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
           const t = devinTurn(n.chat_message);
           if (t) turns.unshift({ ...t, line: Number(n.node_id) });
         }
-        out.push({ id: String(s.id), mtime: new Date(Number(s.last_activity_at ?? s.created_at) * 1000), turns });
+        const cwd = typeof s.working_directory === 'string' ? s.working_directory : undefined;
+        out.push({ id: String(s.id), mtime: new Date(Number(s.last_activity_at ?? s.created_at) * 1000), cwd, turns });
       }
       return out;
     } finally {
@@ -323,6 +324,25 @@ export interface TranscriptSource {
   file: string;
   mtime: Date;
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
+  /** The folder the session ran in, when the transcript records it. */
+  cwd: () => string | undefined;
+}
+
+/** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
+export function transcriptCwd(file: string): string | undefined {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(64 * 1024);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
+    if (m) return JSON.parse(`"${m[1]}"`) as string;
+    // Copilot keeps the session's folder beside its events, in workspace.yaml.
+    const ws = /^cwd:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8'));
+    return ws?.[1];
+  } catch {
+    return undefined;
+  }
 }
 
 /** One adapter's transcripts, subagent threads left out. */
@@ -333,14 +353,14 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match)).filter((f) => !exclude?.test(f));
   if (t.format === 'devin-sqlite') {
     return files.flatMap((db) =>
-      devinSessions(db).map((s) => ({ tool: a.id, file: `${db}#${s.id}`, mtime: s.mtime, turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)) })),
+      devinSessions(db).map((s) => ({ tool: a.id, file: `${db}#${s.id}`, mtime: s.mtime, cwd: () => s.cwd, turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)) })),
     );
   }
   const out: TranscriptSource[] = [];
   for (const file of files) {
     if (isSubagentThread(file)) continue;
     try {
-      out.push({ tool: a.id, file, mtime: fs.statSync(file).mtime, turns: (o) => readTurns(file, o) });
+      out.push({ tool: a.id, file, mtime: fs.statSync(file).mtime, cwd: () => transcriptCwd(file), turns: (o) => readTurns(file, o) });
     } catch {
       /* vanished */
     }

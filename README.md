@@ -74,7 +74,18 @@ Every change re-renders every installed tool immediately, so something taught in
 
 **Session hooks** (on by default, `"hooks": false` in `friday.json` turns them off). At session start, Claude Code, Codex and Devin get the notes from earlier sessions in the current project, which global instructions can't carry. At session end, and before Claude Code, Codex or Copilot compact the context, Friday captures the session: by default the whole conversation verbatim into `conversations/` (`"capture": "full"`), kept by Friday whatever the tool later deletes; or one journal line pointing at the transcript (`"pointer"`); or nothing (`"off"`). `~/.friday` is readable only by you. Codex runs new hooks only once you approve them in `/hooks`.
 
-**Import and the background job.** After you pick tools, `friday install` asks whether to import what they already know. Friday copies your own global instructions from each tool (never its own block) and their local memory: Claude Code's auto memory, Codex memories, Devin rules. The copies go into `~/.friday/imports/`, where `recall` finds them at once. Saying yes also lets the background job learn from the last 90 days of sessions; saying no starts it from now. The job runs every 15 minutes through your OS scheduler (launchd, a systemd user timer or cron, Task Scheduler). It distills finished sessions, newest first and five per run, with a tool you already have run headless (Claude Code or Codex): no API key, nothing saved as a session. Notes land in the journal, open work in `inbox/agent.md`, and facts about you and stated preferences wait in `inbox/user.md` until you keep them with `friday review`. `friday job` shows progress.
+**Import and the background job.** After you pick tools, `friday install` asks whether to import what they already know. Friday copies your own global instructions from each tool (never its own block) and their local memory: Claude Code's auto memory, Codex memories, Devin rules. The copies go into `~/.friday/imports/`, where `recall` finds them at once. Saying yes also asks how far back the background job should read your sessions: 90 days by default, any number, or `all` (`--backfill <days|all>` answers it up front); saying no starts it from now. The job runs every 15 minutes through your OS scheduler (launchd, a systemd user timer or cron, Task Scheduler) and distills finished sessions with a tool you already have, run headless: no API key, nothing saved as a session. It plans before it spends: it reads every transcript once without a model, skips sessions you barely typed in, distills new sessions first, then works the backlog by your busiest projects, newest first, and sends several sessions of one project in a single call. Calls are capped per run and per day (3 and 40), so a long history fills in over days instead of using up your quota. Notes land in the journal, open work in `inbox/agent.md`, and facts about you and stated preferences wait in `inbox/user.md` until you keep them with `friday review`. `friday job` shows the plan: which projects are next, how much is left and how many calls today used.
+
+Pick who distills, and with which model, in `friday.json`; they are tried in order, so a quota or login failure falls through to the next:
+
+```json
+"job": {
+  "runners": [{ "tool": "claude", "model": "haiku" }, { "tool": "codex", "model": "gpt-5-mini" }],
+  "backfillDays": 90,
+  "callsPerRun": 3,
+  "callsPerDay": 40
+}
+```
 
 `recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
 

@@ -22,7 +22,7 @@ import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js'
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
 import { type ImportReport, importFrom } from './import.js';
-import { backfillFrom, describeJob, jobTool, proposals, review, runJob } from './job.js';
+import { describeJob, jobRunners, proposals, review, runJob } from './job.js';
 import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
@@ -33,7 +33,8 @@ Setup
   friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
   friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found;
                                        --no-mcp skips registering the MCP server;
-                                       --import / --no-import answers the import question)
+                                       --import / --no-import answers the import question;
+                                       --backfill <days|all> how far back the job reads sessions)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
@@ -137,6 +138,16 @@ function version(): string {
 
 const BACKFILL_DAYS = 90;
 
+/** `--backfill` or an answer to the backfill question: a number of days or "all". */
+function parseBackfill(v: string | undefined, fallback: number | 'all'): number | 'all' {
+  const t = (v ?? '').trim().toLowerCase();
+  if (!t) return fallback;
+  if (t === 'all' || t === 'unlimited' || t === 'forever') return 'all';
+  const n = Number(t);
+  if (!Number.isInteger(n) || n < 0) throw new FridayError(`Backfill is a number of days or "all", not "${v}".`);
+  return n;
+}
+
 function describeImport(ctx: Ctx, out: (l: string) => void, r: ImportReport): void {
   const fresh = r.files.filter((f) => f.status !== 'same');
   out(`Import from ${r.tool}: ${r.files.length ? `${r.files.length} file(s)${fresh.length < r.files.length ? `, ${fresh.length} changed` : ''}` : 'nothing found'}`);
@@ -144,19 +155,23 @@ function describeImport(ctx: Ctx, out: (l: string) => void, r: ImportReport): vo
   for (const f of r.removed) out(`  removed  ${pretty(f, ctx)} (its source is gone)`);
 }
 
-/** Install or remove the scheduled background job to match friday.json. */
-function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill: boolean): void {
-  const tool = jobTool(ctx, cfg);
-  if (!cfg.job.enabled || !tool) {
+/** Install or remove the scheduled background job to match friday.json. `backfill` sets how far back it reads. */
+function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: number | 'all'): void {
+  const runners = jobRunners(ctx, cfg);
+  if (!cfg.job.enabled || !runners.length) {
     for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
     if (cfg.job.enabled && cfg.harnesses.length) out('Background job: off, no installed tool can run headless (Claude Code or Codex).');
     return;
   }
-  if (!cfg.job.since || backfill) cfg.job.since = backfillFrom(ctx, backfill ? BACKFILL_DAYS : 0);
+  if (!cfg.job.liveFrom) {
+    cfg.job.liveFrom = ctx.now().toISOString();
+    cfg.job.backfillDays = backfill ?? 0;
+  } else if (backfill !== undefined) cfg.job.backfillDays = backfill;
   cfg.job.path = ctx.env.PATH ?? cfg.job.path;
   if (!ctx.dryRun) saveConfig(ctx, cfg);
   const r = installSchedule(ctx, cfg);
-  const what = `every ${cfg.job.every} min with ${tool.name}, from ${cfg.job.since.slice(0, 10)}`;
+  const back = cfg.job.backfillDays === 'all' ? ', reading all past sessions' : cfg.job.backfillDays ? `, reading the last ${cfg.job.backfillDays} days` : '';
+  const what = `every ${cfg.job.every} min with ${runners.map((x) => `${x.adapter.name}${x.model ? ` (${x.model})` : ''}`).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`;
   if (r.status === 'active') out(`Background job: on, ${what}. \`friday job\` shows progress, \`friday review\` what it proposes.`);
   else out(`Background job: set up (${what}), but not scheduled. Run:\n  ${r.manual ?? 'friday job run'}`);
 }
@@ -273,11 +288,17 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
           ? true
           : ctx.interactive
             ? !/^n/i.test(
-                (await ctx.prompt(`\nImport what ${adapters.map((a) => a.name).join(', ')} already know, and learn from your sessions of the last ${BACKFILL_DAYS} days? [Y/n] `)).trim(),
+                (await ctx.prompt(`\nImport what ${adapters.map((a) => a.name).join(', ')} already know, and learn from your past sessions? [Y/n] `)).trim(),
               )
             : false;
       if (withImport) for (const a of adapters) describeImport(ctx, out, importFrom(ctx, a));
-      setupJob(ctx, cfg, out, withImport);
+      // How far back the job reads: --backfill, else asked when importing (people who keep every
+      // transcript may want all of it), else only sessions from now on.
+      let backfill: number | 'all' | undefined = str(args, 'backfill') !== undefined ? parseBackfill(str(args, 'backfill'), BACKFILL_DAYS) : undefined;
+      if (backfill === undefined && withImport) {
+        backfill = ctx.interactive && !args.flags.yes ? parseBackfill(await ctx.prompt(`How many days back should it read? (a number, or "all") [${BACKFILL_DAYS}] `), BACKFILL_DAYS) : BACKFILL_DAYS;
+      }
+      setupJob(ctx, cfg, out, backfill);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: install ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
     }
@@ -302,7 +323,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (sub === 'on' || sub === 'off') {
         cfg.job.enabled = sub === 'on';
         saveConfig(ctx, cfg);
-        setupJob(ctx, cfg, out, false);
+        setupJob(ctx, cfg, out);
         return 0;
       }
       if (sub === 'status') {

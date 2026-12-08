@@ -13,15 +13,26 @@ import type { AdapterSpec } from './adapters/types.js';
 import { gitCommit } from './git.js';
 
 /**
- * The background job. Each run distills a few finished sessions, newest first, into memory:
- * - notes (decisions, facts, fixes) go to the journal, dated the day of the session;
+ * The background job. Each run is cheap planning plus a capped number of model calls:
+ *
+ * 1. Survey (no model): every session of an installed tool inside the window, with its project,
+ *    size and how much the user typed, cached by file and mtime. Trivial sessions are skipped.
+ * 2. Plan: sessions that finished after the job was set up come first, so live work is never
+ *    starved by the backlog. The backlog goes by project activity times recency: the busiest
+ *    projects, newest first; the long tail last.
+ * 3. Batch: sessions of one project share a model call up to `maxChars`, so the model sees the
+ *    thread across sessions and fewer calls are spent.
+ * 4. Budget: at most `callsPerRun` calls per run and `callsPerDay` per day, so a long backfill
+ *    spreads over days instead of using up the user's quota at once.
+ *
+ * Each batch is distilled by the first of `job.runners` (tool + model) that succeeds, run headless:
+ * - notes (decisions, facts, fixes) go to the journal, dated the day of their session;
  * - open work goes to inbox/agent.md, which the start hook shows in that project's next session;
  * - facts about the user and stated preferences are proposed in inbox/user.md, and reach USER.md
  *   or RULES.md only through `friday review` (curated files keep one writer, the user).
  *
- * The model is one of the user's own tools run headless (adapter `headless`), so no API key or new
- * vendor is involved. Those runs are marked FRIDAY_INTERNAL so Friday's hooks ignore them, and are
- * not saved as sessions, so they never feed back into recall.
+ * Runs are marked FRIDAY_INTERNAL so Friday's hooks ignore them, and are not saved as sessions, so
+ * they never feed back into recall. No API key or new vendor is involved.
  */
 
 const DAY = 86_400_000;
@@ -40,34 +51,44 @@ function readJson<T>(file: string, fallback: T): T {
   }
 }
 
-// ---------- which tool distills ----------
+// ---------- who distills ----------
 
-/** The tool the job runs headless: `job.tool`, else the first installed tool that can. */
-export function jobTool(ctx: Ctx, cfg: Config): AdapterSpec | undefined {
-  const all = loadAdapters(ctx);
-  if (cfg.job.tool) return all.find((a) => a.id === cfg.job.tool && a.headless);
-  return all.find((a) => cfg.harnesses.includes(a.id) && a.headless);
+export interface JobRunner {
+  tool: string;
+  model?: string;
 }
 
-export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string) => string;
+/** `job.runners` in order, or the first installed tool that can run headless, with its default model. */
+export function jobRunners(ctx: Ctx, cfg: Config): Array<{ adapter: AdapterSpec; model?: string }> {
+  const all = loadAdapters(ctx);
+  if (cfg.job.runners?.length) {
+    return cfg.job.runners.flatMap((r) => {
+      const adapter = all.find((a) => a.id === r.tool && a.headless);
+      return adapter ? [{ adapter, model: r.model }] : [];
+    });
+  }
+  const first = all.find((a) => cfg.harnesses.includes(a.id) && a.headless);
+  return first ? [{ adapter: first }] : [];
+}
+
+export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string, model?: string) => string;
 
 /** Run the tool headless with the prompt on stdin, from an empty folder so no repo instructions load. */
-export const runHeadless: Runner = (ctx, adapter, prompt) => {
+export const runHeadless: Runner = (ctx, adapter, prompt, model) => {
   const spec = adapter.headless!;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-'));
   const out = path.join(work, 'answer.txt');
   try {
-    const argv = spec.argv.map((a) => a.replace('{out}', out));
+    const argv = [...spec.argv, ...(model && spec.model ? spec.model : [])].map((a) => a.replace('{out}', out).replace('{model}', model ?? ''));
     const bin = path.isAbsolute(argv[0]!) ? argv[0]! : findBin(argv[0]!, ctx);
     if (!bin) throw new FridayError(`${argv[0]} isn't on PATH for the background job.`);
-    const viaShell = /\.(cmd|bat)$/i.test(bin);
     const r = spawnSync(bin, argv.slice(1), {
       cwd: work,
       input: prompt,
       encoding: 'utf8',
       timeout: 10 * 60_000,
       maxBuffer: 16 * 1024 * 1024,
-      shell: viaShell,
+      shell: /\.(cmd|bat)$/i.test(bin),
       env: { ...ctx.env, FRIDAY_INTERNAL: '1' },
     });
     if (r.status !== 0) throw new FridayError(`${adapter.name} exited ${r.status ?? r.signal}: ${`${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
@@ -77,20 +98,118 @@ export const runHeadless: Runner = (ctx, adapter, prompt) => {
   }
 };
 
-// ---------- what to distill ----------
+// ---------- survey and plan ----------
 
 interface Done {
   [file: string]: number;
 }
 
-/** Sessions of installed tools, finished (idle long enough), inside the window, not distilled since they last changed. Newest first. */
-export function pendingSessions(ctx: Ctx, cfg: Config): TranscriptSource[] {
+interface SurveyEntry {
+  mtime: number;
+  project?: string;
+  userTurns: number;
+  userChars: number;
+  chars: number;
+}
+
+export interface Session {
+  source: TranscriptSource;
+  project?: string;
+  chars: number;
+  fresh: boolean;
+  priority: number;
+}
+
+export interface Plan {
+  queue: Session[];
+  /** Pending sessions per project, busiest first. */
+  projects: Array<{ name: string; pending: number; score: number }>;
+  skipped: number;
+}
+
+/** Window start: `backfillDays` before the job was set up, or everything for "all". */
+export function windowStart(cfg: Config): number {
+  if (!cfg.job.liveFrom) return 0;
+  if (cfg.job.backfillDays === 'all') return 0;
+  return Date.parse(cfg.job.liveFrom) - cfg.job.backfillDays * DAY;
+}
+
+/** What to distill, in order. Reads each transcript once per change (cached), never calls a model. */
+export function plan(ctx: Ctx, cfg: Config): Plan {
+  const cacheP = cacheFile(ctx, 'survey.json');
+  const survey = readJson<Record<string, SurveyEntry>>(cacheP, {});
   const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
-  const since = cfg.job.since ? Date.parse(cfg.job.since) : 0;
-  const idle = ctx.now().getTime() - cfg.job.idleMinutes * 60_000;
-  return transcriptSources(ctx, 100_000).filter(
-    (s) => cfg.harnesses.includes(s.tool) && s.mtime.getTime() >= since && s.mtime.getTime() <= idle && done[s.file] !== s.mtime.getTime(),
-  );
+  const now = ctx.now().getTime();
+  const since = windowStart(cfg);
+  const liveFrom = cfg.job.liveFrom ? Date.parse(cfg.job.liveFrom) : now;
+  const idle = now - cfg.job.idleMinutes * 60_000;
+  const next: Record<string, SurveyEntry> = {};
+  const sessions: Session[] = [];
+  let skipped = 0;
+  for (const source of transcriptSources(ctx, 1_000_000)) {
+    const mtime = source.mtime.getTime();
+    if (!cfg.harnesses.includes(source.tool) || mtime < since || mtime > idle) continue;
+    let e = survey[source.file];
+    if (!e || e.mtime !== mtime) {
+      const turns = source.turns({ dedupe: false });
+      const user = turns.filter((t) => t.role === 'user');
+      const cwd = source.cwd();
+      e = {
+        mtime,
+        project: cwd ? (projectName(cwd, ctx.home) ?? path.basename(cwd)) : undefined,
+        userTurns: user.length,
+        userChars: user.reduce((n, t) => n + t.text.length, 0),
+        chars: turns.reduce((n, t) => n + t.text.length, 0),
+      };
+    }
+    next[source.file] = e;
+    if (done[source.file] === mtime) continue;
+    // Nothing to learn from a one-line question or a session the user barely typed in.
+    if (e.userTurns < cfg.job.minUserTurns || e.userChars < cfg.job.minUserChars) {
+      skipped++;
+      continue;
+    }
+    sessions.push({ source, project: e.project, chars: e.chars, fresh: mtime >= liveFrom, priority: 0 });
+  }
+  writeText(ctx, cacheP, `${JSON.stringify(next)}\n`);
+
+  // Project activity: every surveyed session in the window counts, distilled or not, fading over 30 days.
+  const recency = (t: number) => Math.exp(-(now - t) / (30 * DAY));
+  const score = new Map<string, number>();
+  for (const e of Object.values(next)) {
+    const k = e.project ?? '';
+    score.set(k, (score.get(k) ?? 0) + recency(e.mtime) * Math.log(2 + e.userChars));
+  }
+  for (const s of sessions) s.priority = (s.fresh ? 1e9 : 0) + (score.get(s.project ?? '') ?? 0) * recency(s.source.mtime.getTime());
+  sessions.sort((a, b) => b.priority - a.priority);
+
+  const pending = new Map<string, number>();
+  for (const s of sessions) pending.set(s.project ?? '', (pending.get(s.project ?? '') ?? 0) + 1);
+  const projects = [...pending.entries()]
+    .map(([name, n]) => ({ name: name || '(no project)', pending: n, score: score.get(name) ?? 0 }))
+    .sort((a, b) => b.score - a.score);
+  return { queue: sessions, projects, skipped };
+}
+
+/** Group the queue into model calls: the top session plus more of its project, up to `maxChars`. */
+export function batches(queue: Session[], maxChars: number, max: number): Session[][] {
+  const left = [...queue];
+  const out: Session[][] = [];
+  while (left.length && out.length < max) {
+    const head = left.shift()!;
+    const batch = [head];
+    let size = Math.min(head.chars, maxChars);
+    for (let i = 0; i < left.length && size < maxChars; ) {
+      const s = left[i]!;
+      if (s.project === head.project && s.fresh === head.fresh && size + s.chars <= maxChars) {
+        batch.push(s);
+        size += s.chars;
+        left.splice(i, 1);
+      } else i++;
+    }
+    out.push(batch.sort((a, b) => a.source.mtime.getTime() - b.source.mtime.getTime()));
+  }
+  return out;
 }
 
 // ---------- the prompt ----------
@@ -104,21 +223,6 @@ function conversationText(s: TranscriptSource, maxChars: number): string {
   // Keep the start (what was asked) and the larger end (where it landed).
   const head = Math.floor(maxChars * 0.2);
   return `${text.slice(0, head)}\n\n[… ${text.length - maxChars} characters left out …]\n\n${text.slice(text.length - (maxChars - head))}`;
-}
-
-function sessionProject(ctx: Ctx, s: TranscriptSource): string | undefined {
-  // Claude Code keeps the session's working folder on every line; Codex in session_meta. Read the first lines.
-  try {
-    const fd = fs.openSync(s.file.split('#')[0]!, 'r');
-    const buf = Buffer.alloc(64 * 1024);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
-    const m = /"(?:cwd|working_directory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
-    if (m) return projectName(JSON.parse(`"${m[1]}"`) as string, ctx.home) ?? path.basename(JSON.parse(`"${m[1]}"`) as string);
-  } catch {
-    /* unreadable: no project */
-  }
-  return undefined;
 }
 
 function knownFor(ctx: Ctx, project: string | undefined): { notes: string[]; open: string[] } {
@@ -136,19 +240,21 @@ function knownFor(ctx: Ctx, project: string | undefined): { notes: string[]; ope
   return { notes, open };
 }
 
-export function distillPrompt(tool: string, project: string | undefined, date: string, known: { notes: string[]; open: string[] }, conversation: string): string {
-  return `Below is a conversation between a software engineer and an AI coding tool (${tool}${project ? `, project ${project}` : ''}, ${date}). Pick out what is worth remembering in later sessions, in any tool.
+export function distillPrompt(project: string | undefined, sessions: Array<{ tool: string; date: string; text: string }>, known: { notes: string[]; open: string[] }): string {
+  const many = sessions.length > 1;
+  const convs = sessions.map((c, i) => `### Session ${i + 1} (${c.tool}, ${c.date})\n\n${c.text}`).join('\n\n');
+  return `Below ${many ? `are ${sessions.length} conversations` : 'is a conversation'} between a software engineer and AI coding tools${project ? ` in project ${project}` : ''}. Pick out what is worth remembering in later sessions, in any tool.
 
 Answer with JSON only, no prose and no code fence:
 {"notes": [], "open": [], "closed": [], "user": [], "rules": []}
 
-- notes: decisions, facts about systems, fixes and their causes, things learned. One specific line each (names, numbers, paths). At most 6.
-- open: work left unfinished or promised for later, as a short task. At most 3.
-- closed: tasks from "Open tasks" below that this conversation finished, copied exactly.
+- notes: decisions, facts about systems, fixes and their causes, things learned. One specific line each (names, numbers, paths)${many ? ', as {"session": <number>, "text": "..."}' : ''}. At most ${many ? 4 + 2 * sessions.length : 6}.
+- open: work left unfinished or promised for later, as a short task. Only what is still open at the end. At most 3.
+- closed: tasks from "Open tasks" below that ${many ? 'these conversations' : 'this conversation'} finished, copied exactly.
 - user: lasting facts about the engineer (role, team, stack, what they own), only when they said so. At most 2.
 - rules: preferences the engineer stated for how AI tools should work ("always…", "never…", "I prefer…"). At most 2.
 
-Leave a list empty when nothing qualifies. Skip small talk, routine steps, anything already listed under "Known", and anything secret (tokens, passwords, keys, personal data).
+Leave a list empty when nothing qualifies. Skip small talk, routine steps, anything already listed under "Known", and anything secret (tokens, passwords, keys, personal data). When a later session changes an earlier decision, keep only the latest.
 
 Known:
 ${known.notes.map((n) => `- ${n}`).join('\n') || '(nothing yet)'}
@@ -156,13 +262,13 @@ ${known.notes.map((n) => `- ${n}`).join('\n') || '(nothing yet)'}
 Open tasks:
 ${known.open.map((n) => `- ${n}`).join('\n') || '(none)'}
 
-Conversation:
-${conversation}
+${convs}
 `;
 }
 
 export interface Distilled {
-  notes: string[];
+  /** `session` is the 1-based session in the batch the note came from. */
+  notes: Array<{ session: number; text: string }>;
   open: string[];
   closed: string[];
   user: string[];
@@ -180,7 +286,12 @@ export function parseDistilled(answer: string): Distilled {
       .map((x) => x.replace(/\s+/g, ' ').trim())
       .filter(Boolean)
       .slice(0, max);
-  return { notes: list('notes', 6), open: list('open', 3), closed: list('closed', 10), user: list('user', 2), rules: list('rules', 2) };
+  const notes = (Array.isArray(raw.notes) ? (raw.notes as unknown[]) : [])
+    .map((n) => (typeof n === 'string' ? { session: 1, text: n } : n && typeof n === 'object' ? { session: Number((n as { session?: unknown }).session) || 1, text: String((n as { text?: unknown }).text ?? '') } : null))
+    .filter((n): n is { session: number; text: string } => !!n && !!n.text.trim())
+    .map((n) => ({ session: n.session, text: n.text.replace(/\s+/g, ' ').trim() }))
+    .slice(0, 24);
+  return { notes, open: list('open', 3), closed: list('closed', 10), user: list('user', 2), rules: list('rules', 2) };
 }
 
 // ---------- inboxes ----------
@@ -253,10 +364,15 @@ function journalAt(ctx: Ctx, when: Date, entry: string): void {
   appendText(ctx, file, `${header}- ${timeKey(when)} ${entry}\n`);
 }
 
-export function applyDistilled(ctx: Ctx, d: Distilled, s: TranscriptSource, project: string | undefined): void {
-  const when = s.mtime;
-  const src = `[${s.tool}${project ? ` · ${project}` : ''}]`;
-  for (const n of d.notes) journalAt(ctx, when, `${src} ${n} #distilled`);
+/** Write a distillation of a batch: notes on their session's day, open work and proposals on the last. */
+export function applyDistilled(ctx: Ctx, d: Distilled, batch: TranscriptSource[], project: string | undefined): void {
+  const last = batch[batch.length - 1]!;
+  const tag = (s: TranscriptSource) => `[${s.tool}${project ? ` · ${project}` : ''}]`;
+  for (const n of d.notes) {
+    const s = batch[Math.min(Math.max(n.session, 1), batch.length) - 1]!;
+    journalAt(ctx, s.mtime, `${tag(s)} ${n.text} #distilled`);
+  }
+  const when = last.mtime;
   if (d.open.length || d.closed.length) {
     writeInbox(ctx, 'agent', 'Inbox for the agent', (lines) => {
       for (const c of d.closed) {
@@ -265,13 +381,13 @@ export function applyDistilled(ctx: Ctx, d: Distilled, s: TranscriptSource, proj
       }
       for (const o of d.open) {
         if (lines.some((l) => OPEN_RE.exec(l)?.[3] === o)) continue;
-        lines.push(`- [ ] ${dayKey(when)} ${project ? `[${project}] ` : ''}${o} (${s.tool})`);
+        lines.push(`- [ ] ${dayKey(when)} ${project ? `[${project}] ` : ''}${o} (${last.tool})`);
       }
     });
   }
   if (d.user.length || d.rules.length) {
     writeInbox(ctx, 'user', 'Inbox for you', (lines) => {
-      const from = `${s.tool}, ${dayKey(when)}`;
+      const from = `${last.tool}, ${dayKey(when)}`;
       for (const u of d.user) if (!lines.some((l) => l.includes(`user: ${u} (`))) lines.push(`- [ ] user: ${u} (from ${from})`);
       for (const r of d.rules) if (!lines.some((l) => l.includes(`rule: ${r} (`))) lines.push(`- [ ] rule: ${r} (from ${from})`);
     });
@@ -283,9 +399,15 @@ export function applyDistilled(ctx: Ctx, d: Distilled, s: TranscriptSource, proj
 export interface JobState {
   lastRun?: string;
   lastError?: string;
+  /** Sessions distilled so far. */
   distilled: number;
   pending: number;
+  skipped?: number;
+  /** Runner (tool/model) that answered last. */
   tool?: string;
+  /** Model calls made today, for `callsPerDay`. */
+  day?: string;
+  calls?: number;
 }
 
 export function jobState(ctx: Ctx): JobState {
@@ -311,37 +433,60 @@ function lock(ctx: Ctx): boolean {
   }
 }
 
+const runnerName = (r: { adapter: AdapterSpec; model?: string }) => `${r.adapter.id}${r.model ? `/${r.model}` : ''}`;
+
+/** One run: plan, then up to `limit` (default `callsPerRun`) model calls within today's budget. */
 export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: number } = {}): JobState {
   const state = jobState(ctx);
   if (!lock(ctx)) return state;
   try {
-    const adapter = jobTool(ctx, cfg);
-    const pending = pendingSessions(ctx, cfg);
-    state.tool = adapter?.id;
+    const today = dayKey(ctx.now());
+    if (state.day !== today) {
+      state.day = today;
+      state.calls = 0;
+    }
+    const runners = jobRunners(ctx, cfg);
+    const p = plan(ctx, cfg);
     state.lastRun = ctx.now().toISOString();
-    state.pending = pending.length;
-    if (!adapter) {
-      state.lastError = 'No installed tool can run headless (Claude Code or Codex). Set job.tool in friday.json.';
+    state.pending = p.queue.length;
+    state.skipped = p.skipped;
+    if (!runners.length) {
+      state.lastError = 'No installed tool can run headless (Claude Code or Codex). Set job.runners in friday.json.';
       return state;
     }
+    const budget = Math.max(0, Math.min(opts.limit ?? cfg.job.callsPerRun, cfg.job.callsPerDay - (state.calls ?? 0)));
     const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
     // Schedulers start jobs with a bare PATH; use the one captured when the job was installed.
     const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
     let count = 0;
-    for (const s of pending.slice(0, opts.limit ?? cfg.job.perRun)) {
-      const project = sessionProject(ctx, s);
-      const conversation = conversationText(s, cfg.job.maxChars);
-      if (conversation.trim()) {
-        const answer = (opts.runner ?? runHeadless)(rctx, adapter, distillPrompt(s.tool, project, dayKey(s.mtime), knownFor(ctx, project), conversation));
-        applyDistilled(ctx, parseDistilled(answer), s, project);
+    const errors: string[] = [];
+    for (const batch of batches(p.queue, cfg.job.maxChars, budget)) {
+      const project = batch[0]!.project;
+      // A batch holds one oversized session (cut to maxChars) or several that fit together.
+      const convs = batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, cfg.job.maxChars) }));
+      const prompt = distillPrompt(project, convs, knownFor(ctx, project));
+      let answer: string | undefined;
+      for (const r of runners) {
+        try {
+          answer = (opts.runner ?? runHeadless)(rctx, r.adapter, prompt, r.model);
+          state.tool = runnerName(r);
+          break;
+        } catch (e) {
+          errors.push(`${runnerName(r)}: ${(e as Error).message}`);
+        }
       }
-      done[s.file] = s.mtime.getTime();
+      state.calls = (state.calls ?? 0) + 1;
+      // Every runner failed (quota, login, network): stop and leave the batch for the next run.
+      if (answer === undefined) break;
+      applyDistilled(ctx, parseDistilled(answer), batch.map((b) => b.source), project);
+      for (const b of batch) done[b.source.file] = b.source.mtime.getTime();
       writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
-      count++;
+      count += batch.length;
     }
     state.distilled += count;
-    state.pending = pending.length - count;
-    delete state.lastError;
+    state.pending = p.queue.length - count;
+    if (errors.length) state.lastError = errors.slice(-2).join('; ');
+    else delete state.lastError;
     if (count && cfg.git) gitCommit(ctx, `friday: distill ${count} session(s)`);
     return state;
   } catch (e) {
@@ -355,16 +500,21 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
 
 export function describeJob(ctx: Ctx, cfg: Config): string[] {
   const s = jobState(ctx);
-  const tool = jobTool(ctx, cfg);
-  return [
-    `Background job: ${cfg.job.enabled ? `every ${cfg.job.every} min` : 'off'}, distilling with ${tool?.name ?? '(no tool that can run headless)'}`,
+  const runners = jobRunners(ctx, cfg);
+  const p = plan(ctx, cfg);
+  const perDay = Math.min(cfg.job.callsPerDay, cfg.job.callsPerRun * Math.floor((24 * 60) / Math.max(cfg.job.every, 1)));
+  const avg = p.queue.length ? Math.max(1, Math.floor(cfg.job.maxChars / (p.queue.reduce((n, q) => n + q.chars, 0) / p.queue.length))) : 1;
+  const days = p.queue.length ? Math.ceil(p.queue.length / Math.max(1, Math.min(avg, 8) * perDay)) : 0;
+  const window = cfg.job.backfillDays === 'all' ? 'all history' : `${cfg.job.backfillDays} days back`;
+  const lines = [
+    `Background job: ${cfg.job.enabled ? `every ${cfg.job.every} min` : 'off'}, ${runners.length ? `distilling with ${runners.map(runnerName).join(', then ')}` : '(no tool that can run headless)'}`,
     `  last run   ${s.lastRun ?? 'never'}${s.lastError ? `  ! ${s.lastError}` : ''}`,
-    `  distilled  ${s.distilled} session(s); ${s.pending} waiting${cfg.job.since ? ` (since ${cfg.job.since.slice(0, 10)})` : ''}`,
-    `  review     ${proposals(ctx).length} proposal(s) in ${pretty(inboxPath(ctx, 'user'), ctx)}: \`friday review\``,
+    `  budget     ${cfg.job.callsPerRun} call(s) a run, ${cfg.job.callsPerDay} a day; ${s.day === dayKey(ctx.now()) ? (s.calls ?? 0) : 0} used today`,
+    `  distilled  ${s.distilled} session(s); ${p.queue.length} waiting (${window}${p.queue.length ? `, about ${days} day(s) to clear` : ''}); ${p.skipped} too short to read`,
   ];
-}
-
-/** Sessions from the last `days` days are distilled from now on (0: only sessions from now). */
-export function backfillFrom(ctx: Ctx, days: number): string {
-  return new Date(ctx.now().getTime() - days * DAY).toISOString();
+  if (p.projects.length) {
+    lines.push('  next up    ' + p.projects.slice(0, 5).map((x) => `${x.name} (${x.pending})`).join(', ') + (p.projects.length > 5 ? `, +${p.projects.length - 5} more` : ''));
+  }
+  lines.push(`  review     ${proposals(ctx).length} proposal(s) in ${pretty(inboxPath(ctx, 'user'), ctx)}: \`friday review\``);
+  return lines;
 }

@@ -159,7 +159,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     // codex 0.174: hooks are on by default (`codex features list`); SessionEnd is capped at 3 seconds,
     // and a new or changed hook runs only after the user trusts it in /hooks.
     // codex 0.174: `exec` reads the prompt from stdin when none is given; -o writes the last message.
-    headless: { argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'] },
+    headless: { argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'], model: ['-m', '{model}'] },
     // Local memories (off by default in Codex) live in memories/ or, in newer homes, memories_v2/.
     import: {
       files: [
@@ -215,7 +215,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
     // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
-    headless: { argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'] },
+    headless: { argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'], model: ['--model', '{model}'] },
     // Auto memory is per project: projects/<project>/memory/*.md.
     import: {
       files: [
