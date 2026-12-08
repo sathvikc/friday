@@ -56,6 +56,8 @@ export interface AdapterSpec {
    * `session` finds the calling session's own transcript for `save-conversation --session`: `env` is the
    * variable the tool sets in commands it runs, `match` a regex on the full path where `{id}` is its value.
    * Several matching files are one session continued across files, read in path order.
+   * `key`: regex on the full path whose first group names the conversation, so files that continue one
+   * session archive together (default: the file name without extension).
    * `format`: `jsonl` (default) is one transcript per file; `devin-sqlite` is Devin CLI's session
    * database, one transcript per session, addressed as `<db>#<session id>`.
    */
@@ -63,6 +65,7 @@ export interface AdapterSpec {
     dir: PathSpec;
     match: string;
     exclude?: string;
+    key?: string;
     format?: 'jsonl' | 'devin-sqlite';
     session?: { env: string; match: string };
   };

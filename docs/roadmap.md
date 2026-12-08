@@ -55,10 +55,10 @@ One checklist, in the order to build. Each item says why it matters and when it'
 - [ ] **R9. `friday reflect`.** It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
 - [ ] **R10. Better recall.**
   - Weight recent entries, give a bonus for exact phrases, filter by `--project` and `--tool`.
-  - Cache extracted transcript turns by file mtime in `~/.friday/.cache/`, so the fallback stays fast with hundreds of sessions.
+  - ~~Cache extracted transcript turns by file mtime~~: done as the `~/.friday/sessions/` archive (`friday archive`), refreshed incrementally before each `recall`.
   - Cap output characters for agents.
   - Maybe a tiny BM25, still zero dependencies.
-- [ ] **R11. Background daemon** (the 24/7 part). Watch transcripts; treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
+- [ ] **R11. Background daemon** (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
 
 ## Later: polish and reach
 

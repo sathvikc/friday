@@ -40,6 +40,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
 | `src/codex-sandbox.ts` | Adds/removes `~/.friday` in Codex's `[sandbox_workspace_write].writable_roots`; snippet for permission profiles. |
 | `src/transcripts.ts` | Shape-based extraction of user/assistant turns from local transcripts; the `recall` fallback. |
+| `src/archive.ts` | `friday archive`: every tool's sessions as plain conversation in `~/.friday/sessions/`, incremental via `.index.json`; `recall` searches it. |
 | `src/source.ts` | Which tool, model and project wrote a note (process tree, then env markers). Agents never pass `--from`. |
 
 ## Rules for changes

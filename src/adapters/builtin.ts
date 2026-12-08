@@ -30,7 +30,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // devin 3000.16.16: CLI sessions in SQLite (Devin Desktop and cloud sessions aren't readable here).
     // Location on Windows unverified.
-    transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite' },
+    transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite', key: '#(.+)$' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -72,6 +72,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     transcripts: {
       dir: '${COPILOT_HOME:-~/.copilot}/session-state',
       match: '^events\\.jsonl$',
+      key: '([^\\\\/]+)[\\\\/]events\\.jsonl$',
       session: { env: 'COPILOT_AGENT_SESSION_ID', match: '[\\\\/]{id}[\\\\/]events\\.jsonl$' },
     },
     // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
@@ -120,6 +121,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     transcripts: {
       dir: '${CODEX_HOME:-~/.codex}/sessions',
       match: '^rollout-.*\\.jsonl$',
+      key: '-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]+)?\\.jsonl$',
       session: { env: 'CODEX_THREAD_ID', match: '-{id}(_[0-9a-f-]+)?\\.jsonl$' },
     },
     // codex 0.174: `codex mcp add <NAME> -- <COMMAND>...` → [mcp_servers.<NAME>] in config.toml

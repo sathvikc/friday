@@ -9,6 +9,7 @@ import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js'
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
+import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { detectSource } from './source.js';
 import { renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
@@ -44,6 +45,7 @@ Memory
   friday recall ... --deep                                 Also search the tools' local transcripts
   friday save-conversation [--title t] <--session | - | --file f>   Save a conversation verbatim (--session: copy it from this session's transcript)
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
+  friday archive                                          Copy every tool's sessions (messages only) to ~/.friday/sessions
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
@@ -351,12 +353,20 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const query = textArg(args);
       const hits = recall(ctx, query, limit);
       for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${h.text}`);
-      // Fallback: the tools' own local transcripts (Claude Code, Codex, Copilot, Devin CLI).
+      // Fallback: past sessions of every tool (Claude Code, Codex, Copilot, Devin CLI), from the archive
+      // in ~/.friday/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
       const full = hits.some((h) => h.score >= terms(query).length);
       if (!full || args.flags.deep) {
-        const th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
-        if (th.length) out(hits.length ? '\nAlso in local transcripts:' : "Not in Friday's memory. Found in local transcripts:");
+        let th;
+        try {
+          archiveSessions(ctx);
+          th = searchArchive(ctx, terms(query), Math.min(limit, 10));
+        } catch (e) {
+          if (!isWriteDenied(e)) throw e;
+          th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
+        }
+        if (th.length) out(hits.length ? '\nAlso in past sessions:' : "Not in Friday's memory. Found in past sessions:");
         for (const h of th) {
           out(`[${h.tool} · ${dayKey(h.mtime)}] ${h.role}: ${h.snippet}`);
           out(`  ${pretty(h.file, ctx)}:${h.line}`);
@@ -409,6 +419,12 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const file = saveConversation(ctx, body, { title: str(args, 'title'), from, copiedFrom: copiedFrom.map((f) => pretty(f, ctx)) });
       afterChange(ctx, cfg, 'friday: save conversation');
       out(`Saved to ${pretty(file, ctx)}`);
+      return 0;
+    }
+
+    case 'archive': {
+      const r = archiveSessions(ctx);
+      out(`${r.total} sessions in ${pretty(sessionsDir(ctx), ctx)} (${r.created} new, ${r.updated} updated).`);
       return 0;
     }
 
