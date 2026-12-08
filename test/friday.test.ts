@@ -960,9 +960,10 @@ test('hook start: adds older notes from this project only, once per session', as
   assert.equal(fs.readFileSync(path.join(home, '.friday/.cache/.gitignore'), 'utf8'), '*\n');
 });
 
-test('hook end/compact: pointer journals the session once; full keeps one verbatim copy per session', async () => {
+test('hook end/compact: full is the default; pointer journals the session once; full keeps one verbatim copy per session', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
+  assert.equal(loadConfig(ctx).capture, 'full');
   await cli(ctx, 'install', 'codex', '--no-mcp');
   const transcript = path.join(home, '.claude/projects/-w/c1.jsonl');
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
@@ -973,8 +974,8 @@ test('hook end/compact: pointer journals the session once; full keeps one verbat
   ];
   write(turns);
 
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), capture: 'pointer' }));
   let cfg = loadConfig(ctx);
-  assert.equal(cfg.capture, 'pointer');
   runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
   assert.equal(read('.friday/journal/2026-12-07.md'), null, 'pointer: nothing on compaction');
   runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
@@ -1003,4 +1004,14 @@ test('friday hook never fails a session', async () => {
   await cli(ctx, 'init');
   assert.equal(await cli(ctx, 'hook', 'bogus'), 0);
   assert.match(fs.readFileSync(path.join(home, '.friday/.cache/hooks.log'), 'utf8'), /unknown event "bogus"/);
+});
+
+test('~/.friday is private to its owner on macOS and Linux, including homes made before', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const mode = () => fs.statSync(path.join(home, '.friday')).mode & 0o777;
+  assert.equal(mode(), 0o700);
+  fs.chmodSync(path.join(home, '.friday'), 0o755);
+  await cli(ctx, 'recall', 'anything');
+  assert.equal(mode(), 0o700);
 });
