@@ -582,6 +582,38 @@ test('save-conversation --session copies the calling session from its transcript
   await assert.rejects(cli(bare, 'save-conversation', '--session'), /Can't find this session's transcript/);
 });
 
+test('recall reads Devin CLI sessions from its SQLite store, active branch only', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const dir = path.join(home, '.local/share/devin/cli');
+  fs.mkdirSync(dir, { recursive: true });
+  // Shape seen in devin 3000.16.16 (columns trimmed to the ones Friday reads, plus one it ignores).
+  const db = new DatabaseSync(path.join(dir, 'sessions.db'));
+  db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT, main_chain_id INTEGER, created_at INTEGER, last_activity_at INTEGER, hidden INTEGER);
+    CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, chat_message TEXT, created_at INTEGER);`);
+  const node = db.prepare('INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message) VALUES (?, ?, ?, ?)');
+  const msg = (role: string, content: string, extra: object = {}) => JSON.stringify({ message_id: 'm', role, content, metadata: { is_user_input: null }, ...extra });
+  node.run('good-cuticle', 0, null, msg('system', 'You are Devin, pgbouncer'));
+  node.run('good-cuticle', 1, 0, JSON.stringify({ role: 'user', content: 'why is pgbouncer refusing connections?', metadata: { is_user_input: true } }));
+  node.run('good-cuticle', 2, 1, msg('assistant', '', { tool_calls: [{ name: 'exec', arguments: { command: 'pgbouncer -V' } }] }));
+  node.run('good-cuticle', 3, 2, msg('tool', 'pgbouncer 1.23 output'));
+  node.run('good-cuticle', 4, 3, msg('assistant', 'pgbouncer max_client_conn is 100; raise it.'));
+  node.run('good-cuticle', 5, 1, msg('assistant', 'abandoned pgbouncer branch')); // an edited-away reply, not on the main chain
+  node.run('s2', 0, null, JSON.stringify({ role: 'user', content: 'hidden pgbouncer session', metadata: { is_user_input: true } }));
+  const session = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)');
+  session.run('good-cuticle', '/w', 4, 1796697815, 1796697816, 0);
+  session.run('s2', '/w', 0, 1796697815, 1796697816, 1);
+  db.close();
+
+  await cli(ctx, 'recall', 'pgbouncer');
+  const text = lines.join('\n');
+  assert.ok(text.includes('[devin · ') && text.includes('user: why is pgbouncer refusing connections?'));
+  assert.ok(text.includes('assistant: pgbouncer max_client_conn is 100') && text.includes('~/.local/share/devin/cli/sessions.db#good-cuticle:4'));
+  for (const no of ['You are Devin', 'pgbouncer 1.23 output', 'pgbouncer -V', 'abandoned', 'hidden']) assert.ok(!text.includes(no), no);
+  assert.ok(fs.readdirSync(os.tmpdir()).every((f) => !f.startsWith('friday-devin-') || !fs.existsSync(path.join(os.tmpdir(), f, 'sessions.db'))), 'the private copy is removed');
+});
+
 test('files: lists everything Friday wrote outside ~/.friday', async () => {
   const { ctx, home, lines } = sandbox();
   await cli(ctx, 'init');

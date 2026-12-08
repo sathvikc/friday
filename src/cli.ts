@@ -351,7 +351,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const query = textArg(args);
       const hits = recall(ctx, query, limit);
       for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${h.text}`);
-      // Fallback: the tools' own local transcripts (Claude Code, Codex, Copilot). Devin keeps none locally.
+      // Fallback: the tools' own local transcripts (Claude Code, Codex, Copilot, Devin CLI).
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
       const full = hits.some((h) => h.score >= terms(query).length);
       if (!full || args.flags.deep) {

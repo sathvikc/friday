@@ -24,6 +24,7 @@ One checklist, in the order to build. Each item says why it matters and when it'
   - Devin Desktop (Windsurf-based) history appears to be encrypted. Agent-written verbatim stays the fallback there, and for cloud sessions.
   - Also look at `devin acp`: an Agent Client Protocol server whose `session/load` replays history. Out of the box it answered `initialize` with an internal error when not logged in; retry logged in.
   - Done when: `recall` finds text from Devin CLI sessions and `save-conversation --session` works in Devin CLI.
+  - Status: `recall` reads Devin CLI sessions (verified against the real store with devin 3000.16.16). `save-conversation --session` waits on the variable that carries Devin's session id into commands it runs: `devin -p` refuses shell commands unless run with `--permission-mode dangerous`, so check it in an interactive session.
 
 - [ ] **R3. Verify in real logged-in sessions.** The list is in `PENDING.md` (local) and `docs/harnesses.md` "Not verified yet":
   - MCP servers run outside the sandbox.
