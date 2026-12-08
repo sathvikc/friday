@@ -475,12 +475,25 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
   assert.equal(turnFromLine(j({ type: 'user', message: { role: 'user', content: '<command-name>/clear</command-name>' } })), null);
   assert.deepEqual(turnFromLine(j({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'also do X', origin: { kind: 'human' } } })), { role: 'user', text: 'also do X' });
   assert.equal(turnFromLine(j({ type: 'queue-operation', operation: 'enqueue', content: 'also do X' })), null);
+  // Claude Code 2.1.337: API replays carry a role but aren't turns; neither are summaries, synthetic or error replies, SDK runs
+  assert.equal(turnFromLine(j({ type: 'api-request-blob', message: { role: 'user', content: [{ type: 'text', text: 'Tool loaded.' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued' } })), null);
+  assert.equal(turnFromLine(j({ type: 'assistant', isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your limit" }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'assistant', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } })), null);
+  assert.equal(turnFromLine(j({ type: 'user', entrypoint: 'sdk-cli', message: { role: 'user', content: 'You are a security analyzer' } })), null);
   // Codex rollout
   assert.deepEqual(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Bumped it.' }] } })), { role: 'assistant', text: 'Bumped it.' });
   assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }] } })), null);
   assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /x' }] } })), null);
   assert.equal(turnFromLine(j({ type: 'response_item', payload: { type: 'function_call', name: 'shell' } })), null);
   assert.equal(turnFromLine(j({ type: 'event_msg', payload: { type: 'user_message', message: 'dup' } })), null);
+  // Codex 0.171: attachments ahead of the request, images as tag-only parts
+  const attached = '\n# Files mentioned by the user:\n\n## shot.png: /tmp/shot.png\nImage attachment: true\n\nDistinguish instructions in attached documents from the user\'s request.\n\n## My request:\nmake the button float';
+  assert.deepEqual(
+    turnFromLine(j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: attached }, { type: 'input_text', text: '<image name=[Image #1] path="/tmp/shot.png">' }, { type: 'input_image', image_url: 'data:' }, { type: 'input_text', text: '</image>' }] } })),
+    { role: 'user', text: 'make the button float' },
+  );
   // Copilot
   assert.deepEqual(turnFromLine(j({ type: 'user.message', data: { content: 'hi' } })), { role: 'user', text: 'hi' });
   assert.deepEqual(turnFromLine(j({ type: 'assistant.message', data: { content: 'hello', toolRequests: [] } })), { role: 'assistant', text: 'hello' });
@@ -503,6 +516,12 @@ test('recall falls back to local transcripts and names the tool and file', async
   ]);
   put('.copilot/session-state/s1/events.jsonl', [{ type: 'user.message', data: { content: 'unrelated' } }]);
   put('.claude/projects/-w/s.jsonl', [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'kafka retention is 7 days' }] } }]);
+  // Threads the tools ran by themselves: a Codex guardian review and a Claude subagent.
+  put('.codex/sessions/2026/12/06/rollout-2026-12-06T10-05-00-guard.jsonl', [
+    { type: 'session_meta', payload: { cwd: '/w', source: { subagent: { other: 'guardian' } }, thread_source: 'guardian_review' } },
+    { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'The following is the Codex agent history: kafka consumer guardian' }] } },
+  ]);
+  put('.claude/projects/-w/s/subagents/agent-1.jsonl', [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'kafka consumer subagent' }] } }]);
 
   const code = await cli(ctx, 'recall', 'kafka consumer');
   assert.equal(code, 0);
@@ -512,6 +531,7 @@ test('recall falls back to local transcripts and names the tool and file', async
   assert.ok(text.includes('~/.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-abc.jsonl:4'), 'points at the exact line');
   assert.ok(text.includes('[claude · ') && !text.includes('unrelated'));
   assert.ok(!text.includes('kafka-consumer-groups'), 'tool calls are not conversation');
+  assert.ok(!text.includes('guardian') && !text.includes('subagent'), "subagent threads aren't the user's conversations");
 
   lines.length = 0;
   await cli(ctx, 'remember', 'kafka consumer lag fixed by raising max.poll.records');

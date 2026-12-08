@@ -51,9 +51,10 @@ export interface AdapterSpec {
    */
   /**
    * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
-   * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively).
+   * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively);
+   * `exclude` is a regex on the full path for files that aren't the user's conversations (subagents).
    */
-  transcripts?: { dir: PathSpec; match: string };
+  transcripts?: { dir: PathSpec; match: string; exclude?: string };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
    * `{name}` becomes the server name ("friday"), `{command}` expands to the server command and its
