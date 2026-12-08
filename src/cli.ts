@@ -7,7 +7,7 @@ import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
-import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
+import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { detectSource } from './source.js';
 import { renderInstructions } from './instructions.js';
@@ -353,9 +353,9 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${h.text}`);
       // Fallback: the tools' own local transcripts (Claude Code, Codex, Copilot, Devin CLI).
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
-      const full = hits.some((h) => h.score >= terms(query).length);
+      const full = hits.some((h) => h.matched >= h.total);
       if (!full || args.flags.deep) {
-        const th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
+        const th = searchTranscripts(ctx, query, Math.min(limit, 10));
         if (th.length) out(hits.length ? '\nAlso in local transcripts:' : "Not in Friday's memory. Found in local transcripts:");
         for (const h of th) {
           out(`[${h.tool} · ${dayKey(h.mtime)}] ${h.role}: ${h.snippet}`);

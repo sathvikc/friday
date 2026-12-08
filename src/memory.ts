@@ -3,6 +3,7 @@ import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
+import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
 
 export const CURATED = {
   identity: 'IDENTITY.md',
@@ -209,12 +210,14 @@ export interface Hit {
   line: number;
   text: string;
   score: number;
+  /** Distinct query terms this line matched, out of `total`. */
+  matched: number;
+  total: number;
 }
 
-const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'is', 'are', 'was', 'what', 'how', 'did', 'we', 'i', 'my', 'about', 'with', 'do']);
-
+/** Distinct search terms in a query (stemmed, stop words removed). */
 export function terms(query: string): string[] {
-  return [...new Set(query.toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter((t) => t.length > 1 && !STOP.has(t)))];
+  return queryTerms(query);
 }
 
 /** Everything searchable. SOUL.md is excluded from forget (hand-written) but included in recall. */
@@ -233,35 +236,54 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   return files;
 }
 
-function scan(ctx: Ctx, query: string, includeSoul: boolean, requireAll: boolean): Hit[] {
-  const ts = terms(query);
-  if (!ts.length) throw new FridayError('Give at least one keyword.');
-  const hits: Hit[] = [];
+interface LineDoc {
+  file: string;
+  line: number;
+  text: string;
+  weight: number;
+}
+
+/** Curated files are the distilled truth and rank a little higher; dated files fade with age. */
+function fileWeight(ctx: Ctx, file: string): number {
+  // journal/2026-12-08.md and conversations/2026-12-08/<name>.md
+  const date = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(path.basename(file)) ?? /^(\d{4}-\d{2}-\d{2})$/.exec(path.basename(path.dirname(file)));
+  if (!date) return 1.2;
+  const age = (ctx.now().getTime() - new Date(`${date[1]}T12:00:00`).getTime()) / 86_400_000;
+  return recencyWeight(age);
+}
+
+function lineDocs(ctx: Ctx, includeSoul: boolean): LineDoc[] {
+  const docs: LineDoc[] = [];
   for (const file of searchableFiles(ctx, includeSoul)) {
     const raw = readText(file);
     if (!raw) continue;
-    const noComments = raw.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
-    noComments.split('\n').forEach((text, i) => {
+    const weight = fileWeight(ctx, file);
+    const lines = raw.split('\n');
+    const noComments = raw.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' ')).split('\n');
+    noComments.forEach((text, i) => {
       if (!text.trim() || /^\s*#/.test(text)) return;
-      const lower = text.toLowerCase();
-      const score = ts.filter((t) => lower.includes(t)).length;
-      if (score === 0 || (requireAll && score < ts.length)) return;
-      hits.push({ file, line: i + 1, text: raw.split('\n')[i]!.trim(), score });
+      docs.push({ file, line: i + 1, text: lines[i]!.trim(), weight });
     });
   }
-  return hits;
+  return docs;
 }
 
+function toHit(s: Scored<LineDoc>): Hit {
+  return { file: s.doc.file, line: s.doc.line, text: s.doc.text, score: s.score, matched: s.matched, total: s.total };
+}
+
+/** BM25-ranked search over every line Friday keeps (see search.ts). */
 export function recall(ctx: Ctx, query: string, limit = 20): Hit[] {
-  // Stable sort keeps file order (curated first, then newest journal) within equal scores.
-  return scan(ctx, query, true, false)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+  if (!terms(query).length) throw new FridayError('Give at least one keyword.');
+  return rank(lineDocs(ctx, true), query, { limit }).map(toHit);
 }
 
 export function forget(ctx: Ctx, query: string, yes: boolean): Hit[] {
   // Every term must match, so a vague query can't wipe unrelated lines.
-  const hits = scan(ctx, query, false, true);
+  if (!terms(query).length) throw new FridayError('Give at least one keyword.');
+  const hits = rank(lineDocs(ctx, false), query, { exact: true })
+    .filter((h) => h.matched === h.total)
+    .map(toHit);
   if (!yes || !hits.length) return hits;
   const byFile = new Map<string, Set<number>>();
   for (const h of hits) {

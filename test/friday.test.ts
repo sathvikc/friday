@@ -12,6 +12,7 @@ import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
 import { turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
+import { rank, stem } from '../src/search.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -244,6 +245,44 @@ test('remember → journal + recent notes in every tool; recall finds it; forget
   await cli(ctx, 'forget', 'ledger', 'postgres', '--yes');
   assert.ok(!read('.friday/journal/2026-12-07.md')!.includes('Postgres 17'));
   assert.ok(!read('.codex/AGENTS.md')!.includes('Postgres 17'), 'tools re-synced');
+});
+
+test('search: stems word forms, expands abbreviations, ranks by coverage then BM25', () => {
+  assert.equal(stem('deploying'), stem('deployment'));
+  assert.equal(stem('configured'), stem('configure'));
+  assert.equal(stem('policies'), 'policy');
+  assert.equal(stem('installed'), 'install');
+  const docs = [
+    { text: 'ledger ledger ledger notes' },
+    { text: 'Ledger API keeps a 50 connection pool' },
+    { text: 'Payments deployment runs on k8s' },
+    { text: 'The db is Postgres 16' },
+  ];
+  assert.deepEqual(rank(docs, 'ledger pool').map((r) => r.index), [1, 0], 'both terms beat one term repeated');
+  assert.deepEqual(rank(docs, 'deploying payments').map((r) => r.index), [2]);
+  assert.deepEqual(rank(docs, 'kubernetes').map((r) => r.index), [2], 'synonym');
+  assert.deepEqual(rank(docs, 'database').map((r) => r.index), [3], 'synonym');
+  assert.deepEqual(rank(docs, 'conn').map((r) => r.index), [1], 'prefix');
+  assert.deepEqual(rank(docs, 'conn', { exact: true }), [], 'exact mode: no prefixes');
+  assert.deepEqual(rank(docs, 'kubernetes', { exact: true }), [], 'exact mode: no synonyms');
+  assert.deepEqual(rank([{ text: 'pool A', weight: 1 }, { text: 'pool B', weight: 1.3 }], 'pool').map((r) => r.index), [1, 0], 'weight breaks ties');
+});
+
+test('recall: newer journal entries outrank older ones; forget only deletes exact matches', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-06-01.md'), '# 2026-06-01\n\n- 10:00 [cli] ledger pool was 20\n');
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-06.md'), '# 2026-12-06\n\n- 10:00 [cli] ledger pool is now 50\n');
+  const found: string[] = [];
+  await run(['recall', 'ledger', 'pools'], { ...ctx, out: (l) => found.push(l) });
+  assert.ok(found[0]!.includes('now 50'), found.join('\n'));
+  assert.ok(found[1]!.includes('was 20'));
+
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-05.md'), '# 2026-12-05\n\n- 10:00 [cli] k8s cluster upgraded\n');
+  await cli(ctx, 'forget', 'kubernetes', '--yes');
+  assert.ok(read('.friday/journal/2026-12-05.md')!.includes('k8s cluster'), 'synonyms never delete');
+  await cli(ctx, 'forget', 'clusters', '--yes');
+  assert.ok(!read('.friday/journal/2026-12-05.md')!.includes('k8s cluster'), 'stems do');
 });
 
 test('custom adapters from ~/.friday/adapters/*.json', async () => {
