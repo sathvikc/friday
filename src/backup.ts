@@ -44,6 +44,7 @@ export function backupsDir(ctx: Ctx): string {
 export function adapterPaths(ctx: Ctx, adapter: AdapterSpec): string[] {
   const paths = [resolvePath(adapter.instructions.path, ctx), ...(adapter.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
   if (adapter.sandbox) paths.push(resolvePath(adapter.sandbox.config, ctx));
+  if (adapter.hooks) paths.push(resolvePath(adapter.hooks.file, ctx));
   if (adapter.mcp && adapter.mcp.backup !== false) paths.push(resolvePath(adapter.mcp.config, ctx));
   if (adapter.skills) {
     const dir = resolvePath(adapter.skills.dir, ctx);

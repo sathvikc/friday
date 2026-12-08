@@ -33,6 +33,8 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/block.ts` | `<!-- friday:start -->…<!-- friday:end -->` upsert and remove. |
 | `src/memory.ts` | remember / recall / teach / forget / save-conversation, journal, caps, routing, `friday-` skill prefix. |
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
+| `src/search.ts` | BM25 ranking for `recall` and transcript search: stemming, synonyms, prefixes, recency weight. |
+| `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes at start, capture at end and before compaction. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
 | `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |
 | `src/mcp-register.ts` | Registers/removes the server via each tool's CLI (`AdapterSpec.mcp`), records it in `friday.json`. |
@@ -76,4 +78,4 @@ node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns
 Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/harnesses.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
 
 ## Current state and next steps
-Shipped: core, source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation`, `friday files`. **What's next is `docs/roadmap.md`**, in order, with stable IDs (R1…). Work it top to bottom; when you finish an item, tick it, add the decision to `docs/decisions.md` and verified facts to `docs/harnesses.md`. Things that need a logged-in tool or the user are in `PENDING.md` (local only, if present).
+Shipped: core, source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation`, `friday files`, session hooks (project notes, capture) and BM25 recall. **What's next is `docs/roadmap.md`**, in order, with stable IDs (R1…). Work it top to bottom; when you finish an item, tick it, add the decision to `docs/decisions.md` and verified facts to `docs/harnesses.md`. Things that need a logged-in tool or the user are in `PENDING.md` (local only, if present).

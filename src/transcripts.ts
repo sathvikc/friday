@@ -216,33 +216,53 @@ export function devinSessions(db: string): Array<{ id: string; mtime: Date; turn
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+export interface SessionConversation {
+  tool: string;
+  files: string[];
+  markdown: string;
+  /** The first thing the user typed, for a title. */
+  firstPrompt: string;
+}
+
 /**
- * The calling session's own transcript, as markdown in the friday-save-conversation format: every
- * user and assistant turn in order and word for word, consecutive assistant parts joined. Finds it
- * through the session id the tool puts in the environment of commands it runs (adapter
- * `transcripts.session`), trying the tool Friday detected first. Returns null when no tool's session
- * can be found, so the agent writes the conversation out instead.
+ * One session's transcript as markdown in the friday-save-conversation format: every user and
+ * assistant turn in order and word for word, consecutive assistant parts joined. `id` is the
+ * session id the tool uses (adapter `transcripts.session.match`, where `{id}` stands for it).
  */
-export function sessionConversation(ctx: Ctx, tool: string): { tool: string; files: string[]; markdown: string } | null {
-  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session && ctx.env[a.transcripts.session.env]);
+export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionConversation | null {
+  const match = a.transcripts?.session?.match;
+  if (!match || !id) return null;
+  const re = new RegExp(match.replace('{id}', escapeRe(id)));
+  const sources = adapterSources(ctx, a)
+    .filter((src) => re.test(src.file))
+    .sort((x, y) => (x.file < y.file ? -1 : 1));
+  const parts: string[] = [];
+  let last: Turn['role'] | null = null;
+  let firstPrompt = '';
+  for (const src of sources) {
+    for (const turn of src.turns({ dedupe: false })) {
+      if (turn.role === 'user' && !firstPrompt) firstPrompt = turn.text;
+      // One reply is often split across lines (text, tool call, text); separate user messages stay separate.
+      if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
+      else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
+      last = turn.role;
+    }
+  }
+  return parts.length ? { tool: a.id, files: sources.map((src) => src.file), markdown: parts.join(''), firstPrompt } : null;
+}
+
+/**
+ * The calling session's own transcript. Finds it through the session id the tool puts in the
+ * environment of commands it runs (adapter `transcripts.session.env`), trying the tool Friday
+ * detected first. Returns null when no tool's session can be found, so the agent writes the
+ * conversation out instead.
+ */
+export function sessionConversation(ctx: Ctx, tool: string): SessionConversation | null {
+  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session?.env && ctx.env[a.transcripts.session.env]);
   adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
   for (const a of adapters) {
-    const { env, match } = a.transcripts!.session!;
-    const re = new RegExp(match.replace('{id}', escapeRe(ctx.env[env]!)));
-    const sources = adapterSources(ctx, a)
-      .filter((src) => re.test(src.file))
-      .sort((x, y) => (x.file < y.file ? -1 : 1));
-    const parts: string[] = [];
-    let last: Turn['role'] | null = null;
-    for (const src of sources) {
-      for (const turn of src.turns({ dedupe: false })) {
-        // One reply is often split across lines (text, tool call, text); separate user messages stay separate.
-        if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
-        else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
-        last = turn.role;
-      }
-    }
-    if (parts.length) return { tool: a.id, files: sources.map((src) => src.file), markdown: parts.join('') };
+    const found = conversationFor(ctx, a, ctx.env[a.transcripts!.session!.env!]!);
+    if (found) return found;
   }
   return null;
 }
