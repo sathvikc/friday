@@ -33,6 +33,14 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite', session: { match: '#{id}$' } },
     // Global hooks live under "hooks" in config.json, which also holds permissions. Devin has no
     // pre-compaction event (only PostCompaction), and also runs the hooks in ~/.claude/settings.json.
+    // Devin's Knowledge and Memory live in its cloud; only rules are on disk.
+    import: {
+      files: [
+        { default: '~/.config/devin/AGENTS.md', win32: '${APPDATA:-~/AppData/Roaming}/devin/AGENTS.md' },
+        '~/.devin/global_rules.md',
+        '~/.devin/rules/*.md',
+      ],
+    },
     hooks: {
       format: 'claude',
       file: { default: '~/.config/devin/config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/config.json' },
@@ -84,6 +92,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // copilot 1.0.123 (`copilot help hooks`): every *.json in ~/.copilot/hooks runs in every repository,
     // so Friday owns friday.json there. Only userPromptSubmitted and postToolUse can add context, so no start hook.
+    // Copilot Memory is kept on GitHub, not on disk; personal instructions are.
+    import: {
+      files: ['${COPILOT_HOME:-~/.copilot}/copilot-instructions.md', '${COPILOT_HOME:-~/.copilot}/instructions/*.instructions.md'],
+    },
     hooks: {
       format: 'copilot',
       file: '${COPILOT_HOME:-~/.copilot}/hooks/friday.json',
@@ -146,6 +158,17 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     sandbox: { format: 'codex-toml', config: '${CODEX_HOME:-~/.codex}/config.toml' },
     // codex 0.174: hooks are on by default (`codex features list`); SessionEnd is capped at 3 seconds,
     // and a new or changed hook runs only after the user trusts it in /hooks.
+    // codex 0.174: `exec` reads the prompt from stdin when none is given; -o writes the last message.
+    headless: { argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'] },
+    // Local memories (off by default in Codex) live in memories/ or, in newer homes, memories_v2/.
+    import: {
+      files: [
+        '${CODEX_HOME:-~/.codex}/AGENTS.md',
+        '${CODEX_HOME:-~/.codex}/AGENTS.override.md',
+        '${CODEX_HOME:-~/.codex}/memories/**/*.md',
+        '${CODEX_HOME:-~/.codex}/memories_v2/**/*.md',
+      ],
+    },
     hooks: {
       format: 'claude',
       file: '${CODEX_HOME:-~/.codex}/hooks.json',
@@ -191,6 +214,16 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       session: { env: 'CLAUDE_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
     },
     // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
+    // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
+    headless: { argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'] },
+    // Auto memory is per project: projects/<project>/memory/*.md.
+    import: {
+      files: [
+        '${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md',
+        '${CLAUDE_CONFIG_DIR:-~/.claude}/rules/*.md',
+        '${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/memory/*.md',
+      ],
+    },
     hooks: {
       format: 'claude',
       file: '${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json',
