@@ -398,7 +398,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         const s = sessionConversation(ctx, detectSource(ctx, from).tool);
         if (!s) {
           throw new FridayError(
-            "Can't find this session's transcript (only Claude Code and Codex sessions can be copied). Write the conversation out word for word and pipe it to `friday save-conversation --title \"<title>\" -` instead.",
+            "Can't find this session's transcript (only Claude Code, Codex and Copilot CLI sessions can be copied). Write the conversation out word for word and pipe it to `friday save-conversation --title \"<title>\" -` instead.",
           );
         }
         ({ markdown: body, files: copiedFrom } = s);

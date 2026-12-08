@@ -36,7 +36,7 @@ Source: `copilot help config`, `copilot help hooks`, `copilot help environment`,
 | MCP | `copilot mcp add <name> -- <cmd>` → `~/.copilot/mcp-config.json`, `{"mcpServers": {"x": {"type": "stdio", "command", "args", "tools": ["*"]}}}`. VS Code's profile `mcp.json` (`servers` key) is editor-only. |
 | Hooks | `~/.copilot/hooks/*.json` (`{"version": 1, "hooks": {...}}`) or `hooks` in `~/.copilot/settings.json`. Events: sessionStart, sessionEnd, userPromptSubmitted, preToolUse, postToolUse, preCompact, subagentStart/Stop, agentStop. Claude Code event names also work and get Claude field names. `additionalContext` is honoured on userPromptSubmitted and postToolUse. |
 | Headless | `copilot -p "<prompt>" -s --allow-all-tools --model <m> --output-format json`. `--no-custom-instructions` skips AGENTS.md and related files. |
-| Sessions | `~/.copilot/session-state/<id>/events.jsonl` + `workspace.yaml`; index in `~/.copilot/session-store.db`. Events are `{type:"user.message"|"assistant.message", data:{content}}` (from public reports; not verified against a logged-in session). |
+| Sessions | `~/.copilot/session-state/<id>/events.jsonl` + `workspace.yaml`; index in `~/.copilot/session-store.db`. Verified with copilot 1.0.122 (`copilot -p`): events are `{type, data, id, timestamp, parentId}`; turns are `user.message` (`data.content` is what was typed, `data.transformedContent` adds injected context) and `assistant.message` (`data.content`, `data.toolRequests`); also `system.message` (the system prompt), `instruction.update`, `assistant.turn_start/turn_end`, `session.*`. `workspace.yaml` has `id`, `cwd`, `client_name` (`github/cli`, `github/autopilot` for the app, `vscode-agent-host`). Commands the agent runs see `COPILOT_AGENT_SESSION_ID` (equal to the session-state folder name), `COPILOT_CLI`, `COPILOT_CLI_PATH`, `COPILOT_CLI_BINARY_VERSION`. In `-p` runs, `node …/cli.js save-conversation --session` was refused for approval even with `--allow-tool 'shell(node:*)'` and with `FRIDAY_HOME` inside the workspace, while `shell(printenv)` and `shell(env)` ran; cause unverified (its help says a command that runs outside the sandbox always prompts). Sessions from the Copilot app and VS Code on this machine had no `events.jsonl` with messages. |
 | Enterprise switches | `chat.mcp.access: "none"`, `allowedMcpServers: []`, policies `ChatMCP`, `ChatHooks`, `ChatAllowManagedHooksOnly`, `ChatStrictPluginOnlyCustomization` (blocks standalone user instructions, skills and MCP). |
 
 ## Codex (CLI + IDE)
@@ -83,7 +83,7 @@ Not verified yet: whether each tool runs MCP servers outside the agent's command
 |---|---|---|---|
 | Devin | `devin`, `Devin.app`, `Windsurf` | `WINDSURF_CASCADE_TERMINAL`, `DEVIN_PROJECT_DIR` | `DEVIN_MODEL` |
 | Codex | `codex`, `node …/@openai/codex/…` | `CODEX_THREAD_ID`, `CODEX_SANDBOX*`, `CODEX_MANAGED_BY_NPM` | `CODEX_MODEL` if set |
-| Copilot | `copilot`, `node …/@github/copilot/…`, `GitHub Copilot.app` | `COPILOT_CLI_VERSION`, `COPILOT_AGENT_SESSION_ID` (unverified) | `COPILOT_MODEL` if set |
+| Copilot | `copilot`, `node …/@github/copilot/…`, `GitHub Copilot.app` | `COPILOT_AGENT_SESSION_ID`, `COPILOT_CLI` (verified, copilot 1.0.122); `COPILOT_CLI_VERSION` (older reports) | `COPILOT_MODEL` if set |
 | Claude Code | `claude`, `node …/@anthropic-ai/claude-code/…` | `CLAUDECODE=1`, `AI_AGENT=claude-code…` | `ANTHROPIC_MODEL` |
 | VS Code (agent unknown) | `Code`, `Code Helper …` | `TERM_PROGRAM=vscode` | |
 

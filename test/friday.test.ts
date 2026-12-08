@@ -361,6 +361,7 @@ test('source detection: nearest tool in the process tree wins over inherited env
   assert.equal(detectSource({ ...nested, ancestors: () => [] }).tool, 'claude');
   assert.equal(toolFromEnv({ CODEX_THREAD_ID: 't', AI_AGENT: 'claude-code_x' }), 'codex');
   assert.equal(toolFromEnv({ WINDSURF_CASCADE_TERMINAL: '1' }), 'devin');
+  assert.equal(toolFromEnv({ COPILOT_CLI: '1' }), 'copilot');
   assert.equal(toolFromEnv({ TERM_PROGRAM: 'vscode' }), 'vscode');
   assert.equal(toolFromEnv({}), null);
 
@@ -547,7 +548,7 @@ test('recall falls back to local transcripts and names the tool and file', async
 
 test('save-conversation --session copies the calling session from its transcript, every turn in order', async () => {
   const id = '01a25399-1c3d-73e3-8b0a-99f02f9a4cd7';
-  const { ctx, home, lines, read } = sandbox({ CODEX_THREAD_ID: id, CLAUDE_CODE_SESSION_ID: 'c1' });
+  const { ctx, home, lines, read } = sandbox({ CODEX_THREAD_ID: id, CLAUDE_CODE_SESSION_ID: 'c1', COPILOT_AGENT_SESSION_ID: 'b19d' });
   await cli(ctx, 'init');
   const put = (rel: string, rows: unknown[]) => {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
@@ -577,6 +578,18 @@ test('save-conversation --session copies the calling session from its transcript
   await cli(ctx, 'save-conversation', '--session', '--from', 'claude');
   const claude = read('.friday/conversations/2026-12-07/0930-claude-claude-session.md')!;
   assert.ok(claude.endsWith('## User\n\nfix it\n\n## Assistant\n\nLooking.\n\nFixed.\n') && !claude.includes('subagent'), claude);
+
+  // Copilot CLI 1.0.122: the session id names the session-state folder (shape from a real session).
+  put('.copilot/session-state/b19d/events.jsonl', [
+    { type: 'session.start', data: { sessionId: 'b19d', context: { cwd: '/w' } } },
+    { type: 'user.message', data: { content: 'print the id', transformedContent: '<current_datetime>x</current_datetime>print the id' } },
+    { type: 'system.message', data: { role: 'system', content: 'You are the GitHub Copilot CLI' } },
+    { type: 'assistant.message', data: { content: 'b19d', toolRequests: [] } },
+  ]);
+  put('.copilot/session-state/other/events.jsonl', [{ type: 'user.message', data: { content: 'other session' } }]);
+  await cli(ctx, 'save-conversation', '--session', '--from', 'copilot');
+  const copilot = read('.friday/conversations/2026-12-07/0930-copilot-copilot-session.md')!;
+  assert.ok(copilot.endsWith('## User\n\nprint the id\n\n## Assistant\n\nb19d\n'), copilot);
 
   // No transcript for this session: say so, so the agent writes it out instead.
   const { ctx: bare } = sandbox();

@@ -75,7 +75,7 @@ export function toolFromCommand(args: string): string | null {
 export function toolFromEnv(env: NodeJS.ProcessEnv): string | null {
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED || env.CODEX_MANAGED_BY_NPM) return 'codex';
   if (env.WINDSURF_CASCADE_TERMINAL || env.DEVIN_PROJECT_DIR) return 'devin';
-  if (env.COPILOT_CLI_VERSION || env.COPILOT_AGENT_SESSION_ID) return 'copilot';
+  if (env.COPILOT_AGENT_SESSION_ID || env.COPILOT_CLI || env.COPILOT_CLI_VERSION) return 'copilot';
   if (env.CLAUDECODE === '1') return 'claude';
   const agent = (env.AI_AGENT ?? '').toLowerCase();
   if (agent) {

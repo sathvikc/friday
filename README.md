@@ -62,7 +62,7 @@ friday teach --skill deploy-ledger --description "Deploy the ledger service" - <
 friday forget "ledger postgres" --yes
 ```
 
-**When memory has nothing, `recall` searches the tools' own transcripts** on this machine (Claude Code, Codex, Copilot and Devin CLI keep them locally; Devin Desktop and cloud sessions aren't readable) and points at the exact file and line, with tool calls and injected context filtered out. `--deep` searches both every time. To keep a session for good, ask the agent to run **`/friday-save-conversation`**. In Claude Code and Codex, Friday copies the user and assistant messages from the session's own transcript, word for word and without tool noise, into `conversations/`, where every tool's `recall` finds them. Elsewhere (Devin, Copilot for now) the agent writes the conversation out verbatim instead.
+**When memory has nothing, `recall` searches the tools' own transcripts** on this machine (Claude Code, Codex, Copilot and Devin CLI keep them locally; Devin Desktop and cloud sessions aren't readable) and points at the exact file and line, with tool calls and injected context filtered out. `--deep` searches both every time. To keep a session for good, ask the agent to run **`/friday-save-conversation`**. In Claude Code, Codex and Copilot CLI, Friday copies the user and assistant messages from the session's own transcript, word for word and without tool noise, into `conversations/`, where every tool's `recall` finds them. Elsewhere (Devin for now) the agent writes the conversation out verbatim instead.
 
 **Codex's sandbox can't write outside the workspace**, so `friday install codex` adds `~/.friday` to `[sandbox_workspace_write].writable_roots` in `~/.codex/config.toml` (inside a marked block, removed on uninstall). Every other path stays read-only. If you use permission profiles, Friday prints the one line to add instead of editing your profile. When an agent saves memory from inside a sandbox, the note lands at once; other tools' files refresh at the next `friday sync` outside it.
 
@@ -84,7 +84,7 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday edit <soul\|user\|rules\|memory\|identity>` | Open a memory file in your editor, then sync every tool. |
 | `friday template [--eject]` | Print the built-in template, or copy it to `~/.friday/instructions/base.md` to own it. |
 | `friday remember / recall / teach / forget` | Memory, see above. `recall --deep` also searches local transcripts. |
-| `friday save-conversation [--title T] <--session \| - \| --file F>` | Save a verbatim conversation (agents run this via the skill). `--session` copies the calling Claude Code or Codex session from its transcript. |
+| `friday save-conversation [--title T] <--session \| - \| --file F>` | Save a verbatim conversation (agents run this via the skill). `--session` copies the calling Claude Code, Codex or Copilot CLI session from its transcript. |
 | `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
 | `friday mcp` | The MCP server (stdio). Tools start it; you don't. `install --no-mcp` skips registering it. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |

@@ -68,7 +68,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       frontmatter: '---\nname: friday\ndescription: "Friday: your personal AI identity, user profile, rules and memory"\napplyTo: "**"\n---\n',
     },
     skills: { dir: '~/.agents/skills' },
-    transcripts: { dir: '${COPILOT_HOME:-~/.copilot}/session-state', match: '^events\\.jsonl$' },
+    // copilot 1.0.122: commands see COPILOT_AGENT_SESSION_ID, the session-state folder name.
+    transcripts: {
+      dir: '${COPILOT_HOME:-~/.copilot}/session-state',
+      match: '^events\\.jsonl$',
+      session: { env: 'COPILOT_AGENT_SESSION_ID', match: '[\\\\/]{id}[\\\\/]events\\.jsonl$' },
+    },
     // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
     mcp: {
       add: ['copilot', 'mcp', 'add', '{name}', '--', '{command}'],
