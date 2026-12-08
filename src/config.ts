@@ -27,6 +27,24 @@ export interface Config {
   capture: 'off' | 'pointer' | 'full';
   /** Characters of project notes the start hook adds to a session. */
   context: { maxChars: number };
+  /** The background job that distills finished sessions into memory (see job.ts). */
+  job: {
+    enabled: boolean;
+    /** Tool that runs headless to distill (an adapter id). Default: the first installed tool that can. */
+    tool?: string;
+    /** Minutes between runs. */
+    every: number;
+    /** Sessions distilled per run, newest first, so a big backfill spreads out. */
+    perRun: number;
+    /** A session counts as finished after this many minutes without changes. */
+    idleMinutes: number;
+    /** Characters of a conversation sent to the model; longer ones keep the start and the end. */
+    maxChars: number;
+    /** Sessions older than this (ISO time) are left alone. Set at install: back 90 days with import, else now. */
+    since?: string;
+    /** PATH captured at install, since schedulers start jobs without the user's shell PATH. */
+    path?: string;
+  };
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
 }
@@ -41,6 +59,7 @@ export const DEFAULT_CONFIG: Config = {
   hooks: true,
   capture: 'full',
   context: { maxChars: 1500 },
+  job: { enabled: true, every: 15, perRun: 5, idleMinutes: 20, maxChars: 60_000 },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -64,6 +83,7 @@ export function loadConfig(ctx: Ctx): Config {
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
+    job: { ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) },
     harnesses: parsed.harnesses ?? [],
   };
 }

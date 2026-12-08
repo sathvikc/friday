@@ -10,6 +10,7 @@ import { conversationFor } from './transcripts.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec, HookEvent } from './adapters/types.js';
 import { gitCommit } from './git.js';
+import { openItems } from './job.js';
 
 /**
  * Session hooks. Each tool runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
@@ -220,8 +221,11 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
 export function startContext(ctx: Ctx, cfg: Config, project: string | undefined): string {
   if (!project) return '';
   const notes = projectNotes(ctx, cfg, project);
-  if (!notes.length) return '';
-  return [`Friday: notes from earlier sessions in ${project}, newest first. \`recall\` finds more.`, ...notes].join('\n');
+  const open = openItems(ctx, project);
+  const parts: string[] = [];
+  if (open.length) parts.push(`Friday: open work in ${project} from earlier sessions:`, ...open.map((o) => `- ${o.text}`));
+  if (notes.length) parts.push(`Friday: notes from earlier sessions in ${project}, newest first. \`recall\` finds more.`, ...notes);
+  return parts.join('\n');
 }
 
 interface Captures {
@@ -275,6 +279,7 @@ export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: strin
  * the tool is corrected from Devin's environment, and `start` runs once per session.
  */
 export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, input: HookInput): string {
+  if (ctx.env.FRIDAY_INTERNAL) return ''; // Friday's own headless runs (the background job)
   const sessionId = String(input.session_id ?? input.sessionId ?? '');
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
   const actual = tool === 'claude' && ctx.env.DEVIN_PROJECT_DIR ? 'devin' : tool;

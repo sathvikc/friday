@@ -15,6 +15,7 @@ import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
 import { runHook } from '../src/hooks.js';
 import { loadConfig } from '../src/config.js';
+import { distillPrompt, parseDistilled, runJob } from '../src/job.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -346,7 +347,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
   const { ctx, home, read } = sandbox();
   fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   await cli(ctx, 'init');
-  const answers = ['', '1, copilot', 'q'];
+  const answers = ['', 'n', '1, copilot', 'y', 'q'];
   const shown: string[] = [];
   const ictx = { ...ctx, interactive: true, out: (l: string) => shown.push(l), prompt: async () => answers.shift()! };
 
@@ -356,6 +357,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
 
   await run(['install'], ictx);
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
+  assert.ok(shown.some((l) => l.startsWith('Import from devin')), 'answering y imports');
 
   await run(['install'], ictx);
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
@@ -374,6 +376,10 @@ test('windows paths: Devin under %APPDATA%, others under the user profile', asyn
   assert.ok(fs.existsSync(path.join(home, '.codex', 'hooks.json')));
   const copilot = JSON.parse(fs.readFileSync(path.join(home, '.copilot', 'hooks', 'friday.json'), 'utf8'));
   assert.match(copilot.hooks.sessionEnd[0].powershell, /^& /, 'PowerShell needs the call operator to run a quoted path');
+  fs.appendFileSync(path.join(appdata, 'devin', 'AGENTS.md'), '\n- Answer in British English\n');
+  await cli(wctx, 'import', 'devin');
+  const [copy] = fs.readdirSync(path.join(home, '.friday', 'imports', 'devin'));
+  assert.ok(fs.readFileSync(path.join(home, '.friday', 'imports', 'devin', copy!), 'utf8').includes('British English'));
 });
 
 test('template: built in by default, --eject gives the user a copy that wins', async () => {
@@ -1014,4 +1020,137 @@ test('~/.friday is private to its owner on macOS and Linux, including homes made
   fs.chmodSync(path.join(home, '.friday'), 0o755);
   await cli(ctx, 'recall', 'anything');
   assert.equal(mode(), 0o700);
+});
+
+test('import: copies what each tool knows (without Friday\'s parts), refreshes, recall finds it', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  put('.claude/CLAUDE.md', '- Prefer pnpm over npm\n');
+  put('.claude/projects/-w-ledger/memory/MEMORY.md', '- ledger deploys need the VPN\n');
+  put('.codex/memories/MEMORY.md', '- payments team owns the ledger\n');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
+  assert.equal(read('.friday/imports/claude/friday.md'), null);
+  const files = fs.readdirSync(path.join(home, '.friday/imports/claude')).sort();
+  assert.deepEqual(files, ['.claude__CLAUDE.md', '.claude__projects__-w-ledger__memory__MEMORY.md']);
+  assert.ok(!fs.readdirSync(path.join(home, '.friday/imports/codex')).some((f) => f.includes('AGENTS')), "an AGENTS.md holding only Friday's block isn't imported");
+  assert.ok(lines.some((l) => l.startsWith('Import from codex: 1 file')));
+
+  lines.length = 0;
+  await run(['recall', 'vpn'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines[0]!.startsWith('imports/claude/'), lines.join('\n'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('imported'), 'import lines stay out of the always-loaded notes');
+
+  // The user adds their own rules next to Friday's block; re-import picks them up, a deleted source is dropped.
+  fs.appendFileSync(path.join(home, '.codex/AGENTS.md'), '\n- Never push to main\n');
+  fs.rmSync(path.join(home, '.codex/memories'), { recursive: true });
+  lines.length = 0;
+  await cli(ctx, 'import', 'codex');
+  const codex = fs.readdirSync(path.join(home, '.friday/imports/codex'));
+  assert.deepEqual(codex, ['.codex__AGENTS.md']);
+  const copy = read('.friday/imports/codex/.codex__AGENTS.md')!;
+  assert.ok(copy.includes('Never push to main') && !copy.includes('friday:start'));
+});
+
+test('job: distills finished sessions into journal, open work and proposals; review applies them', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
+  const cfg = loadConfig(ctx);
+  assert.equal(cfg.job.since!.slice(0, 10), '2026-09-08', 'backfill window: 90 days');
+  assert.ok(lines.some((l) => l.startsWith('Background job: set up')), 'no scheduler on PATH: says what to run');
+
+  const t = path.join(home, '.claude/projects/-w-ledger/s1.jsonl');
+  fs.mkdirSync(path.dirname(t), { recursive: true });
+  fs.writeFileSync(
+    t,
+    [
+      { type: 'user', cwd: path.join(home, 'w/ledger'), message: { role: 'user', content: 'pool keeps running out' } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'pgbouncer caps at 20; raised to 50.' }] } },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  fs.mkdirSync(path.join(home, 'w/ledger/.git'), { recursive: true });
+  const old = new Date(2026, 11, 6, 15, 0);
+  fs.utimesSync(t, old, old);
+  const fresh = path.join(home, '.claude/projects/-w-ledger/s2.jsonl');
+  fs.writeFileSync(fresh, JSON.stringify({ type: 'user', message: { role: 'user', content: 'still going' } }) + '\n');
+  fs.utimesSync(fresh, new Date(2026, 11, 7, 9, 25), new Date(2026, 11, 7, 9, 25));
+
+  const prompts: string[] = [];
+  const runner = (_c: unknown, a: { id: string }, prompt: string) => {
+    prompts.push(`${a.id}:${prompt}`);
+    return 'Sure:\n{"notes":["ledger pgbouncer pool raised from 20 to 50"],"open":["load-test the ledger at 50 connections"],"closed":[],"user":["owns the ledger service"],"rules":["always run the load test before raising pools"]}';
+  };
+  const s = runJob(ctx, cfg, { runner });
+  assert.equal(prompts.length, 1, 'only the finished session (the other changed 5 minutes ago)');
+  assert.ok(prompts[0]!.startsWith('codex:'), 'the first installed tool that can run headless distills');
+  assert.ok(prompts[0]!.includes('AI coding tool (claude, project ledger, 2026-12-06)') && prompts[0]!.includes('User: pool keeps running out'), prompts[0]);
+  assert.equal(s.distilled, 1);
+  assert.ok(read('.friday/journal/2026-12-06.md')!.includes('15:00 [claude · ledger] ledger pgbouncer pool raised from 20 to 50 #distilled'));
+  assert.ok(read('.friday/inbox/agent.md')!.includes('- [ ] 2026-12-06 [ledger] load-test the ledger at 50 connections (claude)'));
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 1, 'not distilled twice');
+
+  // The next session in that project starts with the open work.
+  const { runHook } = await import('../src/hooks.js');
+  const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'n1', cwd: path.join(home, 'w/ledger') })).hookSpecificOutput.additionalContext;
+  assert.match(start, /open work in ledger[\s\S]*load-test the ledger at 50 connections/);
+
+  lines.length = 0;
+  await cli(ctx, 'review');
+  assert.ok(lines[0]!.includes('1. user: owns the ledger service'));
+  await cli(ctx, 'review', '--accept', '2', '--reject', '1');
+  assert.ok(read('.friday/RULES.md')!.includes('always run the load test before raising pools'));
+  assert.ok(!read('.friday/USER.md')!.includes('owns the ledger'));
+  assert.ok(read('.claude/rules/friday.md') !== null);
+  lines.length = 0;
+  await cli(ctx, 'review');
+  assert.deepEqual(lines, ['Nothing to review.']);
+
+  // A finished task is ticked when a later session closes it.
+  fs.utimesSync(t, new Date(2026, 11, 6, 16, 0), new Date(2026, 11, 6, 16, 0));
+  runJob(ctx, cfg, { runner: () => '{"notes":[],"open":[],"closed":["load-test the ledger at 50 connections"],"user":[],"rules":[]}' });
+  assert.ok(read('.friday/inbox/agent.md')!.includes('- [x] 2026-12-06 [ledger] load-test'));
+});
+
+test('job: parses answers strictly, skips its own headless runs, and reports a missing tool', async () => {
+  assert.throws(() => parseDistilled('no json here'), /JSON/);
+  const d = parseDistilled('{"notes":["a","b","c","d","e","f","g"],"open":[1,"x"],"user":[],"rules":[]}');
+  assert.equal(d.notes.length, 6);
+  assert.deepEqual(d.open, ['x']);
+  assert.match(distillPrompt('codex', undefined, '2026-12-07', { notes: [], open: [] }, 'User: hi'), /Known:\n\(nothing yet\)/);
+
+  const { ctx } = sandbox({ FRIDAY_INTERNAL: '1' });
+  await cli(ctx, 'init');
+  const { runHook } = await import('../src/hooks.js');
+  assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'claude', { session_id: 'x' }), '');
+  await cli(ctx, 'install', 'devin', '--no-mcp');
+  const lines: string[] = [];
+  await run(['job', 'run'], { ...ctx, out: (l) => lines.push(l) });
+  assert.match(lines[0]!, /No installed tool can run headless/);
+});
+
+test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed with the last tool', async () => {
+  const { ctx, home, read } = sandbox();
+  const mac = { ...ctx, platform: 'darwin' as NodeJS.Platform };
+  await cli(mac, 'init');
+  await cli(mac, 'install', 'claude', '--no-mcp');
+  const plist = read('Library/LaunchAgents/friday.job.plist')!;
+  assert.match(plist, /<string>job<\/string>\s*<string>run<\/string>/);
+  assert.match(plist, /<integer>900<\/integer>/);
+  const files: string[] = [];
+  await run(['files'], { ...mac, out: (l) => files.push(l) });
+  assert.ok(files.some((l) => l.includes('friday.job.plist')));
+  await cli(mac, 'uninstall', '--all');
+  assert.equal(read('Library/LaunchAgents/friday.job.plist'), null);
+
+  const { ctx: lctx, home: lhome } = sandbox();
+  await cli(lctx, 'init');
+  await cli({ ...lctx, dryRun: true }, 'install', 'codex', '--no-mcp');
+  assert.equal(fs.existsSync(path.join(lhome, '.config/systemd/user/friday-job.timer')), false, 'dry-run writes nothing');
+  void home;
 });

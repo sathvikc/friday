@@ -56,15 +56,18 @@ One checklist, in the order to build. Each item says why it matters and when it'
 
 ## Then: make memory better over time
 
-- [ ] **R8. Import what each tool already learned.** Claude Code auto memory (`~/.claude/projects/*/memory/*.md`), Copilot memory, Codex memories, Devin knowledge (where readable), plus `--from openclaw|hermes`. Imports go to a review file and the user picks what to keep. This is the fastest way to make Friday useful on day one.
-- [ ] **R9. `friday reflect`.** It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
+- [x] **R8. Import what each tool already learned.** Claude Code auto memory (`~/.claude/projects/*/memory/*.md`), Copilot memory, Codex memories, Devin knowledge (where readable), plus `--from openclaw|hermes`. Imports go to a review file and the user picks what to keep. This is the fastest way to make Friday useful on day one.
+  - Status: `friday import` and the question at install copy instructions and local memory into `imports/<tool>/`; the job learns from 90 days of sessions. Copilot Memory and Devin Knowledge are cloud-only. `--from openclaw|hermes` is left.
+- [ ] **R9. `friday reflect`.**
+  - Status: per-session distillation ships in the job (journal notes, open work, USER/RULES proposals, `friday review`). Left: proposals for MEMORY and topics, contradiction checks, and flagging notes never recalled. It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
 - [ ] **R10. Better recall.**
   - Status: BM25 ranking with stemming, synonyms, prefix matches and recency is done, for memory and transcripts. Left: `--project` and `--tool` filters, the transcript cache, an output cap.
   - Weight recent entries, give a bonus for exact phrases, filter by `--project` and `--tool`.
   - ~~Cache extracted transcript turns by file mtime~~: done as the `~/.friday/sessions/` archive (`friday archive`), refreshed incrementally before each `recall`.
   - Cap output characters for agents.
   - Maybe a tiny BM25, still zero dependencies.
-- [ ] **R11. Background daemon** (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
+- [ ] **R11. Background daemon**
+  - Status: the scheduled job ships (launchd, systemd/cron, Task Scheduler) and distills finished sessions. Left: the daily digest in `inbox/user.md`, HEARTBEAT.md, and verifying the schedulers on real macOS and Windows machines. (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
 
 ## Later: polish and reach
 

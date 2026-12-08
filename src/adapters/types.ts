@@ -98,6 +98,18 @@ export interface AdapterSpec {
     notice?: string;
   };
   capabilities: Capabilities;
+  /**
+   * What `friday import` copies from this tool: the user's own global instructions and the tool's
+   * local memory. Paths may use `*` (one segment) and `**` (any depth). Friday's own block and files
+   * are left out.
+   */
+  import?: { files: PathSpec[] };
+  /**
+   * How the background job runs this tool non-interactively to distill sessions: the prompt goes to
+   * stdin; `{out}` in the argv is a file the tool writes its final answer to (else stdout is read).
+   * Runs must use no tools and must not be saved as sessions.
+   */
+  headless?: { argv: string[] };
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;
   /** Where the facts in this spec come from, shown by `friday adapters`. */

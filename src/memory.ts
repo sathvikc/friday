@@ -84,7 +84,7 @@ export function recentNotes(ctx: Ctx, cfg: Config): string {
   let used = 0;
   outer: for (const f of files) {
     const day = f.slice(0, 10);
-    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session) /.test(l)).reverse();
+    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session|imported) /.test(l)).reverse();
     for (const l of lines) {
       const entry = `- ${day} ${l.slice(2)}`;
       if (used + entry.length + 1 > cfg.recent.maxChars) break outer;
@@ -232,6 +232,9 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
   if (includeSoul) {
+    // Imported copies of what the tools knew: recalled, never edited by forget (re-import refreshes them).
+    const imports = path.join(ctx.fridayHome, 'imports');
+    for (const tool of listDir(imports)) for (const f of listDir(path.join(imports, tool))) if (f.endsWith('.md')) files.push(path.join(imports, tool, f));
     // Saved conversations are recalled but never edited by forget (they're verbatim records).
     for (const day of listDir(conversationsDir(ctx)).reverse()) {
       for (const f of listDir(path.join(conversationsDir(ctx), day)).reverse()) if (f.endsWith('.md')) files.push(path.join(conversationsDir(ctx), day, f));

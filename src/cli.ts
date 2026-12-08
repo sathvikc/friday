@@ -22,6 +22,9 @@ import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
+import { type ImportReport, importFrom } from './import.js';
+import { backfillFrom, describeJob, jobTool, proposals, review, runJob } from './job.js';
+import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
 
@@ -30,7 +33,8 @@ const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Cl
 Setup
   friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
   friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found;
-                                       --no-mcp skips registering the MCP server)
+                                       --no-mcp skips registering the MCP server;
+                                       --import / --no-import answers the import question)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
@@ -52,6 +56,9 @@ Memory
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
   friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
+  friday import [tool...]                                 Copy what the tools already know into ~/.friday/imports
+  friday job [status | run | on | off]                    Background job: distills finished sessions into memory
+  friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -62,7 +69,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
 
 interface Args {
   cmd: string;
@@ -128,6 +135,32 @@ function version(): string {
   } catch {
     return 'unknown';
   }
+}
+
+const BACKFILL_DAYS = 90;
+
+function describeImport(ctx: Ctx, out: (l: string) => void, r: ImportReport): void {
+  const fresh = r.files.filter((f) => f.status !== 'same');
+  out(`Import from ${r.tool}: ${r.files.length ? `${r.files.length} file(s)${fresh.length < r.files.length ? `, ${fresh.length} changed` : ''}` : 'nothing found'}`);
+  for (const f of fresh) out(`  ${f.status === 'new' ? 'copied ' : 'updated'}  ${pretty(f.source, ctx)}`);
+  for (const f of r.removed) out(`  removed  ${pretty(f, ctx)} (its source is gone)`);
+}
+
+/** Install or remove the scheduled background job to match friday.json. */
+function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill: boolean): void {
+  const tool = jobTool(ctx, cfg);
+  if (!cfg.job.enabled || !tool) {
+    for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
+    if (cfg.job.enabled && cfg.harnesses.length) out('Background job: off, no installed tool can run headless (Claude Code or Codex).');
+    return;
+  }
+  if (!cfg.job.since || backfill) cfg.job.since = backfillFrom(ctx, backfill ? BACKFILL_DAYS : 0);
+  cfg.job.path = ctx.env.PATH ?? cfg.job.path;
+  if (!ctx.dryRun) saveConfig(ctx, cfg);
+  const r = installSchedule(ctx, cfg);
+  const what = `every ${cfg.job.every} min with ${tool.name}, from ${cfg.job.since.slice(0, 10)}`;
+  if (r.status === 'active') out(`Background job: on, ${what}. \`friday job\` shows progress, \`friday review\` what it proposes.`);
+  else out(`Background job: set up (${what}), but not scheduled. Run:\n  ${r.manual ?? 'friday job run'}`);
 }
 
 /** After any memory change: re-render every tool so the next session anywhere sees it. */
@@ -234,7 +267,81 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         }
       });
       if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this install).`);
+
+      // Import what the chosen tools already know, and let the job learn from their past sessions.
+      const withImport = args.flags['no-import']
+        ? false
+        : args.flags.import || args.flags.yes
+          ? true
+          : ctx.interactive
+            ? !/^n/i.test(
+                (await ctx.prompt(`\nImport what ${adapters.map((a) => a.name).join(', ')} already know, and learn from your sessions of the last ${BACKFILL_DAYS} days? [Y/n] `)).trim(),
+              )
+            : false;
+      if (withImport) for (const a of adapters) describeImport(ctx, out, importFrom(ctx, a));
+      setupJob(ctx, cfg, out, withImport);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: install ${adapters.map((a) => a.id).join(', ')}`);
+      return 0;
+    }
+
+    case 'import': {
+      const cfg = loadConfig(ctx);
+      const ids = args.pos.length ? args.pos : cfg.harnesses;
+      if (!ids.length) throw new FridayError('Name a tool, or install Friday into one first.');
+      for (const id of ids) describeImport(ctx, out, importFrom(ctx, getAdapter(ctx, id)));
+      if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: import ${ids.join(', ')}`);
+      return 0;
+    }
+
+    case 'job': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'status';
+      if (sub === 'run') {
+        const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
+        out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
+        return s.lastError ? 1 : 0;
+      }
+      if (sub === 'on' || sub === 'off') {
+        cfg.job.enabled = sub === 'on';
+        saveConfig(ctx, cfg);
+        setupJob(ctx, cfg, out, false);
+        return 0;
+      }
+      if (sub === 'status') {
+        for (const l of describeJob(ctx, cfg)) out(l);
+        return 0;
+      }
+      throw new FridayError('friday job [status | run [--limit n] | on | off]');
+    }
+
+    case 'review': {
+      const cfg = loadConfig(ctx);
+      const all = proposals(ctx);
+      if (!all.length) {
+        out('Nothing to review.');
+        return 0;
+      }
+      const nums = (v: string | undefined) => (v === 'all' ? all.map((_p, i) => i + 1) : (v ?? '').split(',').map(Number).filter((n) => n > 0));
+      let accept = nums(str(args, 'accept'));
+      let reject = nums(str(args, 'reject'));
+      if (!accept.length && !reject.length) {
+        all.forEach((p, i) => out(`${i + 1}. ${p.kind === 'rules' ? 'rule' : 'user'}: ${p.text}  (from ${p.from})`));
+        if (!ctx.interactive) {
+          out('\nAccept or reject with --accept 1,2 / --reject 3 (or "all").');
+          return 0;
+        }
+        for (const [i, p] of all.entries()) {
+          const a = (await ctx.prompt(`Keep "${p.text}" in ${p.kind === 'rules' ? 'RULES' : 'USER'}.md? [y/n/s=skip/q] `)).trim().toLowerCase();
+          if (a === 'q') break;
+          if (a === 'y') accept.push(i + 1);
+          else if (a === 'n') reject.push(i + 1);
+        }
+      }
+      accept = accept.filter((n) => !reject.includes(n));
+      const r = review(ctx, cfg, accept, reject);
+      if (r.accepted.length) afterChange(ctx, cfg, `friday: review (${r.accepted.length} kept)`);
+      else if (cfg.git) gitCommit(ctx, 'friday: review');
+      out(`Kept ${r.accepted.length}, dropped ${r.rejected.length}.`);
       return 0;
     }
 
@@ -254,6 +361,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
           if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
         }
       });
+      if (!cfg.harnesses.length) for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
       if (backup) out(`Backup ${backup} (\`friday backup restore\` puts it back).`);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: uninstall ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
