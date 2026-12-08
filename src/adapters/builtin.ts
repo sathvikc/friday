@@ -28,7 +28,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       remove: ['devin', 'mcp', 'remove', '-s', 'user', '{name}'],
       config: { default: '~/.config/devin/mcp_config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/mcp_config.json' },
     },
-    capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: false },
+    // devin 3000.16.16: CLI sessions in SQLite (Devin Desktop and cloud sessions aren't readable here).
+    // Location on Windows unverified.
+    transcripts: { dir: '~/.local/share/devin/cli', match: '^sessions\\.db$', format: 'devin-sqlite' },
+    capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
     overlay: [

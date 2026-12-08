@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
 import { listDir } from './fsx.js';
 import { loadAdapters } from './adapters/registry.js';
+import type { AdapterSpec } from './adapters/types.js';
 
 /**
  * Search the tools' own local transcripts when ~/.friday has nothing. Formats are internal to each
@@ -14,7 +17,8 @@ import { loadAdapters } from './adapters/registry.js';
  * {type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}; Codex rollout
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
  * Copilot events {type:"user.message"|"assistant.message", data:{content}}.
- * Devin keeps none locally that Friday can read: use the friday-save-conversation skill there.
+ * Devin CLI keeps sessions in SQLite, read through `node:sqlite` (see devinSessions). Devin Desktop and
+ * cloud sessions aren't readable: use the friday-save-conversation skill there.
  *
  * Not conversation, and skipped: whole files that are a subagent's thread (Codex guardian reviews and
  * spawned agents mark it in the first line, `payload.source.subagent`; Claude keeps them under
@@ -105,27 +109,105 @@ export function turnFromLine(line: string): Turn | null {
   return { role, text };
 }
 
+type LineTurn = Turn & { line: number };
+
+/** Search drops repeated text; a saved copy keeps every turn. */
+function dedupe(turns: LineTurn[]): LineTurn[] {
+  const seen = new Set<string>();
+  return turns.filter((t) => {
+    const key = `${t.role}\u0000${t.text}`;
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+
 /** Turns in order. Search dedupes repeated text; a saved copy keeps every turn (`dedupe: false`). */
-export function readTurns(file: string, opts: { dedupe?: boolean } = {}): Array<Turn & { line: number }> {
+export function readTurns(file: string, opts: { dedupe?: boolean } = {}): LineTurn[] {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch {
     return [];
   }
-  const turns: Array<Turn & { line: number }> = [];
-  const seen = new Set<string>();
+  const turns: LineTurn[] = [];
   raw.split('\n').forEach((l, i) => {
     const t = turnFromLine(l.trim());
-    if (!t) return;
-    if (opts.dedupe !== false) {
-      const key = `${t.role}\u0000${t.text}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-    }
-    turns.push({ ...t, line: i + 1 });
+    if (t) turns.push({ ...t, line: i + 1 });
   });
-  return turns;
+  return opts.dedupe === false ? turns : dedupe(turns);
+}
+
+// ---------- Devin CLI: sessions in SQLite ----------
+
+type Sqlite = typeof import('node:sqlite');
+let sqlite: Sqlite | null | undefined;
+
+/** `node:sqlite` is built in from Node 22.13 (flagged before); without it Devin sessions are skipped. */
+function loadSqlite(): Sqlite | null {
+  if (sqlite !== undefined) return sqlite;
+  const emit = process.emitWarning;
+  process.emitWarning = () => {}; // "SQLite is an experimental feature" on Node 22-24 would end up in the agent's output
+  try {
+    sqlite = createRequire(import.meta.url)('node:sqlite') as Sqlite;
+  } catch {
+    sqlite = null;
+  } finally {
+    process.emitWarning = emit;
+  }
+  return sqlite;
+}
+
+/** A Devin chat_message: typed prompts are `user` with `is_user_input`; replies are `assistant` text. */
+function devinTurn(raw: unknown): Turn | null {
+  let m: { role?: unknown; content?: unknown; metadata?: { is_user_input?: unknown } };
+  try {
+    m = JSON.parse(String(raw)) as typeof m;
+  } catch {
+    return null;
+  }
+  const text = typeof m.content === 'string' ? m.content.trim() : '';
+  if (!text) return null;
+  if (m.role === 'user' && m.metadata?.is_user_input === true) return { role: 'user', text };
+  return m.role === 'assistant' ? { role: 'assistant', text } : null;
+}
+
+/**
+ * Devin CLI sessions (devin 3000.16.16): `sessions.main_chain_id` is the newest message of the active
+ * branch, `message_nodes.parent_node_id` links back to the first. Devin keeps writing to the database
+ * (WAL mode), so Friday reads a private copy of it and its -wal/-shm files, never the live file.
+ */
+export function devinSessions(db: string): Array<{ id: string; mtime: Date; turns: LineTurn[] }> {
+  const lib = loadSqlite();
+  if (!lib || !fs.existsSync(db)) return [];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-devin-'));
+  try {
+    for (const ext of ['', '-wal', '-shm']) {
+      if (fs.existsSync(db + ext)) fs.copyFileSync(db + ext, path.join(tmp, `sessions.db${ext}`));
+    }
+    const conn = new lib.DatabaseSync(path.join(tmp, 'sessions.db'), { readOnly: true });
+    try {
+      const nodes = conn.prepare('SELECT node_id, parent_node_id, chat_message FROM message_nodes WHERE session_id = ?');
+      const out: Array<{ id: string; mtime: Date; turns: LineTurn[] }> = [];
+      for (const s of conn.prepare('SELECT * FROM sessions').all()) {
+        if (s.hidden) continue;
+        const byId = new Map(nodes.all(s.id as string).map((r) => [r.node_id, r]));
+        const turns: LineTurn[] = [];
+        const seen = new Set<unknown>();
+        for (let n = byId.get(s.main_chain_id as number); n && !seen.has(n.node_id); n = byId.get(n.parent_node_id as number)) {
+          seen.add(n.node_id);
+          const t = devinTurn(n.chat_message);
+          if (t) turns.unshift({ ...t, line: Number(n.node_id) });
+        }
+        out.push({ id: String(s.id), mtime: new Date(Number(s.last_activity_at ?? s.created_at) * 1000), turns });
+      }
+      return out;
+    } finally {
+      conn.close();
+    }
+  } catch {
+    return []; // schema changed or the copy was torn: recall just has no Devin results
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -141,26 +223,22 @@ export function sessionConversation(ctx: Ctx, tool: string): { tool: string; fil
   const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session && ctx.env[a.transcripts.session.env]);
   adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
   for (const a of adapters) {
-    const t = a.transcripts!;
-    const id = ctx.env[t.session!.env]!;
-    const re = new RegExp(t.session!.match.replace('{id}', escapeRe(id)));
-    const exclude = t.exclude ? new RegExp(t.exclude) : null;
-    const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match))
-      .filter((f) => re.test(f) && !exclude?.test(f))
-      .sort();
-    if (!files.length) continue;
+    const { env, match } = a.transcripts!.session!;
+    const re = new RegExp(match.replace('{id}', escapeRe(ctx.env[env]!)));
+    const sources = adapterSources(ctx, a)
+      .filter((src) => re.test(src.file))
+      .sort((x, y) => (x.file < y.file ? -1 : 1));
     const parts: string[] = [];
     let last: Turn['role'] | null = null;
-    for (const f of files) {
-      for (const turn of readTurns(f, { dedupe: false })) {
+    for (const src of sources) {
+      for (const turn of src.turns({ dedupe: false })) {
         // One reply is often split across lines (text, tool call, text); separate user messages stay separate.
         if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
         else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
         last = turn.role;
       }
     }
-    if (!parts.length) continue;
-    return { tool: a.id, files, markdown: parts.join('') };
+    if (parts.length) return { tool: a.id, files: sources.map((src) => src.file), markdown: parts.join('') };
   }
   return null;
 }
@@ -187,12 +265,16 @@ function walkFiles(dir: string, match: RegExp, depth = 0, out: string[] = []): s
  * also carries the full base instructions.
  */
 export function isSubagentThread(file: string): boolean {
-  let head: string;
+  let head = '';
   try {
     const fd = fs.openSync(file, 'r');
     try {
-      const buf = Buffer.alloc(64 * 1024);
-      head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+      // Most first lines are short; only read further when the first line is longer than 4 KB.
+      for (const size of [4 * 1024, 64 * 1024]) {
+        const buf = Buffer.alloc(size);
+        head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, size, 0));
+        if (head.includes('\n') || head.length < size) break;
+      }
     } finally {
       fs.closeSync(fd);
     }
@@ -210,23 +292,43 @@ export function isSubagentThread(file: string): boolean {
   }
 }
 
-/** Transcript files per tool, newest first; subagent threads are left out before the cap applies. */
-export function transcriptFiles(ctx: Ctx, maxFiles = 300): Array<{ tool: string; file: string; mtime: Date }> {
-  const files: Array<{ tool: string; file: string; mtime: Date }> = [];
-  for (const a of loadAdapters(ctx)) {
-    if (!a.transcripts) continue;
-    const re = new RegExp(a.transcripts.match);
-    const exclude = a.transcripts.exclude ? new RegExp(a.transcripts.exclude) : null;
-    for (const file of walkFiles(resolvePath(a.transcripts.dir, ctx), re)) {
-      if (exclude?.test(file) || isSubagentThread(file)) continue;
-      try {
-        files.push({ tool: a.id, file, mtime: fs.statSync(file).mtime });
-      } catch {
-        /* vanished */
-      }
+export interface TranscriptSource {
+  tool: string;
+  /** A file, or `<db>#<session id>` for a session inside a database. */
+  file: string;
+  mtime: Date;
+  turns: (opts?: { dedupe?: boolean }) => LineTurn[];
+}
+
+/** One adapter's transcripts, subagent threads left out. */
+function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
+  const t = a.transcripts;
+  if (!t) return [];
+  const exclude = t.exclude ? new RegExp(t.exclude) : null;
+  const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match)).filter((f) => !exclude?.test(f));
+  if (t.format === 'devin-sqlite') {
+    return files.flatMap((db) =>
+      devinSessions(db).map((s) => ({ tool: a.id, file: `${db}#${s.id}`, mtime: s.mtime, turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)) })),
+    );
+  }
+  const out: TranscriptSource[] = [];
+  for (const file of files) {
+    if (isSubagentThread(file)) continue;
+    try {
+      out.push({ tool: a.id, file, mtime: fs.statSync(file).mtime, turns: (o) => readTurns(file, o) });
+    } catch {
+      /* vanished */
     }
   }
-  return files.sort((x, y) => y.mtime.getTime() - x.mtime.getTime()).slice(0, maxFiles);
+  return out;
+}
+
+/** Every tool's transcripts, newest first; subagent threads are left out before the cap applies. */
+export function transcriptSources(ctx: Ctx, max = 300): TranscriptSource[] {
+  return loadAdapters(ctx)
+    .flatMap((a) => adapterSources(ctx, a))
+    .sort((x, y) => y.mtime.getTime() - x.mtime.getTime())
+    .slice(0, max);
 }
 
 function snippetAround(text: string, terms: string[], width = 220): string {
@@ -240,8 +342,8 @@ function snippetAround(text: string, terms: string[], width = 220): string {
 
 export function searchTranscripts(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
   const hits: TranscriptHit[] = [];
-  for (const { tool, file, mtime } of transcriptFiles(ctx)) {
-    for (const t of readTurns(file)) {
+  for (const { tool, file, mtime, turns } of transcriptSources(ctx)) {
+    for (const t of turns()) {
       const lower = t.text.toLowerCase();
       const score = terms.filter((x) => lower.includes(x)).length;
       if (!score) continue;

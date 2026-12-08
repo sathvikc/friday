@@ -56,8 +56,16 @@ export interface AdapterSpec {
    * `session` finds the calling session's own transcript for `save-conversation --session`: `env` is the
    * variable the tool sets in commands it runs, `match` a regex on the full path where `{id}` is its value.
    * Several matching files are one session continued across files, read in path order.
+   * `format`: `jsonl` (default) is one transcript per file; `devin-sqlite` is Devin CLI's session
+   * database, one transcript per session, addressed as `<db>#<session id>`.
    */
-  transcripts?: { dir: PathSpec; match: string; exclude?: string; session?: { env: string; match: string } };
+  transcripts?: {
+    dir: PathSpec;
+    match: string;
+    exclude?: string;
+    format?: 'jsonl' | 'devin-sqlite';
+    session?: { env: string; match: string };
+  };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
    * `{name}` becomes the server name ("friday"), `{command}` expands to the server command and its
