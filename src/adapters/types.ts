@@ -53,8 +53,11 @@ export interface AdapterSpec {
    * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
    * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively);
    * `exclude` is a regex on the full path for files that aren't the user's conversations (subagents).
+   * `session` finds the calling session's own transcript for `save-conversation --session`: `env` is the
+   * variable the tool sets in commands it runs, `match` a regex on the full path where `{id}` is its value.
+   * Several matching files are one session continued across files, read in path order.
    */
-  transcripts?: { dir: PathSpec; match: string; exclude?: string };
+  transcripts?: { dir: PathSpec; match: string; exclude?: string; session?: { env: string; match: string } };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
    * `{name}` becomes the server name ("friday"), `{command}` expands to the server command and its

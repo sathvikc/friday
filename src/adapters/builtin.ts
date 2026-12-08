@@ -107,7 +107,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     skills: { dir: '~/.agents/skills' },
     // workspace-write sandbox: everything outside the workspace is read-only, ~/.friday included.
-    transcripts: { dir: '${CODEX_HOME:-~/.codex}/sessions', match: '^rollout-.*\\.jsonl$' },
+    // codex 0.171: commands see CODEX_THREAD_ID; a thread is rollout-<time>-<id>.jsonl plus continuation
+    // files rollout-<time>-<id>_<page>.jsonl that don't repeat earlier turns.
+    transcripts: {
+      dir: '${CODEX_HOME:-~/.codex}/sessions',
+      match: '^rollout-.*\\.jsonl$',
+      session: { env: 'CODEX_THREAD_ID', match: '-{id}(_[0-9a-f-]+)?\\.jsonl$' },
+    },
     // codex 0.174: `codex mcp add <NAME> -- <COMMAND>...` → [mcp_servers.<NAME>] in config.toml
     mcp: {
       add: ['codex', 'mcp', 'add', '{name}', '--', '{command}'],
@@ -144,8 +150,14 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       imports: { syntax: '@{path}' },
     },
     skills: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/skills' },
-    // claude 2.1.337: subagent threads live in projects/<slug>/<session>/subagents/agent-*.jsonl.
-    transcripts: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects', match: '\\.jsonl$', exclude: '[\\\\/]subagents[\\\\/]' },
+    // claude 2.1.337: subagent threads live in projects/<slug>/<session>/subagents/agent-*.jsonl; commands
+    // see CLAUDE_CODE_SESSION_ID, the main transcript's file name.
+    transcripts: {
+      dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects',
+      match: '\\.jsonl$',
+      exclude: '[\\\\/]subagents[\\\\/]',
+      session: { env: 'CLAUDE_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
+    },
     // claude 2.1: `claude mcp add --scope user <name> -- <command> [args...]` → ~/.claude.json, which also
     // holds live per-project state, so it's never restored from a backup.
     mcp: {
