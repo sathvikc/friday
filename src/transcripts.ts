@@ -7,6 +7,7 @@ import { BLOCK_START } from './block.js';
 import { listDir } from './fsx.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
+import { queryTerms, rank, recencyWeight, stem } from './search.js';
 
 /**
  * Search the tools' own local transcripts when ~/.friday has nothing. Formats are internal to each
@@ -38,6 +39,8 @@ export interface TranscriptHit {
   snippet: string;
   mtime: Date;
   score: number;
+  matched: number;
+  total: number;
 }
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
@@ -395,25 +398,40 @@ export function transcriptSources(ctx: Ctx, max = Infinity): TranscriptSource[] 
     .slice(0, max);
 }
 
-export function snippetAround(text: string, terms: string[], width = 220): string {
+/** A window of the text around the first word that matches a query term (by stem or prefix). */
+export function snippetAround(text: string, qTerms: string[], width = 220): string {
   const flat = text.replace(/\s+/g, ' ');
-  const lower = flat.toLowerCase();
-  const at = Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0));
+  let at = 0;
+  for (const m of flat.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const st = stem(m[0].toLowerCase());
+    if (qTerms.some((q) => st === q || (q.length >= 3 && st.startsWith(q)))) {
+      at = m.index;
+      break;
+    }
+  }
   const start = Math.max(0, at - 60);
   const s = flat.slice(start, start + width);
   return `${start > 0 ? '…' : ''}${s}${start + width < flat.length ? '…' : ''}`;
 }
 
-export function searchTranscripts(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
-  const hits: TranscriptHit[] = [];
+/** BM25-ranked search over the user and assistant turns of every tool's local transcripts (the newest 300). */
+export function searchTranscripts(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
+  const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: Turn['role']; mtime: Date }> = [];
   for (const { tool, file, mtime, turns } of transcriptSources(ctx, 300)) {
-    for (const t of turns()) {
-      const lower = t.text.toLowerCase();
-      const score = terms.filter((x) => lower.includes(x)).length;
-      if (!score) continue;
-      hits.push({ tool, file, line: t.line, role: t.role, snippet: snippetAround(t.text, terms), mtime, score });
-    }
+    const weight = recencyWeight((ctx.now().getTime() - mtime.getTime()) / 86_400_000);
+    for (const t of turns()) docs.push({ text: t.text, weight, tool, file, line: t.line, role: t.role, mtime });
   }
-  // Best match first; newer sessions win ties (files are already newest first, sort is stable).
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  const qTerms = queryTerms(query);
+  // Newer sessions win ties: sources are newest first and the ranking sort is stable.
+  return rank(docs, query, { limit }).map(({ doc: d, score, matched, total }) => ({
+    tool: d.tool,
+    file: d.file,
+    line: d.line,
+    role: d.role,
+    snippet: snippetAround(d.text, qTerms),
+    mtime: d.mtime,
+    score,
+    matched,
+    total,
+  }));
 }

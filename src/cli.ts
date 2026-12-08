@@ -7,7 +7,7 @@ import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
-import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
+import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { detectSource } from './source.js';
@@ -356,15 +356,15 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       // Fallback: past sessions of every tool (Claude Code, Codex, Copilot, Devin CLI), from the archive
       // in ~/.friday/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
-      const full = hits.some((h) => h.score >= terms(query).length);
+      const full = hits.some((h) => h.matched >= h.total);
       if (!full || args.flags.deep) {
         let th;
         try {
           archiveSessions(ctx);
-          th = searchArchive(ctx, terms(query), Math.min(limit, 10));
+          th = searchArchive(ctx, query, Math.min(limit, 10));
         } catch (e) {
           if (!isWriteDenied(e)) throw e;
-          th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
+          th = searchTranscripts(ctx, query, Math.min(limit, 10));
         }
         if (th.length) out(hits.length ? '\nAlso in past sessions:' : "Not in Friday's memory. Found in past sessions:");
         for (const h of th) {
