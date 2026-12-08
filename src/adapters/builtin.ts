@@ -144,7 +144,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       imports: { syntax: '@{path}' },
     },
     skills: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/skills' },
-    transcripts: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects', match: '\\.jsonl$' },
+    // claude 2.1.337: subagent threads live in projects/<slug>/<session>/subagents/agent-*.jsonl.
+    transcripts: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/projects', match: '\\.jsonl$', exclude: '[\\\\/]subagents[\\\\/]' },
     // claude 2.1: `claude mcp add --scope user <name> -- <command> [args...]` → ~/.claude.json, which also
     // holds live per-project state, so it's never restored from a backup.
     mcp: {

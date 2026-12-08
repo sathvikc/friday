@@ -16,11 +16,13 @@ function validate(spec: AdapterSpec, source: string): AdapterSpec {
   if (!spec.instructions || !['block', 'file'].includes(spec.instructions.mode)) problems.push('instructions.mode must be "block" or "file"');
   if (!spec.instructions?.path) problems.push('instructions.path is required');
   if (!spec.capabilities) problems.push('capabilities is required');
-  if (spec.transcripts) {
+  for (const key of ['match', 'exclude'] as const) {
+    const re = spec.transcripts?.[key];
+    if (re === undefined) continue;
     try {
-      new RegExp(spec.transcripts.match);
+      new RegExp(re);
     } catch {
-      problems.push('transcripts.match must be a valid regular expression');
+      problems.push(`transcripts.${key} must be a valid regular expression`);
     }
   }
   if (problems.length) throw new FridayError(`Invalid adapter ${source}: ${problems.join('; ')}`);

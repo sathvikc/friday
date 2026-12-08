@@ -15,6 +15,11 @@ import { loadAdapters } from './adapters/registry.js';
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
  * Copilot events {type:"user.message"|"assistant.message", data:{content}}.
  * Devin keeps none locally that Friday can read: use the friday-save-conversation skill there.
+ *
+ * Not conversation, and skipped: whole files that are a subagent's thread (Codex guardian reviews and
+ * spawned agents mark it in the first line, `payload.source.subagent`; Claude keeps them under
+ * `subagents/`, excluded by the adapter); Claude's API replays (`api-request*` line types), compaction
+ * summaries, synthetic and API-error replies, and headless SDK runs (`entrypoint:"sdk-cli"`).
  */
 export interface Turn {
   role: 'user' | 'assistant';
@@ -32,11 +37,15 @@ export interface TranscriptHit {
 }
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
+const TAG_ONLY = /^<\/?[a-z_-]+(\s[^>]*)?>$/i;
+const TURN_TYPE = /^(user|assistant)([._]message)?$/;
+// Codex puts attached files ahead of the request: "# Files mentioned by the user: … ## My request:\n<text>".
+const ATTACHMENTS = /^# Files (?:mentioned|pasted) by the user:[\s\S]*?\n## My request:\n/;
 
 function roleOf(o: Record<string, unknown>): Turn['role'] | null {
   const pick = (v: unknown) => (v === 'user' || v === 'assistant' ? v : null);
   const type = typeof o.type === 'string' ? o.type : '';
-  const m = /^(user|assistant)([._]message)?$/.exec(type);
+  const m = TURN_TYPE.exec(type);
   if (m) return m[1] as Turn['role'];
   const msg = o.message as Record<string, unknown> | undefined;
   const payload = o.payload as Record<string, unknown> | undefined;
@@ -53,6 +62,7 @@ function textOf(v: unknown): string {
     return v
       .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && TEXT_PARTS.has(String((p as Record<string, unknown>).type)))
       .map((p) => String(p.text ?? ''))
+      .filter((t) => !TAG_ONLY.test(t.trim())) // Codex wraps pasted images in `<image …>` / `</image>` parts
       .join('\n');
   }
   return '';
@@ -67,20 +77,31 @@ export function turnFromLine(line: string): Turn | null {
   } catch {
     return null;
   }
-  if (o.isMeta || o.isSidechain) return null;
+  // Claude Code: hidden or injected lines, subagent turns, compaction summaries, rate-limit/API-error
+  // replies, and headless SDK runs (plugins and scripts calling `claude -p`).
+  if (o.isMeta || o.isSidechain || o.isCompactSummary || o.isApiErrorMessage || o.entrypoint === 'sdk-cli') return null;
+  if ((o.message as Record<string, unknown> | undefined)?.model === '<synthetic>') return null;
   // Claude Code: messages typed while the agent is working arrive as queued-command attachments.
   const att = o.attachment as Record<string, unknown> | undefined;
   if (o.type === 'attachment' && att?.type === 'queued_command' && typeof att.prompt === 'string') {
     const human = (att.origin as Record<string, unknown> | undefined)?.kind === 'human' || att.humanTurn === true;
     return human && att.prompt.trim() ? { role: 'user', text: att.prompt.trim() } : null;
   }
+  // A typed line that isn't a turn (Claude's `api-request*` replays of the whole prompt, metadata) is
+  // never conversation, even when it carries a message with a role.
+  if (typeof o.type === 'string' && !o.payload && !TURN_TYPE.test(o.type)) return null;
   const role = roleOf(o);
   if (!role) return null;
   const msg = (o.message ?? o.payload ?? o.data ?? o) as Record<string, unknown>;
-  const text = textOf(msg.content ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined)).trim();
+  const text = textOf(msg.content ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined))
+    .trim()
+    .replace(ATTACHMENTS, '')
+    .trim();
   if (!text) return null;
-  // Harness-injected context (environment blocks, AGENTS.md, slash-command echoes) and Friday's own memory block.
-  if (/^<[a-z_-]+[\s>]/i.test(text) || /^# AGENTS\.md instructions/.test(text) || text.includes(BLOCK_START.slice(0, 18))) return null;
+  // Harness-injected context (environment blocks, AGENTS.md, slash-command echoes, interrupt markers)
+  // and Friday's own memory block.
+  if (/^<[a-z_-]+[\s>]/i.test(text) || /^# AGENTS\.md instructions/.test(text) || /^\[Request interrupted by user/.test(text)) return null;
+  if (text.includes(BLOCK_START.slice(0, 18))) return null;
   return { role, text };
 }
 
@@ -120,13 +141,44 @@ function walkFiles(dir: string, match: RegExp, depth = 0, out: string[] = []): s
   return out;
 }
 
-/** Transcript files per tool, newest first. */
+/**
+ * A thread the tool ran by itself (a reviewer, a spawned worker) says so in its first line, e.g. Codex
+ * `{type:"session_meta", payload:{source:{subagent:…}}}`. Only the first 64 KB are read: that line
+ * also carries the full base instructions.
+ */
+export function isSubagentThread(file: string): boolean {
+  let head: string;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      head = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const nl = head.indexOf('\n');
+  const first = nl >= 0 ? head.slice(0, nl) : head;
+  try {
+    const o = JSON.parse(first) as { payload?: { source?: unknown } };
+    const source = o.payload?.source;
+    return !!source && typeof source === 'object' && 'subagent' in source;
+  } catch {
+    return /"source":\{"subagent"/.test(first); // first line longer than 64 KB
+  }
+}
+
+/** Transcript files per tool, newest first; subagent threads are left out before the cap applies. */
 export function transcriptFiles(ctx: Ctx, maxFiles = 300): Array<{ tool: string; file: string; mtime: Date }> {
   const files: Array<{ tool: string; file: string; mtime: Date }> = [];
   for (const a of loadAdapters(ctx)) {
     if (!a.transcripts) continue;
     const re = new RegExp(a.transcripts.match);
+    const exclude = a.transcripts.exclude ? new RegExp(a.transcripts.exclude) : null;
     for (const file of walkFiles(resolvePath(a.transcripts.dir, ctx), re)) {
+      if (exclude?.test(file) || isSubagentThread(file)) continue;
       try {
         files.push({ tool: a.id, file, mtime: fs.statSync(file).mtime });
       } catch {
