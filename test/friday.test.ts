@@ -15,7 +15,8 @@ import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
 import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
-import { batches, distillPrompt, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
+import { batches, distillPrompt, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
+import { parseCatalog } from '../src/models.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -347,7 +348,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
   const { ctx, home, read } = sandbox();
   fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   await cli(ctx, 'init');
-  const answers = ['', 'n', '1, copilot', 'y', '', 'q'];
+  const answers = ['', 'n', '', '1, copilot', 'y', '', '', 'q'];
   const shown: string[] = [];
   const ictx = { ...ctx, interactive: true, out: (l: string) => shown.push(l), prompt: async () => answers.shift()! };
 
@@ -1132,6 +1133,10 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
   const { runHook } = await import('../src/hooks.js');
   assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'claude', { session_id: 'x' }), '');
   await cli(ctx, 'install', 'devin', '--no-mcp');
+  assert.deepEqual(jobRunners(ctx, loadConfig(ctx)).map((r) => r.tool), ['devin'], 'Devin runs headless too');
+  const none = loadConfig(ctx);
+  none.harnesses = [];
+  saveConfig(ctx, none);
   const lines: string[] = [];
   await run(['job', 'run'], { ...ctx, out: (l) => lines.push(l) });
   assert.match(lines[0]!, /No installed tool can run headless/);
@@ -1177,8 +1182,8 @@ test('job plan: live sessions first, busiest project next, batched per project, 
   assert.deepEqual(b.map((x) => x.map((s) => s.project)), [['api'], ['billing', 'billing', 'billing', 'billing', 'billing'], ['docs']]);
 
   const calls: string[] = [];
-  const runner = (_c: unknown, a: { id: string }, prompt: string, model?: string) => {
-    calls.push(`${a.id}/${model}`);
+  const runner = (_c: unknown, a: { id: string }, prompt: string, c?: { model?: string }) => {
+    calls.push(`${a.id}/${c?.model}`);
     if (a.id === 'claude') throw new Error('usage limit reached');
     return prompt.includes('5 conversations') ? '{"notes":[{"session":1,"text":"billing retries were dropped by a 5s timeout"}],"open":[],"closed":[],"user":[],"rules":[]}' : '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
   };
@@ -1198,8 +1203,88 @@ test('job plan: live sessions first, busiest project next, batched per project, 
   const lines: string[] = [];
   await run(['job'], { ...ctx, out: (l) => lines.push(l) });
   assert.ok(lines[0]!.includes('distilling with claude/haiku, then codex/gpt-5-mini'), lines[0]);
+  // A session the job itself ran (Copilot and Devin save them) never comes back as work.
+  session('x', new Date(2026, 10, 3, 10));
+  const own = path.join(home, `.claude/projects/-w-x/s${n}.jsonl`);
+  fs.writeFileSync(own, fs.readFileSync(own, 'utf8').replaceAll(JSON.stringify(path.join(home, 'w', 'x')), JSON.stringify(path.join(os.tmpdir(), 'friday-job-a1'))));
+  fs.utimesSync(own, new Date(2026, 10, 3, 10), new Date(2026, 10, 3, 10));
+  assert.ok(!plan(ctx, cfg).queue.some((q) => q.source.file === own));
   assert.ok(lines.some((l) => /next up\s+docs \(1\)/.test(l)), lines.join('\n'));
   await assert.rejects(run(['install', 'claude', '--backfill', 'soon'], ctx), /number of days or "all"/);
+});
+
+test('models: shipped, discovered from the tool CLI, and the user\'s own; runners take model, effort and tier', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home, read } = sandbox();
+  const bin = path.join(home, 'bin');
+  fs.mkdirSync(bin);
+  const fake = (name: string, body: string) => {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nPATH=/usr/bin:/bin\n${body}\n`);
+    fs.chmodSync(path.join(bin, name), 0o755);
+  };
+  const catalog = {
+    models: [
+      { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'list', context_window: 272000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }], default_reasoning_level: 'medium', description: 'Fast and affordable model for easier tasks.' },
+      { slug: 'hidden', visibility: 'hide' },
+    ],
+  };
+  fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify(catalog));
+  fake('codex', `if [ "$1" = debug ]; then cat "${home}/catalog.json"; exit 0; fi\nprintf '%s\\n' "$@" > "${home}/codex.args"; cat > "${home}/codex.stdin"\nwhile [ $# -gt 0 ]; do if [ "$1" = -o ]; then echo '{"notes":["from codex"]}' > "$2"; fi; shift; done`);
+  fake('copilot', `if [ "$1" = help ]; then printf '  \\140model\\140: AI model\\n    - "claude-sonnet-5.5"\\n    - "gpt-6-luna"\\n\\n  \\140contextTier\\140: x\\n'; exit 0; fi\nprintf '%s\\n' "$@" > "${home}/copilot.args"; echo 'not json'`);
+  const pctx = { ...ctx, env: { PATH: bin } };
+  await cli(pctx, 'init');
+  await cli(pctx, 'install', 'copilot', 'codex', 'claude', '--no-mcp', '--backfill', '30');
+
+  const lines: string[] = [];
+  await run(['models'], { ...pctx, out: (l) => lines.push(l) });
+  const text = lines.join('\n');
+  assert.match(text, /GitHub Copilot: recommended for background work \(fusion, efficiency tier\)/);
+  assert.match(text, /fusion\s+routed\s+tiers efficiency\/balance\/intelligence/);
+  assert.match(text, /claude-sonnet-5\.5/, 'Copilot list read from `copilot help config`');
+  assert.match(text, /gpt-6-luna\s+272K\s+low\/medium\s+—\s+GPT-6-Luna: Fast and affordable/);
+  assert.ok(!text.includes('hidden'));
+  assert.match(text, /haiku\s+1M\s+low\/medium\/high\/xhigh\/max\s+\$0\.1\/\$0\.5/);
+
+  // A price from the user's contract wins over what Friday ships.
+  const cfg = loadConfig(pctx);
+  cfg.models = { codex: [{ id: 'gpt-6-luna', price: { input: 0.2, output: 1.6 } }] };
+  saveConfig(pctx, cfg);
+  lines.length = 0;
+  await run(['models', 'codex', '--json'], { ...pctx, out: (l) => lines.push(l) });
+  const luna = JSON.parse(lines.join('\n')).codex[0];
+  assert.deepEqual([luna.context, luna.price.input], [272000, 0.2]);
+
+  lines.length = 0;
+  await run(['job', 'use', 'copilot/fusion/efficiency', 'claude/haiku/ultra', 'codex/gpt-6-luna/low'], { ...pctx, out: (l) => lines.push(l) });
+  assert.ok(lines.some((l) => l.includes('haiku takes effort low, medium, high, xhigh, max, not ultra')), lines.join('\n'));
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).job.runners, [
+    { tool: 'copilot', model: 'fusion', tier: 'efficiency' },
+    { tool: 'claude', model: 'haiku', effort: 'ultra' },
+    { tool: 'codex', model: 'gpt-6-luna', effort: 'low' },
+  ]);
+  await cli(pctx, 'job', 'use', 'copilot/fusion/efficiency', 'codex/gpt-6-luna/low');
+
+  // Copilot answers without JSON, so Codex gets the batch; each gets its own flags.
+  const t = path.join(home, '.claude/projects/-w-api/s1.jsonl');
+  fs.mkdirSync(path.dirname(t), { recursive: true });
+  const said = 'why does the api gateway return 502 after the deploy, walk me through the logs please';
+  fs.writeFileSync(t, [said, said, said].map((u) => JSON.stringify({ type: 'user', cwd: path.join(home, 'w/api'), message: { role: 'user', content: u } })).join('\n') + '\n');
+  fs.utimesSync(t, new Date(2026, 11, 6), new Date(2026, 11, 6));
+  const s = runJob(pctx, loadConfig(pctx));
+  assert.equal(s.distilled, 1, s.lastError);
+  assert.equal(s.tool, 'codex/gpt-6-luna/low');
+  assert.match(s.lastError!, /copilot\/fusion\/efficiency: .*JSON/);
+  const cargs = read('copilot.args')!;
+  assert.ok(cargs.startsWith('-p\nBelow is a conversation') && cargs.includes(said), 'Copilot gets the prompt as an argument');
+  assert.ok(read('copilot.args')!.includes('--model\nfusion\n--auto-tier\nefficiency'));
+  assert.ok(read('codex.args')!.includes('-m\ngpt-6-luna\n-c\nmodel_reasoning_effort=low'));
+  assert.ok(read('codex.stdin')!.includes(said), 'Codex reads the prompt from stdin');
+  assert.ok(read('.friday/journal/2026-12-06.md')!.includes('from codex'));
+});
+
+test('models: catalog parsers ignore output they do not recognise', () => {
+  assert.deepEqual(parseCatalog('codex-catalog', 'not json'), []);
+  assert.deepEqual(parseCatalog('copilot-config-help', 'nothing here'), []);
+  assert.deepEqual(parseCatalog('codex-catalog', 'WARNING: x\n{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":["low"]}]}').map((m) => [m.id, m.efforts]), [['a', ['low']]]);
 });
 
 test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed with the last tool', async () => {

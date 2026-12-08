@@ -435,10 +435,19 @@ export function snippetAround(text: string, qTerms: string[], width = 220): stri
   return `${start > 0 ? '…' : ''}${s}${start + width < flat.length ? '…' : ''}`;
 }
 
+/**
+ * True for a session the background job ran (from its empty `friday-job-*` folder). Codex and Claude
+ * Code don't save those; Copilot and Devin do, and they must never feed back into memory.
+ */
+export function isJobRun(cwd: string | undefined): boolean {
+  return !!cwd && /(^|[\\/])friday-job-[^\\/]*[\\/]?$/.test(cwd);
+}
+
 /** BM25-ranked search over the user and assistant turns of every tool's local transcripts (the newest 300). */
 export function searchTranscripts(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
   const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: Turn['role']; mtime: Date }> = [];
-  for (const { tool, file, mtime, turns } of transcriptSources(ctx, 300)) {
+  for (const { tool, file, mtime, turns, cwd } of transcriptSources(ctx, 300)) {
+    if (isJobRun(cwd())) continue;
     const weight = recencyWeight((ctx.now().getTime() - mtime.getTime()) / 86_400_000);
     for (const t of turns()) docs.push({ text: t.text, weight, tool, file, line: t.line, role: t.role, mtime });
   }

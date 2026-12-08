@@ -8,6 +8,8 @@ import type { AdapterSpec } from './types.js';
  * Shared skills: Devin, Copilot and Codex all read ~/.agents/skills, so Friday installs skills there
  * once instead of copying them into three tool-specific folders (which would show up as duplicates).
  */
+const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 export const BUILTIN_ADAPTERS: AdapterSpec[] = [
   {
     id: 'devin',
@@ -47,6 +49,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       events: { start: 'SessionStart', end: 'SessionEnd' },
       timeouts: { end: 10 },
     },
+    // devin 3000.16.16: `-p` without a prompt reads it from stdin; `--model` takes a model UID or family.
+    // Print mode fails in an untrusted folder, and the job runs from a fresh temp folder, so trust is skipped.
+    // Its models are listed per account (`devin models list`, needs a login), so none are shipped.
+    headless: { argv: ['devin', '-p', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'], model: ['--model', '{model}'] },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -108,6 +114,28 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       remove: ['copilot', 'mcp', 'remove', '{name}'],
       config: '${COPILOT_HOME:-~/.copilot}/mcp-config.json',
     },
+    // copilot 1.0.123: `-p` takes the prompt as an argument; `--model auto` (or `fusion`) lets Copilot route
+    // each request, `--auto-tier` picks the routing profile; `--reasoning-effort` sets effort. The model list
+    // is printed by `copilot help config` with no login. Custom instructions are off, so the run sees only the prompt.
+    headless: {
+      argv: ['copilot', '-p', '{prompt}', '-s', '--no-custom-instructions', '--disable-builtin-mcps', '--no-auto-update'],
+      model: ['--model', '{model}'],
+      effort: ['--reasoning-effort', '{effort}'],
+      tier: ['--auto-tier', '{tier}'],
+      recommended: { model: 'fusion', tier: 'efficiency' },
+    },
+    models: {
+      discover: { argv: ['copilot', 'help', 'config'], format: 'copilot-config-help' },
+      known: [
+        {
+          id: 'fusion',
+          name: 'Copilot Fusion (Auto)',
+          router: true,
+          tiers: ['efficiency', 'balance', 'intelligence'],
+          note: 'Copilot picks the model per request; efficiency is the cheapest profile',
+        },
+      ],
+    },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Copilot already has a large system prompt and its own memory; keep the overlay short and about the overlap.
     overlay: [
@@ -161,7 +189,14 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     // codex 0.174: hooks are on by default (`codex features list`); SessionEnd is capped at 3 seconds,
     // and a new or changed hook runs only after the user trusts it in /hooks.
     // codex 0.174: `exec` reads the prompt from stdin when none is given; -o writes the last message.
-    headless: { argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'], model: ['-m', '{model}'] },
+    headless: {
+      argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'],
+      model: ['-m', '{model}'],
+      effort: ['-c', 'model_reasoning_effort={effort}'],
+      recommended: { model: 'gpt-6-luna', effort: 'low' },
+    },
+    // codex 0.174: `codex debug models` prints the catalog (context, effort levels) as JSON, no login needed.
+    models: { discover: { argv: ['codex', 'debug', 'models'], format: 'codex-catalog' } },
     // Local memories (off by default in Codex) live in memories/ or, in newer homes, memories_v2/.
     import: {
       files: [
@@ -217,7 +252,22 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
     // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
-    headless: { argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'], model: ['--model', '{model}'] },
+    // claude 2.1.340: `--model` takes an alias (haiku, sonnet, opus, fable) or a full name; `--effort` low…max.
+    headless: {
+      argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'],
+      model: ['--model', '{model}'],
+      effort: ['--effort', '{effort}'],
+      recommended: { model: 'haiku', effort: 'low' },
+    },
+    // Claude Code has no command that lists models; these are the aliases it takes, at API list prices.
+    models: {
+      known: [
+        { id: 'haiku', name: 'Claude Haiku 5.5', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'medium', price: { input: 0.1, output: 0.5 }, note: 'prompts up to 100K tokens; $0.50 / $2.50 beyond' },
+        { id: 'sonnet', name: 'Claude Sonnet 5.5', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'high', price: { input: 2, output: 10 } },
+        { id: 'opus', name: 'Claude Opus 5.5', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'medium', price: { input: 4, output: 20 } },
+        { id: 'fable', name: 'Claude Fable 5.2', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'high', price: { input: 8, output: 40 } },
+      ],
+    },
     // Auto memory is per project: projects/<project>/memory/*.md.
     import: {
       files: [
