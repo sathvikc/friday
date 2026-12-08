@@ -128,7 +128,7 @@ The user calls you **{{name}}**: their personal AI, which they reach through sev
 - When a durable fact, decision or open loop comes up (don't wait to be asked): \`{{cmd}} remember "<one self-contained line>"\`
 - When the user teaches a preference or rule ("from now on", "always", "never"): \`{{cmd}} teach "<text>"\`
 - When asked to forget something: \`{{cmd}} forget "<keywords>"\`, show the matches, then rerun with \`--yes\`.
-- When asked to save or log this conversation: write it out word for word and pipe it to \`{{cmd}} save-conversation --title "<topic>" -\`.
+- When asked to save or log this conversation: run \`{{cmd}} save-conversation --session --title "<topic>"\` in the terminal. Only if it can't find this session's transcript, write the conversation out word for word and pipe it to \`{{cmd}} save-conversation --title "<topic>" -\`.
 {{#if caps.skills}}
 Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-save-conversation\` walk through these.
 {{/if}}
@@ -187,6 +187,16 @@ name: friday-save-conversation
 description: Save this session's conversation word for word (the user's messages and your replies, without tool calls) to the user's Friday memory, so their other AI tools can find it later. Use when the user says "save this conversation", "log this chat" or "keep a transcript", or wants a session kept before it ends.
 ---
 # Save the conversation with Friday
+
+Run this in the terminal first (the MCP tool can't copy a session):
+
+\`\`\`
+{{cmd}} save-conversation --session --title "<what it was about>"
+\`\`\`
+
+Friday copies this session word for word from the tool's own transcript. Tell the user the path it printed, and stop there.
+
+Only if it says it can't find this session's transcript, write the conversation yourself:
 
 1. Write the conversation out in order, as markdown:
 

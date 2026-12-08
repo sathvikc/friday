@@ -543,6 +543,45 @@ test('recall falls back to local transcripts and names the tool and file', async
   assert.ok(lines.join('\n').includes('Also in local transcripts'), '--deep searches both');
 });
 
+test('save-conversation --session copies the calling session from its transcript, every turn in order', async () => {
+  const id = '01a25399-1c3d-73e3-8b0a-99f02f9a4cd7';
+  const { ctx, home, lines, read } = sandbox({ CODEX_THREAD_ID: id, CLAUDE_CODE_SESSION_ID: 'c1' });
+  await cli(ctx, 'init');
+  const put = (rel: string, rows: unknown[]) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  const say = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
+  // A Codex thread continued in a second file, plus another thread that must not be copied.
+  put(`.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-${id}.jsonl`, [{ type: 'session_meta', payload: { id } }, say('user', 'continue'), say('assistant', 'Done  with **step 1**.\n\n```sh\nnpm test\n```')]);
+  put(`.codex/sessions/2026/12/07/rollout-2026-12-07T09-00-00-${id}_01a220f3-488d-7e40-a5b4-fbb262bc363d.jsonl`, [{ type: 'session_meta', payload: { id } }, say('user', 'continue'), say('assistant', 'Step 2 done.')]);
+  put('.codex/sessions/2026/12/07/rollout-2026-12-07T09-00-00-other.jsonl', [say('user', 'someone else')]);
+
+  await cli(ctx, 'save-conversation', '--session', '--from', 'codex', '--title', 'steps');
+  const saved = read('.friday/conversations/2026-12-07/0930-codex-steps.md')!;
+  assert.ok(saved.includes(`- Copied from: ~/.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-${id}.jsonl, ~/.codex/sessions/2026/12/07/`));
+  assert.ok(saved.endsWith('## User\n\ncontinue\n\n## Assistant\n\nDone  with **step 1**.\n\n```sh\nnpm test\n```\n\n## User\n\ncontinue\n\n## Assistant\n\nStep 2 done.\n'), 'verbatim, repeated messages kept, pages in order');
+  assert.ok(!saved.includes('someone else'));
+
+  // Claude Code: the session id names the file; one reply split across lines is one section; subagents are ignored.
+  put('.claude/projects/-w/c1.jsonl', [
+    { type: 'user', message: { role: 'user', content: 'fix it' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Looking.' }] } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash' }] } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Fixed.' }] } },
+  ]);
+  put('.claude/projects/-w/c1/subagents/c1.jsonl', [{ type: 'user', message: { role: 'user', content: 'subagent' } }]);
+  lines.length = 0;
+  await cli(ctx, 'save-conversation', '--session', '--from', 'claude');
+  const claude = read('.friday/conversations/2026-12-07/0930-claude-claude-session.md')!;
+  assert.ok(claude.endsWith('## User\n\nfix it\n\n## Assistant\n\nLooking.\n\nFixed.\n') && !claude.includes('subagent'), claude);
+
+  // No transcript for this session: say so, so the agent writes it out instead.
+  const { ctx: bare } = sandbox();
+  await cli(bare, 'init');
+  await assert.rejects(cli(bare, 'save-conversation', '--session'), /Can't find this session's transcript/);
+});
+
 test('files: lists everything Friday wrote outside ~/.friday', async () => {
   const { ctx, home, lines } = sandbox();
   await cli(ctx, 'init');

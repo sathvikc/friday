@@ -8,7 +8,8 @@ import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
-import { searchTranscripts } from './transcripts.js';
+import { searchTranscripts, sessionConversation } from './transcripts.js';
+import { detectSource } from './source.js';
 import { renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { BASE_TEMPLATE } from './templates.js';
@@ -41,7 +42,7 @@ Memory
   friday teach [--as user|rule|memory] "<text>"
   friday teach --skill <name> --description "<when>" <steps | ->   Create a skill in every tool
   friday recall ... --deep                                 Also search the tools' local transcripts
-  friday save-conversation [--title t] <- | --file f>      Save a verbatim conversation (from an agent)
+  friday save-conversation [--title t] <--session | - | --file f>   Save a conversation verbatim (--session: copy it from this session's transcript)
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
@@ -56,7 +57,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session']);
 
 interface Args {
   cmd: string;
@@ -390,8 +391,22 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     case 'save-conversation': {
       const cfg = loadConfig(ctx);
       const fileArg = str(args, 'file');
-      const body = fileArg ? (readText(path.resolve(ctx.cwd, fileArg)) ?? (() => { throw new FridayError(`No such file: ${fileArg}`); })()) : textArg(args);
-      const file = saveConversation(ctx, body, { title: str(args, 'title'), from: str(args, 'from') });
+      let from = str(args, 'from');
+      let copiedFrom: string[] = [];
+      let body: string;
+      if (args.flags.session) {
+        const s = sessionConversation(ctx, detectSource(ctx, from).tool);
+        if (!s) {
+          throw new FridayError(
+            "Can't find this session's transcript (only Claude Code and Codex sessions can be copied). Write the conversation out word for word and pipe it to `friday save-conversation --title \"<title>\" -` instead.",
+          );
+        }
+        ({ markdown: body, files: copiedFrom } = s);
+        from ??= s.tool;
+      } else {
+        body = fileArg ? (readText(path.resolve(ctx.cwd, fileArg)) ?? (() => { throw new FridayError(`No such file: ${fileArg}`); })()) : textArg(args);
+      }
+      const file = saveConversation(ctx, body, { title: str(args, 'title'), from, copiedFrom: copiedFrom.map((f) => pretty(f, ctx)) });
       afterChange(ctx, cfg, 'friday: save conversation');
       out(`Saved to ${pretty(file, ctx)}`);
       return 0;

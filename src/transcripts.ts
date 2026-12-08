@@ -105,7 +105,8 @@ export function turnFromLine(line: string): Turn | null {
   return { role, text };
 }
 
-export function readTurns(file: string): Array<Turn & { line: number }> {
+/** Turns in order. Search dedupes repeated text; a saved copy keeps every turn (`dedupe: false`). */
+export function readTurns(file: string, opts: { dedupe?: boolean } = {}): Array<Turn & { line: number }> {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -117,12 +118,51 @@ export function readTurns(file: string): Array<Turn & { line: number }> {
   raw.split('\n').forEach((l, i) => {
     const t = turnFromLine(l.trim());
     if (!t) return;
-    const key = `${t.role}\u0000${t.text}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (opts.dedupe !== false) {
+      const key = `${t.role}\u0000${t.text}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
     turns.push({ ...t, line: i + 1 });
   });
   return turns;
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The calling session's own transcript, as markdown in the friday-save-conversation format: every
+ * user and assistant turn in order and word for word, consecutive assistant parts joined. Finds it
+ * through the session id the tool puts in the environment of commands it runs (adapter
+ * `transcripts.session`), trying the tool Friday detected first. Returns null when no tool's session
+ * can be found, so the agent writes the conversation out instead.
+ */
+export function sessionConversation(ctx: Ctx, tool: string): { tool: string; files: string[]; markdown: string } | null {
+  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session && ctx.env[a.transcripts.session.env]);
+  adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
+  for (const a of adapters) {
+    const t = a.transcripts!;
+    const id = ctx.env[t.session!.env]!;
+    const re = new RegExp(t.session!.match.replace('{id}', escapeRe(id)));
+    const exclude = t.exclude ? new RegExp(t.exclude) : null;
+    const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match))
+      .filter((f) => re.test(f) && !exclude?.test(f))
+      .sort();
+    if (!files.length) continue;
+    const parts: string[] = [];
+    let last: Turn['role'] | null = null;
+    for (const f of files) {
+      for (const turn of readTurns(f, { dedupe: false })) {
+        // One reply is often split across lines (text, tool call, text); separate user messages stay separate.
+        if (turn.role === 'assistant' && last === 'assistant') parts.push(`\n${turn.text}\n`);
+        else parts.push(`${parts.length ? '\n' : ''}## ${turn.role === 'user' ? 'User' : 'Assistant'}\n\n${turn.text}\n`);
+        last = turn.role;
+      }
+    }
+    if (!parts.length) continue;
+    return { tool: a.id, files, markdown: parts.join('') };
+  }
+  return null;
 }
 
 function walkFiles(dir: string, match: RegExp, depth = 0, out: string[] = []): string[] {

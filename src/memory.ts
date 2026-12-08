@@ -184,7 +184,7 @@ export function conversationsDir(ctx: Ctx): string {
  * This is the capture path for tools whose transcripts Friday can't read locally (Devin keeps them
  * encrypted in its cloud). Saved under conversations/YYYY-MM-DD/, searchable by recall.
  */
-export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string } = {}): string {
+export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string; copiedFrom?: string[] } = {}): string {
   const text = body.replace(/\r\n/g, '\n').trim();
   if (!text) throw new FridayError('The conversation is empty. Pass it on stdin with "-", or with --file <path>.');
   const now = ctx.now();
@@ -195,7 +195,8 @@ export function saveConversation(ctx: Ctx, body: string, opts: { title?: string;
   const base = path.join(dir, `${timeKey(now).replace(':', '')}-${src.tool}-${slug}`);
   let file = `${base}.md`;
   for (let i = 2; readText(file) !== null; i++) file = `${base}-${i}.md`;
-  const header = `# ${title}\n\n- Saved: ${dayKey(now)} ${timeKey(now)}\n- From: ${formatSource(src)}\n\n`;
+  const copied = opts.copiedFrom?.length ? `- Copied from: ${opts.copiedFrom.join(', ')}\n` : '';
+  const header = `# ${title}\n\n- Saved: ${dayKey(now)} ${timeKey(now)}\n- From: ${formatSource(src)}\n${copied}\n`;
   writeText(ctx, file, `${header}${text}\n`);
   journalAppend(ctx, `${formatSource(src)} saved conversation "${title}": ${path.relative(ctx.fridayHome, file).split(path.sep).join('/')}`);
   return file;

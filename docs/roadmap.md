@@ -15,6 +15,7 @@ One checklist, in the order to build. Each item says why it matters and when it'
   - The `friday-save-conversation` skill runs this first and only writes the conversation by hand when Friday says it can't read the transcript. The skill stays a skill: the "word for word, never summarize" instructions are only needed on that fallback, and a skill is where long instructions belong. The MCP tool stays as transport.
   - Saving still matters for tools that keep transcripts: Claude Code deletes them after 30 days by default (`cleanupPeriodDays`), they're raw, and saving promotes a session into memory every tool can recall.
   - Done when: the skill produces a byte-exact copy in Claude Code, Codex and Copilot with no model-written text, and falls back cleanly in Devin Desktop.
+  - Status: done for Claude Code (`CLAUDE_CODE_SESSION_ID`) and Codex (`CODEX_THREAD_ID`, continuation files included), verified from inside real sessions of both. Copilot needs its session id or a cwd match against `workspace.yaml`, checked in a real Copilot CLI session; Devin CLI comes with R2.
 
 - [ ] **R2. Read Devin CLI sessions locally.**
   Devin CLI 3000.16 keeps sessions in plain SQLite: `~/.local/share/devin/cli/sessions.db` with tables `sessions` (id, working_directory, model, title, main_chain_id, …), `message_nodes` (session_id, node_id, parent_node_id, `chat_message` TEXT) and `prompt_history` (content, session_id).
