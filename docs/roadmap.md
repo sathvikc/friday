@@ -2,6 +2,8 @@
 
 One checklist, in the order to build. Each item says why it matters and when it's done. Tick it, add the decision to `docs/decisions.md` and the verified facts to `docs/harnesses.md`. IDs are stable, so commits and issues can reference them (`R3`).
 
+**Order now:** R18 and R12 (make Friday visible and prove agents use it), R9 (reflect), R11 (background job), R8 (import), then the rest. A strict review scored Friday 4/10 as "one personal AI": it stores well but doesn't yet distill, act on its own, or show that it's working.
+
 **The principle behind the order:** capture should be exact and passive, retrieval should be cheap and scoped, and the agent should do as little bookkeeping as possible. Anything Friday can do deterministically from files on disk, it does itself, not through a model.
 
 ## Now: make capture exact
@@ -44,21 +46,28 @@ One checklist, in the order to build. Each item says why it matters and when it'
 
 ## Next: make capture passive (hooks)
 
-- [ ] **R4. Session-end capture hook.** Claude Code, Copilot, Codex and Devin all have `Stop`/`SessionEnd` hooks, and Claude-style hook input carries `transcript_path` and `session_id`. The hook runs `friday capture`, which journals a one-line pointer to the session (tool, project, title, path) and saves the session if the user opted in (`capture: "pointer" | "full"` in `friday.json`). No model involved. Codex needs a one-time `/hooks` trust; tell the user.
-- [ ] **R5. Pre-compaction capture.** `PreCompact` (Claude, Copilot, Codex) and `PostCompaction` (Devin) fire right before context is lost. Save the verbatim conversation then, so the "earlier messages not available verbatim" gap never happens in tools with hooks.
+- [x] **R4. Session-end capture hook.** Claude Code, Copilot, Codex and Devin all have `Stop`/`SessionEnd` hooks, and Claude-style hook input carries `transcript_path` and `session_id`. The hook runs `friday capture`, which journals a one-line pointer to the session (tool, project, title, path) and saves the session if the user opted in (`capture: "pointer" | "full"` in `friday.json`). No model involved. Codex needs a one-time `/hooks` trust; tell the user.
+  - Status: shipped as `friday hook end` (no separate `capture` command), installed into all four tools. Verified live in Claude Code 2.1.339 and Codex 0.174. Copilot and Devin wait on R3: they need a login.
+- [x] **R5. Pre-compaction capture.** `PreCompact` (Claude, Copilot, Codex) and `PostCompaction` (Devin) fire right before context is lost. Save the verbatim conversation then, so the "earlier messages not available verbatim" gap never happens in tools with hooks.
+  - Status: `friday hook compact` in Claude Code, Codex and Copilot, with `capture: "full"`. Devin only has `PostCompaction`, after the context is gone; its SQLite store keeps the full session anyway, so its end hook covers it.
 - [ ] **R6. Session-start context, scoped to the project.** Instructions are global, so they can't know the repo. A `SessionStart` hook can: inject `inbox/agent.md` handoffs and the notes tagged with the current project (`[tool · <project>]`) via `additionalContext`. Then the global block can shrink to identity, soul and rules, saving tokens in every session.
+  - Status: project notes ship (`friday hook start`, Claude Code, Codex, Devin; Copilot can't add context at session start). Left: `inbox/agent.md` handoffs (with R11), and shrinking the global block once R12 can measure that nothing is lost.
 - [ ] **R7. Permission allowlisting.** Pre-approve `friday` (the command and the MCP tools) in each tool's own permission settings so memory calls never prompt: Claude `permissions.allow` (`Bash(friday:*)`, `mcp__friday__*`), Devin `permissions.allow` (`Exec(friday)`), Copilot and Codex equivalents. A managed entry each, removed on uninstall, listed by `friday files`, covered by backups. This doesn't lift sandboxes (R3 decides whether the Codex writable root stays).
 
 ## Then: make memory better over time
 
-- [ ] **R8. Import what each tool already learned.** Claude Code auto memory (`~/.claude/projects/*/memory/*.md`), Copilot memory, Codex memories, Devin knowledge (where readable), plus `--from openclaw|hermes`. Imports go to a review file and the user picks what to keep. This is the fastest way to make Friday useful on day one.
-- [ ] **R9. `friday reflect`.** It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
+- [x] **R8. Import what each tool already learned.** Claude Code auto memory (`~/.claude/projects/*/memory/*.md`), Copilot memory, Codex memories, Devin knowledge (where readable), plus `--from openclaw|hermes`. Imports go to a review file and the user picks what to keep. This is the fastest way to make Friday useful on day one.
+  - Status: `friday import` and the question at install copy instructions and local memory into `imports/<tool>/`; the job reads 90 days of sessions by default, or any number, or all. Copilot Memory and Devin Knowledge are cloud-only. `--from openclaw|hermes` is left.
+- [ ] **R9. `friday reflect`.**
+  - Status: per-session distillation ships in the job (journal notes, open work, USER/RULES proposals, `friday review`). Left: proposals for MEMORY and topics, contradiction checks, and flagging notes never recalled. It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
 - [ ] **R10. Better recall.**
+  - Status: BM25 ranking with stemming, synonyms, prefix matches and recency is done, for memory and transcripts. The `~/.friday/sessions/` archive is searched with the same ranking. Left: `--project` and `--tool` filters, an output cap.
   - Weight recent entries, give a bonus for exact phrases, filter by `--project` and `--tool`.
   - ~~Cache extracted transcript turns by file mtime~~: done as the `~/.friday/sessions/` archive (`friday archive`), refreshed incrementally before each `recall`.
   - Cap output characters for agents.
-  - Maybe a tiny BM25, still zero dependencies.
-- [ ] **R11. Background daemon** (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
+  - ~~Maybe a tiny BM25, still zero dependencies~~: done.
+- [ ] **R11. Background daemon**
+  - Status: the scheduled job ships (launchd, systemd/cron, Task Scheduler) and distills finished sessions: a model-free survey, live sessions first, the backlog by project activity and recency, batches per project, per-run and daily call caps, runners (tool and model) tried in order, backfill of any number of days or all. Left: a consolidation pass that turns a project's notes into a short brief, the daily digest in `inbox/user.md`, HEARTBEAT.md, and verifying the schedulers on real macOS and Windows machines. (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
 
 ## Later: polish and reach
 
@@ -74,4 +83,4 @@ One checklist, in the order to build. Each item says why it matters and when it'
 - [ ] **R14. Upgrades.** Stamp the Friday version in rendered blocks. `doctor` flags renders from an older version. `friday upgrade` = backup, update, sync.
 - [ ] **R15. Several machines.** Optional: push `~/.friday` (already a git repo) to a private remote of the user's choosing. Off by default, since personal memory leaving a work laptop is a policy question for the user.
 - [ ] **R16. Windows process-tree detection.** Source detection on Windows uses env markers only. Add a cheap ancestor lookup (one PowerShell CIM query, cached per process) if env markers prove too coarse.
-- [ ] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim, and nothing is redacted, by decision.
+- [x] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim, and nothing is redacted, by decision.

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './context.js';
 import { DEFAULT_CONFIG, configPath, saveConfig } from './config.js';
@@ -8,6 +9,20 @@ import { HOME_FILES, SKILLS } from './templates.js';
 export interface InitResult {
   created: string[];
   git: boolean;
+}
+
+/**
+ * Keep ~/.friday readable by its owner only: it holds verbatim conversations. macOS and Linux get
+ * 0700 on the folder (files inside inherit nothing, but a closed folder can't be traversed). On
+ * Windows the user profile is already private to the user, so nothing is changed there.
+ */
+export function protectHome(ctx: Ctx): void {
+  if (ctx.dryRun || ctx.platform === 'win32') return;
+  try {
+    if ((fs.statSync(ctx.fridayHome).mode & 0o777) !== 0o700) fs.chmodSync(ctx.fridayHome, 0o700);
+  } catch {
+    /* not created yet, or not ours to change */
+  }
 }
 
 /** Create ~/.friday. Safe to re-run: only missing files are created, nothing is overwritten. */
@@ -25,6 +40,7 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
   }
   for (const [name, body] of Object.entries(SKILLS)) put(`skills/${name}/SKILL.md`, body);
   for (const dir of ['journal', 'backups', 'instructions/harness']) ensureDir(ctx, path.join(ctx.fridayHome, dir));
+  protectHome(ctx);
   if (!exists(configPath(ctx))) {
     saveConfig(ctx, DEFAULT_CONFIG);
     created.push('friday.json');

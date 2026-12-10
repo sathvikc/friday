@@ -68,6 +68,7 @@ export const HOME_FILES: Record<string, string> = {
 
   '.gitignore': `backups/
 sessions/
+.cache/
 .pending-sync
 *.friday-tmp-*
 `,

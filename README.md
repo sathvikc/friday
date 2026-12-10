@@ -21,11 +21,13 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   IDENTITY.md  SOUL.md        who your AI is (name, vibe, personality); hand-written
   USER.md  RULES.md           who you are, how it should work (`friday teach` appends)
   MEMORY.md                   curated long-term facts (small on purpose, capped)
-  HEARTBEAT.md                checklist for the background daemon (coming)
+  HEARTBEAT.md                checklist for the background job (not read yet)
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
-  inbox/agent.md, user.md     handoffs between sessions, digests (coming)
+  inbox/agent.md              open work the background job found; the next session in that project starts with it
+  inbox/user.md               what the background job proposes for USER and RULES (`friday review`)
+  imports/<tool>/             copies of what each tool already knew (`friday import`)
   skills/<name>/SKILL.md      shared skills, installed into every tool
   instructions/base.md        the template every tool receives (edit it)
   instructions/harness/*.md   per-tool additions (devin.md, copilot.md, ...)
@@ -70,6 +72,24 @@ Agents never say who they are. Friday works out which tool ran the command (proc
 
 Every change re-renders every installed tool immediately, so something taught in Copilot is known in Devin's next session.
 
+**Session hooks** (on by default, `"hooks": false` in `friday.json` turns them off). At session start, Claude Code, Codex and Devin get the notes from earlier sessions in the current project, which global instructions can't carry. At session end, and before Claude Code, Codex or Copilot compact the context, Friday captures the session: by default the whole conversation verbatim into `conversations/` (`"capture": "full"`), kept by Friday whatever the tool later deletes; or one journal line pointing at the transcript (`"pointer"`); or nothing (`"off"`). `~/.friday` is readable only by you. Codex runs new hooks only once you approve them in `/hooks`.
+
+**Import and the background job.** After you pick tools, `friday install` asks whether to import what they already know. Friday copies your own global instructions from each tool (never its own block) and their local memory: Claude Code's auto memory, Codex memories, Devin rules. The copies go into `~/.friday/imports/`, where `recall` finds them at once. Saying yes also asks how far back the background job should read your sessions: 90 days by default, any number, or `all` (`--backfill <days|all>` answers it up front); saying no starts it from now. The job runs every 15 minutes through your OS scheduler (launchd, a systemd user timer or cron, Task Scheduler) and distills finished sessions with a tool you already have, run headless: no API key, nothing saved as a session. It plans before it spends: it reads every transcript once without a model, skips sessions you barely typed in, distills new sessions first, then works the backlog by your busiest projects, newest first, and sends several sessions of one project in a single call. Calls are capped per run and per day (3 and 40), so a long history fills in over days instead of using up your quota. Notes land in the journal, open work in `inbox/agent.md`, and facts about you and stated preferences wait in `inbox/user.md` until you keep them with `friday review`. `friday job` shows the plan: which projects are next, how much is left and how many calls today used.
+
+Install asks who does background work. By default every installed tool is tried in order, each with its cheapest capable setting: Copilot Fusion on the efficiency profile (Copilot routes each request itself), Codex `gpt-6-luna` at low effort, Claude Code `haiku` at low effort. A quota or login failure, or an answer that isn't usable, falls through to the next. `friday models` lists what each tool takes: context window, effort levels, routing tiers and, where known, price per million tokens. It reads Codex's and Copilot's own model lists, so new models show up without a Friday update. Pick with `friday job use copilot/fusion/efficiency claude/haiku/low`, or in `friday.json`, where `models` also takes prices from your own contract:
+
+```json
+"job": {
+  "runners": [{ "tool": "copilot", "model": "fusion", "tier": "efficiency" }, { "tool": "claude", "model": "haiku", "effort": "low" }],
+  "backfillDays": 90,
+  "callsPerRun": 3,
+  "callsPerDay": 40
+},
+"models": { "codex": [{ "id": "gpt-6-luna", "price": { "input": 0.2, "output": 1.6 } }] }
+```
+
+`recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
+
 ## Commands
 
 | | |
@@ -88,6 +108,12 @@ Every change re-renders every installed tool immediately, so something taught in
 | `friday save-conversation [--title T] <--session \| - \| --file F>` | Save a verbatim conversation (agents run this via the skill). `--session` copies the calling Claude Code, Codex or Copilot CLI session from its transcript. |
 | `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
 | `friday mcp` | The MCP server (stdio). Tools start it; you don't. `install --no-mcp` skips registering it. |
+| `friday hook <start\|end\|compact> --tool <id>` | The session hook. Tools run it; you don't. |
+| `friday import [tool...]` | Copy what the tools already know into `~/.friday/imports/` (install asks; this refreshes). |
+| `friday job [status\|run\|on\|off]` | The background job that distills finished sessions. |
+| `friday job use <tool>[/model[/effort\|tier]] ...` | Who does background work, tried in order. |
+| `friday models [tool...] [--refresh] [--json]` | Models each tool takes: context, effort levels, routing tiers, price. |
+| `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
@@ -118,6 +144,8 @@ Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped 
 1. ✅ Core: home layout, renderer, adapters (Devin, Copilot, Codex, Claude Code), remember / recall / teach / forget, doctor, dry-run, git history, install picker, per-tool wording
 2. ✅ Install backups (`friday backup`), source auto-detection, Codex sandbox access, transcript fallback for `recall`, `friday-save-conversation`, `friday files`
 3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
+4. ✅ Session hooks: project notes at start, capture at end and before compaction; BM25 recall
+5. ✅ Import at install, background job that distills sessions into memory, `friday review`
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 

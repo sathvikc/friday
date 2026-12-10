@@ -7,7 +7,7 @@ import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
-import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill, terms } from './memory.js';
+import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { detectSource } from './source.js';
@@ -22,13 +22,21 @@ import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
+import { type ImportReport, importFrom } from './import.js';
+import { describeJob, type JobRunner, jobRunners, proposals, review, runJob } from './job.js';
+import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
+import { installSchedule, removeSchedule } from './schedule.js';
+import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
+import type { HookEvent } from './adapters/types.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
 Setup
   friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
   friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found;
-                                       --no-mcp skips registering the MCP server)
+                                       --no-mcp skips registering the MCP server;
+                                       --import / --no-import answers the import question;
+                                       --backfill <days|all> how far back the job reads sessions)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
@@ -49,6 +57,12 @@ Memory
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
+  friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
+  friday import [tool...]                                 Copy what the tools already know into ~/.friday/imports
+  friday job [status | run | on | off]                    Background job: distills finished sessions into memory
+  friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
+  friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
+  friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -59,7 +73,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session']);
+const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
 
 interface Args {
   cmd: string;
@@ -125,6 +139,79 @@ function version(): string {
   } catch {
     return 'unknown';
   }
+}
+
+const BACKFILL_DAYS = 90;
+
+/** `--backfill` or an answer to the backfill question: a number of days or "all". */
+function parseBackfill(v: string | undefined, fallback: number | 'all'): number | 'all' {
+  const t = (v ?? '').trim().toLowerCase();
+  if (!t) return fallback;
+  if (t === 'all' || t === 'unlimited' || t === 'forever') return 'all';
+  const n = Number(t);
+  if (!Number.isInteger(n) || n < 0) throw new FridayError(`Backfill is a number of days or "all", not "${v}".`);
+  return n;
+}
+
+function describeImport(ctx: Ctx, out: (l: string) => void, r: ImportReport): void {
+  const fresh = r.files.filter((f) => f.status !== 'same');
+  out(`Import from ${r.tool}: ${r.files.length ? `${r.files.length} file(s)${fresh.length < r.files.length ? `, ${fresh.length} changed` : ''}` : 'nothing found'}`);
+  for (const f of fresh) out(`  ${f.status === 'new' ? 'copied ' : 'updated'}  ${pretty(f.source, ctx)}`);
+  for (const f of r.removed) out(`  removed  ${pretty(f, ctx)} (its source is gone)`);
+}
+
+/**
+ * `tool[/model[/setting]]` as a runner; the setting is a routing tier when the model is a router, else
+ * an effort level. A number picks from `offered` (the install question).
+ */
+function parseRunner(ctx: Ctx, cfg: Config, spec: string, offered: JobRunner[] = []): JobRunner {
+  const t = spec.trim();
+  if (/^\d+$/.test(t)) {
+    const r = offered[Number(t) - 1];
+    if (!r) throw new FridayError(`${t} isn't one of the options.`);
+    return r;
+  }
+  const [tool, model, setting] = t.split('/');
+  const adapter = getAdapter(ctx, tool!);
+  if (!adapter.headless) throw new FridayError(`${adapter.name} can't run headless, so it can't do background work.`);
+  const r: JobRunner = { tool: adapter.id, ...(model ? { model } : {}) };
+  if (setting) {
+    const m = modelsFor(ctx, cfg, adapter).find((x) => x.id === model);
+    if (m?.router || m?.tiers?.includes(setting)) r.tier = setting;
+    else r.effort = setting;
+  }
+  return r;
+}
+
+/** Set job.runners, warning (not failing) when the catalog says a setting doesn't fit: catalogs lag. */
+function useRunners(ctx: Ctx, cfg: Config, out: (l: string) => void, runners: JobRunner[]): void {
+  for (const r of runners) {
+    const problem = checkRunner(modelsFor(ctx, cfg, getAdapter(ctx, r.tool)), r);
+    if (problem) out(`Note: ${problem}.`);
+  }
+  cfg.job.runners = runners;
+  if (!ctx.dryRun) saveConfig(ctx, cfg);
+}
+
+/** Install or remove the scheduled background job to match friday.json. `backfill` sets how far back it reads. */
+function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: number | 'all'): void {
+  const runners = jobRunners(ctx, cfg);
+  if (!cfg.job.enabled || !runners.length) {
+    for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
+    if (cfg.job.enabled && cfg.harnesses.length) out('Background job: off, no installed tool can run headless (Claude Code or Codex).');
+    return;
+  }
+  if (!cfg.job.liveFrom) {
+    cfg.job.liveFrom = ctx.now().toISOString();
+    cfg.job.backfillDays = backfill ?? 0;
+  } else if (backfill !== undefined) cfg.job.backfillDays = backfill;
+  cfg.job.path = ctx.env.PATH ?? cfg.job.path;
+  if (!ctx.dryRun) saveConfig(ctx, cfg);
+  const r = installSchedule(ctx, cfg);
+  const back = cfg.job.backfillDays === 'all' ? ', reading all past sessions' : cfg.job.backfillDays ? `, reading the last ${cfg.job.backfillDays} days` : '';
+  const what = `every ${cfg.job.every} min with ${runners.map((x) => describeRunner(x, x.adapter.name)).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`;
+  if (r.status === 'active') out(`Background job: on, ${what}. \`friday job\` shows progress, \`friday review\` what it proposes.`);
+  else out(`Background job: set up (${what}), but not scheduled. Run:\n  ${r.manual ?? 'friday job run'}`);
 }
 
 /** After any memory change: re-render every tool so the next session anywhere sees it. */
@@ -231,7 +318,130 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         }
       });
       if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this install).`);
+
+      // Import what the chosen tools already know, and let the job learn from their past sessions.
+      const withImport = args.flags['no-import']
+        ? false
+        : args.flags.import || args.flags.yes
+          ? true
+          : ctx.interactive
+            ? !/^n/i.test(
+                (await ctx.prompt(`\nImport what ${adapters.map((a) => a.name).join(', ')} already know, and learn from your past sessions? [Y/n] `)).trim(),
+              )
+            : false;
+      if (withImport) for (const a of adapters) describeImport(ctx, out, importFrom(ctx, a));
+      // How far back the job reads: --backfill, else asked when importing (people who keep every
+      // transcript may want all of it), else only sessions from now on.
+      let backfill: number | 'all' | undefined = str(args, 'backfill') !== undefined ? parseBackfill(str(args, 'backfill'), BACKFILL_DAYS) : undefined;
+      if (backfill === undefined && withImport) {
+        backfill = ctx.interactive && !args.flags.yes ? parseBackfill(await ctx.prompt(`How many days back should it read? (a number, or "all") [${BACKFILL_DAYS}] `), BACKFILL_DAYS) : BACKFILL_DAYS;
+      }
+      // Who does background work. Enter keeps the recommended order (the cheapest capable setting of
+      // each tool); numbers reorder or drop, `tool/model/effort` picks anything `friday models` lists.
+      if (ctx.interactive && !args.flags.yes && !cfg.job.runners.length && cfg.job.enabled) {
+        const offered = jobRunners(ctx, cfg);
+        if (offered.length) {
+          out('\nBackground work runs on the first of these that works:');
+          offered.forEach((r, i) => out(`  ${i + 1}. ${describeRunner(r, r.adapter.name)}`));
+          const answer = (await ctx.prompt('Enter keeps this; or type numbers or tool/model/effort, comma-separated (`friday models` lists options): ')).trim();
+          if (answer) {
+            const plain = offered.map(({ adapter: _a, ...r }) => r);
+            useRunners(ctx, cfg, out, answer.split(',').filter((x) => x.trim()).map((x) => parseRunner(ctx, cfg, x, plain)));
+          }
+        }
+      }
+      setupJob(ctx, cfg, out, backfill);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: install ${adapters.map((a) => a.id).join(', ')}`);
+      return 0;
+    }
+
+    case 'import': {
+      const cfg = loadConfig(ctx);
+      const ids = args.pos.length ? args.pos : cfg.harnesses;
+      if (!ids.length) throw new FridayError('Name a tool, or install Friday into one first.');
+      for (const id of ids) describeImport(ctx, out, importFrom(ctx, getAdapter(ctx, id)));
+      if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: import ${ids.join(', ')}`);
+      return 0;
+    }
+
+    case 'job': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'status';
+      if (sub === 'run') {
+        const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
+        out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
+        return s.lastError ? 1 : 0;
+      }
+      if (sub === 'on' || sub === 'off') {
+        cfg.job.enabled = sub === 'on';
+        saveConfig(ctx, cfg);
+        setupJob(ctx, cfg, out);
+        return 0;
+      }
+      if (sub === 'status') {
+        for (const l of describeJob(ctx, cfg)) out(l);
+        return 0;
+      }
+      if (sub === 'use') {
+        const specs = args.pos.slice(1).flatMap((x) => x.split(',')).filter((x) => x.trim());
+        useRunners(ctx, cfg, out, specs.map((x) => parseRunner(ctx, cfg, x)));
+        out(cfg.job.runners.length ? `Background work: ${cfg.job.runners.map((r) => describeRunner(r, getAdapter(ctx, r.tool).name)).join(', then ')}.` : 'Background work: each installed tool, with its recommended setting.');
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: job runners');
+        return 0;
+      }
+      throw new FridayError('friday job [status | run [--limit n] | on | off | use <tool>[/model[/effort|tier]] ...]');
+    }
+
+    case 'models': {
+      const cfg = loadConfig(ctx);
+      const ids = args.pos.length ? args.pos : loadAdapters(ctx).filter((a) => a.headless && (cfg.harnesses.includes(a.id) || detectAdapter(ctx, a).detected)).map((a) => a.id);
+      const all = ids.map((id) => {
+        const adapter = getAdapter(ctx, id);
+        return { adapter, models: modelsFor(ctx, cfg, adapter, { refresh: !!args.flags.refresh }) };
+      });
+      if (args.flags.json) {
+        out(JSON.stringify(Object.fromEntries(all.map((x) => [x.adapter.id, x.models])), null, 2));
+        return 0;
+      }
+      for (const { adapter, models } of all) {
+        const rec = adapter.headless?.recommended;
+        out(`${adapter.name}${rec ? `: recommended for background work ${describeRunner({ tool: adapter.id, ...rec }, '').trim()}` : ''}`);
+        out(models.length ? `  ${'model'.padEnd(22)} ${'context'.padEnd(7)} ${'effort / tiers'.padEnd(34)} ${'$/M in/out'.padEnd(12)} about` : '  (no list: the tool picks its default model; set one in friday.json `models`)');
+        for (const l of modelRows(models)) out(l);
+        out('');
+      }
+      out('Use one: `friday job use copilot/fusion/efficiency claude/haiku/low`. Add prices or private models under `models` in friday.json.');
+      return 0;
+    }
+
+    case 'review': {
+      const cfg = loadConfig(ctx);
+      const all = proposals(ctx);
+      if (!all.length) {
+        out('Nothing to review.');
+        return 0;
+      }
+      const nums = (v: string | undefined) => (v === 'all' ? all.map((_p, i) => i + 1) : (v ?? '').split(',').map(Number).filter((n) => n > 0));
+      let accept = nums(str(args, 'accept'));
+      let reject = nums(str(args, 'reject'));
+      if (!accept.length && !reject.length) {
+        all.forEach((p, i) => out(`${i + 1}. ${p.kind === 'rules' ? 'rule' : 'user'}: ${p.text}  (from ${p.from})`));
+        if (!ctx.interactive) {
+          out('\nAccept or reject with --accept 1,2 / --reject 3 (or "all").');
+          return 0;
+        }
+        for (const [i, p] of all.entries()) {
+          const a = (await ctx.prompt(`Keep "${p.text}" in ${p.kind === 'rules' ? 'RULES' : 'USER'}.md? [y/n/s=skip/q] `)).trim().toLowerCase();
+          if (a === 'q') break;
+          if (a === 'y') accept.push(i + 1);
+          else if (a === 'n') reject.push(i + 1);
+        }
+      }
+      accept = accept.filter((n) => !reject.includes(n));
+      const r = review(ctx, cfg, accept, reject);
+      if (r.accepted.length) afterChange(ctx, cfg, `friday: review (${r.accepted.length} kept)`);
+      else if (cfg.git) gitCommit(ctx, 'friday: review');
+      out(`Kept ${r.accepted.length}, dropped ${r.rejected.length}.`);
       return 0;
     }
 
@@ -251,6 +461,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
           if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
         }
       });
+      if (!cfg.harnesses.length) for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
       if (backup) out(`Backup ${backup} (\`friday backup restore\` puts it back).`);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: uninstall ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
@@ -356,15 +567,15 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       // Fallback: past sessions of every tool (Claude Code, Codex, Copilot, Devin CLI), from the archive
       // in ~/.friday/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
-      const full = hits.some((h) => h.score >= terms(query).length);
+      const full = hits.some((h) => h.matched >= h.total);
       if (!full || args.flags.deep) {
         let th;
         try {
           archiveSessions(ctx);
-          th = searchArchive(ctx, terms(query), Math.min(limit, 10));
+          th = searchArchive(ctx, query, Math.min(limit, 10));
         } catch (e) {
           if (!isWriteDenied(e)) throw e;
-          th = searchTranscripts(ctx, terms(query), Math.min(limit, 10));
+          th = searchTranscripts(ctx, query, Math.min(limit, 10));
         }
         if (th.length) out(hits.length ? '\nAlso in past sessions:' : "Not in Friday's memory. Found in past sessions:");
         for (const h of th) {
@@ -503,6 +714,28 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       // Started by the tools themselves (registered at install). Speaks MCP on stdin/stdout.
       loadConfig(ctx);
       await serve({ ...ctx, out: (l) => process.stderr.write(l + '\n') }, run, version());
+      return 0;
+    }
+
+    case 'hook': {
+      // Run by the tools at session start, end and compaction, with the event as JSON on stdin.
+      // Never fails the session: errors go to ~/.friday/.cache/hooks.log and the exit code is always 0.
+      try {
+        const event = args.pos[0] as HookEvent;
+        if (!HOOK_EVENTS.includes(event)) throw new FridayError(`friday hook: unknown event "${args.pos[0] ?? ''}"`);
+        if (!fs.existsSync(path.join(ctx.fridayHome, 'friday.json'))) return 0;
+        const raw = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+        let input: HookInput = {};
+        try {
+          input = raw.trim() ? (JSON.parse(raw) as HookInput) : {};
+        } catch {
+          /* not JSON: run with what the environment says */
+        }
+        const printed = runHook(ctx, loadConfig(ctx), event, str(args, 'tool') ?? 'cli', input);
+        if (printed) process.stdout.write(`${printed}\n`);
+      } catch (e) {
+        logHookError(ctx, e);
+      }
       return 0;
     }
 

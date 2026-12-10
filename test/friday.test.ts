@@ -12,6 +12,11 @@ import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
 import { turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
+import { rank, stem } from '../src/search.js';
+import { runHook } from '../src/hooks.js';
+import { loadConfig, saveConfig } from '../src/config.js';
+import { batches, distillPrompt, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
+import { parseCatalog } from '../src/models.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -246,6 +251,44 @@ test('remember → journal + recent notes in every tool; recall finds it; forget
   assert.ok(!read('.codex/AGENTS.md')!.includes('Postgres 17'), 'tools re-synced');
 });
 
+test('search: stems word forms, expands abbreviations, ranks by coverage then BM25', () => {
+  assert.equal(stem('deploying'), stem('deployment'));
+  assert.equal(stem('configured'), stem('configure'));
+  assert.equal(stem('policies'), 'policy');
+  assert.equal(stem('installed'), 'install');
+  const docs = [
+    { text: 'ledger ledger ledger notes' },
+    { text: 'Ledger API keeps a 50 connection pool' },
+    { text: 'Payments deployment runs on k8s' },
+    { text: 'The db is Postgres 16' },
+  ];
+  assert.deepEqual(rank(docs, 'ledger pool').map((r) => r.index), [1, 0], 'both terms beat one term repeated');
+  assert.deepEqual(rank(docs, 'deploying payments').map((r) => r.index), [2]);
+  assert.deepEqual(rank(docs, 'kubernetes').map((r) => r.index), [2], 'synonym');
+  assert.deepEqual(rank(docs, 'database').map((r) => r.index), [3], 'synonym');
+  assert.deepEqual(rank(docs, 'conn').map((r) => r.index), [1], 'prefix');
+  assert.deepEqual(rank(docs, 'conn', { exact: true }), [], 'exact mode: no prefixes');
+  assert.deepEqual(rank(docs, 'kubernetes', { exact: true }), [], 'exact mode: no synonyms');
+  assert.deepEqual(rank([{ text: 'pool A', weight: 1 }, { text: 'pool B', weight: 1.3 }], 'pool').map((r) => r.index), [1, 0], 'weight breaks ties');
+});
+
+test('recall: newer journal entries outrank older ones; forget only deletes exact matches', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-06-01.md'), '# 2026-06-01\n\n- 10:00 [cli] ledger pool was 20\n');
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-06.md'), '# 2026-12-06\n\n- 10:00 [cli] ledger pool is now 50\n');
+  const found: string[] = [];
+  await run(['recall', 'ledger', 'pools'], { ...ctx, out: (l) => found.push(l) });
+  assert.ok(found[0]!.includes('now 50'), found.join('\n'));
+  assert.ok(found[1]!.includes('was 20'));
+
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-05.md'), '# 2026-12-05\n\n- 10:00 [cli] k8s cluster upgraded\n');
+  await cli(ctx, 'forget', 'kubernetes', '--yes');
+  assert.ok(read('.friday/journal/2026-12-05.md')!.includes('k8s cluster'), 'synonyms never delete');
+  await cli(ctx, 'forget', 'clusters', '--yes');
+  assert.ok(!read('.friday/journal/2026-12-05.md')!.includes('k8s cluster'), 'stems do');
+});
+
 test('custom adapters from ~/.friday/adapters/*.json', async () => {
   const { ctx, read, home } = sandbox();
   await cli(ctx, 'init');
@@ -305,7 +348,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
   const { ctx, home, read } = sandbox();
   fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   await cli(ctx, 'init');
-  const answers = ['', '1, copilot', 'q'];
+  const answers = ['', 'n', '', '1, copilot', 'y', '', '', 'q'];
   const shown: string[] = [];
   const ictx = { ...ctx, interactive: true, out: (l: string) => shown.push(l), prompt: async () => answers.shift()! };
 
@@ -315,6 +358,7 @@ test('install picker: Enter takes found tools, numbers and names work, q cancels
 
   await run(['install'], ictx);
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
+  assert.ok(shown.some((l) => l.startsWith('Import from devin')), 'answering y imports');
 
   await run(['install'], ictx);
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, ['devin', 'copilot', 'codex']);
@@ -326,9 +370,17 @@ test('windows paths: Devin under %APPDATA%, others under the user profile', asyn
   const appdata = path.join(home, 'AppData', 'Roaming');
   const wctx = { ...ctx, platform: 'win32' as NodeJS.Platform, env: { PATH: '', APPDATA: appdata } };
   await cli(wctx, 'init');
-  await cli(wctx, 'install', 'devin', 'codex');
+  await cli(wctx, 'install', 'devin', 'codex', 'copilot');
   assert.ok(hasBlock(fs.readFileSync(path.join(appdata, 'devin', 'AGENTS.md'), 'utf8')));
   assert.ok(hasBlock(fs.readFileSync(path.join(home, '.codex', 'AGENTS.md'), 'utf8')));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(appdata, 'devin', 'config.json'), 'utf8')).hooks.SessionStart);
+  assert.ok(fs.existsSync(path.join(home, '.codex', 'hooks.json')));
+  const copilot = JSON.parse(fs.readFileSync(path.join(home, '.copilot', 'hooks', 'friday.json'), 'utf8'));
+  assert.match(copilot.hooks.sessionEnd[0].powershell, /^& /, 'PowerShell needs the call operator to run a quoted path');
+  fs.appendFileSync(path.join(appdata, 'devin', 'AGENTS.md'), '\n- Answer in British English\n');
+  await cli(wctx, 'import', 'devin');
+  const [copy] = fs.readdirSync(path.join(home, '.friday', 'imports', 'devin'));
+  assert.ok(fs.readFileSync(path.join(home, '.friday', 'imports', 'devin', copy!), 'utf8').includes('British English'));
 });
 
 test('template: built in by default, --eject gives the user a copy that wins', async () => {
@@ -601,6 +653,31 @@ test('save-conversation --session copies the calling session from its transcript
   await assert.rejects(cli(bare, 'save-conversation', '--session'), /Can't find this session's transcript/);
 });
 
+test('archive: ranked like memory (word forms match), and the background job\'s own sessions stay out', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, rows: unknown[]) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  put('.claude/projects/-w/a.jsonl', [
+    { type: 'user', cwd: '/w', message: { role: 'user', content: 'how do we handle deployments of the ledger?' } },
+  ]);
+  // A session the job ran headless (Copilot and Devin save these) from its friday-job-* folder.
+  put('.copilot/session-state/j1/events.jsonl', [
+    { type: 'session.start', data: { context: { cwd: '/tmp/friday-job-abc' } } },
+    { type: 'user.message', data: { content: 'distill: deploying the ledger service' } },
+  ]);
+  fs.writeFileSync(path.join(home, '.copilot/session-state/j1/workspace.yaml'), 'cwd: /tmp/friday-job-abc\n');
+
+  await cli(ctx, 'recall', 'deploying ledger');
+  const text = lines.join('\n');
+  assert.ok(text.includes('deployments of the ledger'), 'stems match in the archive too');
+  assert.ok(text.includes('~/.friday/sessions/claude/'));
+  assert.ok(!text.includes('distill:'), "the job's sessions are not the user's");
+  assert.equal(fs.existsSync(path.join(home, '.friday/sessions/copilot')), false);
+});
+
 test('recall reads Devin CLI sessions from its SQLite store, active branch only', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { ctx, home, lines } = sandbox();
@@ -832,4 +909,426 @@ test('mcp registration: through each tool\'s CLI, once, removed on uninstall', {
   await cli(c, 'uninstall', 'codex');
   assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp remove friday$/m);
   assert.deepEqual(Object.keys(JSON.parse(read('.friday/friday.json')!).mcp), ['devin']);
+});
+
+test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  const userHook = { hooks: [{ type: 'command', command: 'my-lint.sh' }] };
+  put('.claude/settings.json', JSON.stringify({ model: 'opus', hooks: { SessionStart: [userHook] } }));
+  put('.config/devin/config.json', JSON.stringify({ permissions: { allow: ['Read'] } }));
+  put('.codex/hooks.json', '{ not json');
+  await cli(ctx, 'install', 'devin', 'copilot', 'codex', 'claude', '--no-mcp');
+
+  const claude = JSON.parse(read('.claude/settings.json')!);
+  assert.equal(claude.model, 'opus', 'other settings kept');
+  assert.deepEqual(claude.hooks.SessionStart[0], userHook, "the user's hook stays first");
+  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /cli\.js" hook start --tool claude$|cli\.js hook start --tool claude$/);
+  assert.equal(claude.hooks.SessionEnd[0].hooks[0].timeout, 10);
+  assert.ok(claude.hooks.PreCompact);
+
+  const devin = JSON.parse(read('.config/devin/config.json')!);
+  assert.deepEqual(devin.permissions, { allow: ['Read'] });
+  assert.deepEqual(Object.keys(devin.hooks), ['SessionStart', 'SessionEnd'], 'Devin has no pre-compaction event');
+
+  const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
+  assert.equal(copilot.version, 1);
+  assert.deepEqual(Object.keys(copilot.hooks), ['sessionEnd', 'preCompact']);
+  assert.match(copilot.hooks.sessionEnd[0].powershell, /^& .* hook end --tool copilot$/);
+
+  assert.equal(read('.codex/hooks.json'), '{ not json', 'unparseable file left alone');
+  assert.ok(lines.some((l) => l.includes("hooks.json isn't valid JSON")));
+
+  const before = read('.claude/settings.json');
+  await cli(ctx, 'sync');
+  assert.equal(read('.claude/settings.json'), before, 'idempotent');
+
+  lines.length = 0;
+  await cli(ctx, 'files');
+  assert.ok(lines.some((l) => l.includes('hooks') && l.includes('.claude/settings.json')), lines.join('\n'));
+
+  // capture off: only the start hooks stay; Copilot has none, so its file goes.
+  const cfg = JSON.parse(read('.friday/friday.json')!);
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...cfg, capture: 'off' }));
+  await cli(ctx, 'sync');
+  assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart']);
+  assert.equal(read('.copilot/hooks/friday.json'), null);
+
+  await cli(ctx, 'uninstall', '--all');
+  assert.deepEqual(JSON.parse(read('.claude/settings.json')!), { model: 'opus', hooks: { SessionStart: [userHook] } });
+  assert.deepEqual(JSON.parse(read('.config/devin/config.json')!), { permissions: { allow: ['Read'] } });
+});
+
+test('hook start: adds older notes from this project only, once per session', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(
+    path.join(home, '.friday/journal/2026-11-20.md'),
+    '# 2026-11-20\n\n- 10:00 [codex · ledger] pool size is 50\n- 11:00 [claude · billing] invoices run nightly\n- 12:00 [codex · ledger] taught (RULES.md): use pnpm\n',
+  );
+  fs.writeFileSync(path.join(home, '.friday/journal/2026-12-07.md'), '# 2026-12-07\n\n- 09:00 [codex · ledger] already in the instructions\n');
+  const repo = path.join(home, 'src/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const cfg = loadConfig(ctx);
+
+  const out = runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'startup' });
+  const context = JSON.parse(out).hookSpecificOutput;
+  assert.equal(context.hookEventName, 'SessionStart');
+  assert.match(context.additionalContext, /notes from earlier sessions in ledger/);
+  assert.match(context.additionalContext, /- 2026-11-20 10:00 \[codex · ledger\] pool size is 50/);
+  assert.doesNotMatch(context.additionalContext, /billing|taught|already in the instructions/);
+
+  assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'resume' }), '', 'once per session');
+  assert.notEqual(runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'compact' }), '', 'again after compaction');
+  // Devin also runs ~/.claude/settings.json hooks: both copies count as one Devin session.
+  const devin = { ...ctx, env: { ...ctx.env, DEVIN_PROJECT_DIR: repo } };
+  assert.notEqual(runHook(devin, cfg, 'start', 'devin', { session_id: 'd1' }), '');
+  assert.equal(runHook(devin, cfg, 'start', 'claude', { session_id: 'd1' }), '');
+  assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 's2', cwd: home }), '', 'no project, no context');
+  assert.equal(fs.readFileSync(path.join(home, '.friday/.cache/.gitignore'), 'utf8'), '*\n');
+});
+
+test('hook end/compact: full is the default; pointer journals the session once; full keeps one verbatim copy per session', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  assert.equal(loadConfig(ctx).capture, 'full');
+  await cli(ctx, 'install', 'codex', '--no-mcp');
+  const transcript = path.join(home, '.claude/projects/-w/c1.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const write = (rows: unknown[]) => fs.writeFileSync(transcript, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const turns = [
+    { type: 'user', message: { role: 'user', content: 'Why is the ledger pool exhausted?' } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'pgbouncer caps it at 20.' }] } },
+  ];
+  write(turns);
+
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), capture: 'pointer' }));
+  let cfg = loadConfig(ctx);
+  runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
+  assert.equal(read('.friday/journal/2026-12-07.md'), null, 'pointer: nothing on compaction');
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  const journal = read('.friday/journal/2026-12-07.md')!;
+  assert.equal(journal.match(/session "/g)?.length, 1, journal);
+  assert.ok(journal.includes('[claude] session "Why is the ledger pool exhausted?": ~/.claude/projects/-w/c1.jsonl'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('ledger pool'), 'session lines stay out of the always-loaded notes');
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'unknown', cwd: home });
+
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), capture: 'full' }));
+  cfg = loadConfig(ctx);
+  runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
+  write([...turns, { type: 'user', message: { role: 'user', content: 'raise it to 50' } }]);
+  runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
+  const dir = path.join(home, '.friday/conversations/2026-12-07');
+  assert.deepEqual(fs.readdirSync(dir), ['0930-claude-why-is-the-ledger-pool-exhausted.md'], 'one file per session');
+  const saved = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]!), 'utf8');
+  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50\n'), saved);
+  assert.equal(read('.friday/journal/2026-12-07.md')!.match(/session "/g)?.length, 2, 'journaled once more for the saved copy');
+});
+
+test('friday hook never fails a session', async () => {
+  const { ctx, home } = sandbox();
+  assert.equal(await cli(ctx, 'hook', 'start', '--tool', 'claude'), 0, 'no ~/.friday yet');
+  await cli(ctx, 'init');
+  assert.equal(await cli(ctx, 'hook', 'bogus'), 0);
+  assert.match(fs.readFileSync(path.join(home, '.friday/.cache/hooks.log'), 'utf8'), /unknown event "bogus"/);
+});
+
+test('~/.friday is private to its owner on macOS and Linux, including homes made before', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const mode = () => fs.statSync(path.join(home, '.friday')).mode & 0o777;
+  assert.equal(mode(), 0o700);
+  fs.chmodSync(path.join(home, '.friday'), 0o755);
+  await cli(ctx, 'recall', 'anything');
+  assert.equal(mode(), 0o700);
+});
+
+test('import: copies what each tool knows (without Friday\'s parts), refreshes, recall finds it', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  put('.claude/CLAUDE.md', '- Prefer pnpm over npm\n');
+  put('.claude/projects/-w-ledger/memory/MEMORY.md', '- ledger deploys need the VPN\n');
+  put('.codex/memories/MEMORY.md', '- payments team owns the ledger\n');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
+  assert.equal(read('.friday/imports/claude/friday.md'), null);
+  const files = fs.readdirSync(path.join(home, '.friday/imports/claude')).sort();
+  assert.deepEqual(files, ['.claude__CLAUDE.md', '.claude__projects__-w-ledger__memory__MEMORY.md']);
+  assert.ok(!fs.readdirSync(path.join(home, '.friday/imports/codex')).some((f) => f.includes('AGENTS')), "an AGENTS.md holding only Friday's block isn't imported");
+  assert.ok(lines.some((l) => l.startsWith('Import from codex: 1 file')));
+
+  lines.length = 0;
+  await run(['recall', 'vpn'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines[0]!.startsWith('imports/claude/'), lines.join('\n'));
+  assert.ok(!read('.codex/AGENTS.md')!.includes('imported'), 'import lines stay out of the always-loaded notes');
+
+  // The user adds their own rules next to Friday's block; re-import picks them up, a deleted source is dropped.
+  fs.appendFileSync(path.join(home, '.codex/AGENTS.md'), '\n- Never push to main\n');
+  fs.rmSync(path.join(home, '.codex/memories'), { recursive: true });
+  lines.length = 0;
+  await cli(ctx, 'import', 'codex');
+  const codex = fs.readdirSync(path.join(home, '.friday/imports/codex'));
+  assert.deepEqual(codex, ['.codex__AGENTS.md']);
+  const copy = read('.friday/imports/codex/.codex__AGENTS.md')!;
+  assert.ok(copy.includes('Never push to main') && !copy.includes('friday:start'));
+});
+
+test('job: distills finished sessions into journal, open work and proposals; review applies them', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
+  const cfg = loadConfig(ctx);
+  assert.equal(cfg.job.backfillDays, 90, 'import reads the last 90 days by default');
+  assert.equal(new Date(windowStart(cfg)).toISOString().slice(0, 10), '2026-09-08');
+  cfg.job.minUserTurns = 1;
+  cfg.job.minUserChars = 0;
+  assert.ok(lines.some((l) => l.startsWith('Background job: set up')), 'no scheduler on PATH: says what to run');
+
+  const t = path.join(home, '.claude/projects/-w-ledger/s1.jsonl');
+  fs.mkdirSync(path.dirname(t), { recursive: true });
+  fs.writeFileSync(
+    t,
+    [
+      { type: 'user', cwd: path.join(home, 'w/ledger'), message: { role: 'user', content: 'pool keeps running out' } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'pgbouncer caps at 20; raised to 50.' }] } },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  fs.mkdirSync(path.join(home, 'w/ledger/.git'), { recursive: true });
+  const old = new Date(2026, 11, 6, 15, 0);
+  fs.utimesSync(t, old, old);
+  const fresh = path.join(home, '.claude/projects/-w-ledger/s2.jsonl');
+  fs.writeFileSync(fresh, JSON.stringify({ type: 'user', message: { role: 'user', content: 'still going' } }) + '\n');
+  fs.utimesSync(fresh, new Date(2026, 11, 7, 9, 25), new Date(2026, 11, 7, 9, 25));
+
+  const prompts: string[] = [];
+  const runner = (_c: unknown, a: { id: string }, prompt: string) => {
+    prompts.push(`${a.id}:${prompt}`);
+    return 'Sure:\n{"notes":["ledger pgbouncer pool raised from 20 to 50"],"open":["load-test the ledger at 50 connections"],"closed":[],"user":["owns the ledger service"],"rules":["always run the load test before raising pools"]}';
+  };
+  const s = runJob(ctx, cfg, { runner });
+  assert.equal(prompts.length, 1, 'only the finished session (the other changed 5 minutes ago)');
+  assert.ok(prompts[0]!.startsWith('codex:'), 'the first installed tool that can run headless distills');
+  assert.ok(prompts[0]!.includes('in project ledger') && prompts[0]!.includes('### Session 1 (claude, 2026-12-06)') && prompts[0]!.includes('User: pool keeps running out'), prompts[0]);
+  assert.equal(s.distilled, 1);
+  assert.ok(read('.friday/journal/2026-12-06.md')!.includes('15:00 [claude · ledger] ledger pgbouncer pool raised from 20 to 50 #distilled'));
+  assert.ok(read('.friday/inbox/agent.md')!.includes('- [ ] 2026-12-06 [ledger] load-test the ledger at 50 connections (claude)'));
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 1, 'not distilled twice');
+
+  // The next session in that project starts with the open work.
+  const { runHook } = await import('../src/hooks.js');
+  const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'n1', cwd: path.join(home, 'w/ledger') })).hookSpecificOutput.additionalContext;
+  assert.match(start, /open work in ledger[\s\S]*load-test the ledger at 50 connections/);
+
+  lines.length = 0;
+  await cli(ctx, 'review');
+  assert.ok(lines[0]!.includes('1. user: owns the ledger service'));
+  await cli(ctx, 'review', '--accept', '2', '--reject', '1');
+  assert.ok(read('.friday/RULES.md')!.includes('always run the load test before raising pools'));
+  assert.ok(!read('.friday/USER.md')!.includes('owns the ledger'));
+  assert.ok(read('.claude/rules/friday.md') !== null);
+  lines.length = 0;
+  await cli(ctx, 'review');
+  assert.deepEqual(lines, ['Nothing to review.']);
+
+  // A finished task is ticked when a later session closes it.
+  fs.utimesSync(t, new Date(2026, 11, 6, 16, 0), new Date(2026, 11, 6, 16, 0));
+  runJob(ctx, cfg, { runner: () => '{"notes":[],"open":[],"closed":["load-test the ledger at 50 connections"],"user":[],"rules":[]}' });
+  assert.ok(read('.friday/inbox/agent.md')!.includes('- [x] 2026-12-06 [ledger] load-test'));
+});
+
+test('job: parses answers strictly, skips its own headless runs, and reports a missing tool', async () => {
+  assert.throws(() => parseDistilled('no json here'), /JSON/);
+  const d = parseDistilled('{"notes":["a",{"session":2,"text":"b"},{"text":""}],"open":[1,"x"],"user":[],"rules":[]}');
+  assert.deepEqual(d.notes, [{ session: 1, text: 'a' }, { session: 2, text: 'b' }]);
+  assert.deepEqual(d.open, ['x']);
+  assert.match(distillPrompt(undefined, [{ tool: 'codex', date: '2026-12-07', text: 'User: hi' }], { notes: [], open: [] }), /Known:\n\(nothing yet\)/);
+
+  const { ctx } = sandbox({ FRIDAY_INTERNAL: '1' });
+  await cli(ctx, 'init');
+  const { runHook } = await import('../src/hooks.js');
+  assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'claude', { session_id: 'x' }), '');
+  await cli(ctx, 'install', 'devin', '--no-mcp');
+  assert.deepEqual(jobRunners(ctx, loadConfig(ctx)).map((r) => r.tool), ['devin'], 'Devin runs headless too');
+  const none = loadConfig(ctx);
+  none.harnesses = [];
+  saveConfig(ctx, none);
+  const lines: string[] = [];
+  await run(['job', 'run'], { ...ctx, out: (l) => lines.push(l) });
+  assert.match(lines[0]!, /No installed tool can run headless/);
+});
+
+test('job plan: live sessions first, busiest project next, batched per project, within budget, runners in order', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--backfill', 'all');
+  const cfg = loadConfig(ctx);
+  assert.equal(cfg.job.backfillDays, 'all');
+  cfg.job.liveFrom = new Date(2026, 11, 7, 0, 0).toISOString();
+  cfg.job.runners = [{ tool: 'claude', model: 'haiku' }, { tool: 'codex', model: 'gpt-5-mini' }];
+  cfg.job.callsPerRun = 2;
+  cfg.job.callsPerDay = 3;
+  cfg.job.maxChars = 5000;
+  saveConfig(ctx, cfg);
+
+  const said = 'please look at the retry logic in the worker and explain why jobs are getting dropped '.repeat(2);
+  let n = 0;
+  const session = (project: string, when: Date, user = [said, said]) => {
+    const f = path.join(home, `.claude/projects/-w-${project}/s${++n}.jsonl`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const rows = user.flatMap((u) => [
+      { type: 'user', cwd: path.join(home, 'w', project), message: { role: 'user', content: u } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `ok (${project} ${n})` }] } },
+    ]);
+    fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    fs.utimesSync(f, when, when);
+    return f;
+  };
+  for (let d = 1; d <= 4; d++) session('billing', new Date(2026, 10, 20 + d, 10));
+  session('docs', new Date(2026, 10, 1, 10));
+  session('billing', new Date(2025, 0, 5, 10)); // a year old: still read with "all", last in line
+  session('scratch', new Date(2026, 10, 30, 10), ['hi']); // trivial
+  session('api', new Date(2026, 11, 7, 8, 0)); // live: after liveFrom, idle long enough
+
+  const p = plan(ctx, cfg);
+  assert.equal(p.skipped, 1, 'one-line session skipped');
+  assert.deepEqual(p.queue.map((q) => q.project), ['api', 'billing', 'billing', 'billing', 'billing', 'docs', 'billing']);
+  assert.deepEqual(p.projects[0], { name: 'billing', pending: 5, score: p.projects[0]!.score });
+  const b = batches(p.queue, cfg.job.maxChars, 10);
+  assert.deepEqual(b.map((x) => x.map((s) => s.project)), [['api'], ['billing', 'billing', 'billing', 'billing', 'billing'], ['docs']]);
+
+  const calls: string[] = [];
+  const runner = (_c: unknown, a: { id: string }, prompt: string, c?: { model?: string }) => {
+    calls.push(`${a.id}/${c?.model}`);
+    if (a.id === 'claude') throw new Error('usage limit reached');
+    return prompt.includes('5 conversations') ? '{"notes":[{"session":1,"text":"billing retries were dropped by a 5s timeout"}],"open":[],"closed":[],"user":[],"rules":[]}' : '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
+  };
+  const s = runJob(ctx, cfg, { runner });
+  assert.deepEqual(calls, ['claude/haiku', 'codex/gpt-5-mini', 'claude/haiku', 'codex/gpt-5-mini'], 'falls back to the next runner');
+  assert.equal(s.distilled, 6);
+  assert.equal(s.pending, 1);
+  assert.equal(s.calls, 2);
+  assert.equal(s.tool, 'codex/gpt-5-mini');
+  assert.match(s.lastError!, /claude\/haiku: usage limit reached/);
+  assert.ok(read('.friday/journal/2025-01-05.md')!.includes('[claude · billing] billing retries were dropped by a 5s timeout #distilled'), 'note dated by its own session');
+
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 7, 'third call of the day');
+  session('docs', new Date(2026, 10, 2, 10));
+  assert.equal(runJob(ctx, cfg, { runner }).pending, 1, 'daily budget spent: nothing more today');
+
+  const lines: string[] = [];
+  await run(['job'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines[0]!.includes('distilling with claude/haiku, then codex/gpt-5-mini'), lines[0]);
+  // A session the job itself ran (Copilot and Devin save them) never comes back as work.
+  session('x', new Date(2026, 10, 3, 10));
+  const own = path.join(home, `.claude/projects/-w-x/s${n}.jsonl`);
+  fs.writeFileSync(own, fs.readFileSync(own, 'utf8').replaceAll(JSON.stringify(path.join(home, 'w', 'x')), JSON.stringify(path.join(os.tmpdir(), 'friday-job-a1'))));
+  fs.utimesSync(own, new Date(2026, 10, 3, 10), new Date(2026, 10, 3, 10));
+  assert.ok(!plan(ctx, cfg).queue.some((q) => q.source.file === own));
+  assert.ok(lines.some((l) => /next up\s+docs \(1\)/.test(l)), lines.join('\n'));
+  await assert.rejects(run(['install', 'claude', '--backfill', 'soon'], ctx), /number of days or "all"/);
+});
+
+test('models: shipped, discovered from the tool CLI, and the user\'s own; runners take model, effort and tier', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home, read } = sandbox();
+  const bin = path.join(home, 'bin');
+  fs.mkdirSync(bin);
+  const fake = (name: string, body: string) => {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nPATH=/usr/bin:/bin\n${body}\n`);
+    fs.chmodSync(path.join(bin, name), 0o755);
+  };
+  const catalog = {
+    models: [
+      { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'list', context_window: 272000, supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }], default_reasoning_level: 'medium', description: 'Fast and affordable model for easier tasks.' },
+      { slug: 'hidden', visibility: 'hide' },
+    ],
+  };
+  fs.writeFileSync(path.join(home, 'catalog.json'), JSON.stringify(catalog));
+  fake('codex', `if [ "$1" = debug ]; then cat "${home}/catalog.json"; exit 0; fi\nprintf '%s\\n' "$@" > "${home}/codex.args"; cat > "${home}/codex.stdin"\nwhile [ $# -gt 0 ]; do if [ "$1" = -o ]; then echo '{"notes":["from codex"]}' > "$2"; fi; shift; done`);
+  fake('copilot', `if [ "$1" = help ]; then printf '  \\140model\\140: AI model\\n    - "claude-sonnet-5.5"\\n    - "gpt-6-luna"\\n\\n  \\140contextTier\\140: x\\n'; exit 0; fi\nprintf '%s\\n' "$@" > "${home}/copilot.args"; echo 'not json'`);
+  const pctx = { ...ctx, env: { PATH: bin } };
+  await cli(pctx, 'init');
+  await cli(pctx, 'install', 'copilot', 'codex', 'claude', '--no-mcp', '--backfill', '30');
+
+  const lines: string[] = [];
+  await run(['models'], { ...pctx, out: (l) => lines.push(l) });
+  const text = lines.join('\n');
+  assert.match(text, /GitHub Copilot: recommended for background work \(fusion, efficiency tier\)/);
+  assert.match(text, /fusion\s+routed\s+tiers efficiency\/balance\/intelligence/);
+  assert.match(text, /claude-sonnet-5\.5/, 'Copilot list read from `copilot help config`');
+  assert.match(text, /gpt-6-luna\s+272K\s+low\/medium\s+—\s+GPT-6-Luna: Fast and affordable/);
+  assert.ok(!text.includes('hidden'));
+  assert.match(text, /haiku\s+1M\s+low\/medium\/high\/xhigh\/max\s+\$0\.1\/\$0\.5/);
+
+  // A price from the user's contract wins over what Friday ships.
+  const cfg = loadConfig(pctx);
+  cfg.models = { codex: [{ id: 'gpt-6-luna', price: { input: 0.2, output: 1.6 } }] };
+  saveConfig(pctx, cfg);
+  lines.length = 0;
+  await run(['models', 'codex', '--json'], { ...pctx, out: (l) => lines.push(l) });
+  const luna = JSON.parse(lines.join('\n')).codex[0];
+  assert.deepEqual([luna.context, luna.price.input], [272000, 0.2]);
+
+  lines.length = 0;
+  await run(['job', 'use', 'copilot/fusion/efficiency', 'claude/haiku/ultra', 'codex/gpt-6-luna/low'], { ...pctx, out: (l) => lines.push(l) });
+  assert.ok(lines.some((l) => l.includes('haiku takes effort low, medium, high, xhigh, max, not ultra')), lines.join('\n'));
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).job.runners, [
+    { tool: 'copilot', model: 'fusion', tier: 'efficiency' },
+    { tool: 'claude', model: 'haiku', effort: 'ultra' },
+    { tool: 'codex', model: 'gpt-6-luna', effort: 'low' },
+  ]);
+  await cli(pctx, 'job', 'use', 'copilot/fusion/efficiency', 'codex/gpt-6-luna/low');
+
+  // Copilot answers without JSON, so Codex gets the batch; each gets its own flags.
+  const t = path.join(home, '.claude/projects/-w-api/s1.jsonl');
+  fs.mkdirSync(path.dirname(t), { recursive: true });
+  const said = 'why does the api gateway return 502 after the deploy, walk me through the logs please';
+  fs.writeFileSync(t, [said, said, said].map((u) => JSON.stringify({ type: 'user', cwd: path.join(home, 'w/api'), message: { role: 'user', content: u } })).join('\n') + '\n');
+  fs.utimesSync(t, new Date(2026, 11, 6), new Date(2026, 11, 6));
+  const s = runJob(pctx, loadConfig(pctx));
+  assert.equal(s.distilled, 1, s.lastError);
+  assert.equal(s.tool, 'codex/gpt-6-luna/low');
+  assert.match(s.lastError!, /copilot\/fusion\/efficiency: .*JSON/);
+  const cargs = read('copilot.args')!;
+  assert.ok(cargs.startsWith('-p\nBelow is a conversation') && cargs.includes(said), 'Copilot gets the prompt as an argument');
+  assert.ok(read('copilot.args')!.includes('--model\nfusion\n--auto-tier\nefficiency'));
+  assert.ok(read('codex.args')!.includes('-m\ngpt-6-luna\n-c\nmodel_reasoning_effort=low'));
+  assert.ok(read('codex.stdin')!.includes(said), 'Codex reads the prompt from stdin');
+  assert.ok(read('.friday/journal/2026-12-06.md')!.includes('from codex'));
+});
+
+test('models: catalog parsers ignore output they do not recognise', () => {
+  assert.deepEqual(parseCatalog('codex-catalog', 'not json'), []);
+  assert.deepEqual(parseCatalog('copilot-config-help', 'nothing here'), []);
+  assert.deepEqual(parseCatalog('codex-catalog', 'WARNING: x\n{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":["low"]}]}').map((m) => [m.id, m.efforts]), [['a', ['low']]]);
+});
+
+test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed with the last tool', async () => {
+  const { ctx, home, read } = sandbox();
+  const mac = { ...ctx, platform: 'darwin' as NodeJS.Platform };
+  await cli(mac, 'init');
+  await cli(mac, 'install', 'claude', '--no-mcp');
+  const plist = read('Library/LaunchAgents/friday.job.plist')!;
+  assert.match(plist, /<string>job<\/string>\s*<string>run<\/string>/);
+  assert.match(plist, /<integer>900<\/integer>/);
+  const files: string[] = [];
+  await run(['files'], { ...mac, out: (l) => files.push(l) });
+  assert.ok(files.some((l) => l.includes('friday.job.plist')));
+  await cli(mac, 'uninstall', '--all');
+  assert.equal(read('Library/LaunchAgents/friday.job.plist'), null);
+
+  const { ctx: lctx, home: lhome } = sandbox();
+  await cli(lctx, 'init');
+  await cli({ ...lctx, dryRun: true }, 'install', 'codex', '--no-mcp');
+  assert.equal(fs.existsSync(path.join(lhome, '.config/systemd/user/friday-job.timer')), false, 'dry-run writes nothing');
+  void home;
 });

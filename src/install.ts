@@ -8,8 +8,12 @@ import { skillsSourceDir } from './memory.js';
 import { getAdapter, loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-sandbox.js';
+import { scheduleFiles } from './schedule.js';
+import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './hooks.js';
 
 export const MANAGED_MARKER = '.friday-managed';
+
+const HOOK_LABELS = { start: 'project notes at session start', end: 'capture at session end', compact: 'capture before compaction' } as const;
 
 export interface InstallReport {
   id: string;
@@ -19,6 +23,7 @@ export interface InstallReport {
   skills: string[];
   skippedSkills: string[];
   sandbox?: { file: string; status: 'added' | 'present' | 'profile-mode' | 'manual'; snippet?: string };
+  hooks?: HookReport;
 }
 
 function walk(dir: string, rel = ''): string[] {
@@ -69,7 +74,7 @@ export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Ins
   const existing = readText(target);
   const next = adapter.instructions.mode === 'file' ? fileModeContent(adapter, body) : upsertBlock(existing, body);
   const changed = writeText(ctx, target, next);
-  return { id: adapter.id, target, changed, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter) };
+  return { id: adapter.id, target, changed, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter), hooks: installHooks(ctx, cfg, adapter) };
 }
 
 /** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
@@ -116,6 +121,8 @@ export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): s
       }
     }
   }
+
+  if (uninstallHooks(ctx, adapter)) touched.push(resolvePath(adapter.hooks!.file, ctx));
 
   if (adapter.skills) {
     const dir = resolvePath(adapter.skills.dir, ctx);
@@ -191,6 +198,9 @@ export function describeReport(ctx: Ctx, r: InstallReport): string[] {
   if (r.skillsDir) lines.push(`  skills     ${pretty(r.skillsDir, ctx)}: ${r.skills.join(', ') || '(none)'}`);
   for (const s of r.skippedSkills) lines.push(`  ! skipped skill "${s}": a skill with that name already exists and isn't Friday's`);
   if (r.sandbox?.status === 'added') lines.push(`  sandbox    ${pretty(r.sandbox.file, ctx)}: ${pretty(ctx.fridayHome, ctx)} is now writable from the sandbox`);
+  if (r.hooks?.status === 'written') lines.push(`  hooks      ${pretty(r.hooks.file, ctx)}: ${r.hooks.events.map((e) => HOOK_LABELS[e]).join(', ')}`);
+  if (r.hooks?.status === 'unreadable') lines.push(`  ! hooks: ${pretty(r.hooks.file, ctx)} isn't valid JSON, so Friday left it alone. Fix it, then run \`friday sync\`.`);
+  if (r.hooks?.notice) lines.push(`  ! hooks: ${r.hooks.notice}`);
   if (r.sandbox?.snippet) {
     lines.push(`  ! sandbox: Friday didn't edit ${pretty(r.sandbox.file, ctx)}. To let this tool save memory, add:`);
     for (const l of r.sandbox.snippet.split('\n')) lines.push(`      ${l}`);
@@ -200,7 +210,7 @@ export function describeReport(ctx: Ctx, r: InstallReport): string[] {
 
 export interface FootprintEntry {
   tool: string;
-  /** instructions, managed block, skill, sandbox root, mcp server (joined with " + " when one file holds several). */
+  /** instructions, managed block, skill, sandbox root, hooks, mcp server (joined with " + " when one file holds several). */
   kind: string;
   path: string;
 }
@@ -234,8 +244,13 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
       const text = readText(file);
       if (text !== null && removeWritableRoot(text, ctx.fridayHome) !== text) add({ tool: a.id, kind: 'sandbox root', path: file });
     }
+    if (a.hooks) {
+      const file = resolvePath(a.hooks.file, ctx);
+      if (hasOurHooks(readText(file))) add({ tool: a.id, kind: 'hooks', path: file });
+    }
     // Registered through the tool's CLI as "friday"; the file is the tool's, shared with its other servers.
     if (a.mcp && cfg.mcp?.[a.id]) add({ tool: a.id, kind: 'mcp server', path: resolvePath(a.mcp.config, ctx) });
   }
+  for (const f of scheduleFiles(ctx)) if (readText(f) !== null) add({ tool: 'friday', kind: 'background job', path: f });
   return out;
 }

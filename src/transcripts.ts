@@ -7,6 +7,7 @@ import { BLOCK_START } from './block.js';
 import { listDir } from './fsx.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
+import { queryTerms, rank, recencyWeight, stem } from './search.js';
 
 /**
  * Search the tools' own local transcripts when ~/.friday has nothing. Formats are internal to each
@@ -38,6 +39,8 @@ export interface TranscriptHit {
   snippet: string;
   mtime: Date;
   score: number;
+  matched: number;
+  total: number;
 }
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
@@ -244,24 +247,44 @@ export function renderConversation(turns: Turn[]): string {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+export interface SessionConversation {
+  tool: string;
+  files: string[];
+  markdown: string;
+  /** The first thing the user typed, for a title. */
+  firstPrompt: string;
+}
+
 /**
- * The calling session's own transcript, as markdown in the friday-save-conversation format: every
- * user and assistant turn in order and word for word, consecutive assistant parts joined. Finds it
- * through the session id the tool puts in the environment of commands it runs (adapter
- * `transcripts.session`), trying the tool Friday detected first. Returns null when no tool's session
- * can be found, so the agent writes the conversation out instead.
+ * One session's transcript as markdown in the friday-save-conversation format: every user and
+ * assistant turn in order and word for word, consecutive assistant parts joined. `id` is the
+ * session id the tool uses (adapter `transcripts.session.match`, where `{id}` stands for it).
  */
-export function sessionConversation(ctx: Ctx, tool: string): { tool: string; files: string[]; markdown: string } | null {
-  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session && ctx.env[a.transcripts.session.env]);
+export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionConversation | null {
+  const match = a.transcripts?.session?.match;
+  if (!match || !id) return null;
+  const re = new RegExp(match.replace('{id}', escapeRe(id)));
+  const sources = adapterSources(ctx, a)
+    .filter((src) => re.test(src.file))
+    .sort((x, y) => (x.file < y.file ? -1 : 1));
+  const turns = sources.flatMap((src) => src.turns({ dedupe: false }));
+  const markdown = renderConversation(turns);
+  const firstPrompt = turns.find((t) => t.role === 'user')?.text ?? '';
+  return markdown ? { tool: a.id, files: sources.map((src) => src.file), markdown, firstPrompt } : null;
+}
+
+/**
+ * The calling session's own transcript. Finds it through the session id the tool puts in the
+ * environment of commands it runs (adapter `transcripts.session.env`), trying the tool Friday
+ * detected first. Returns null when no tool's session can be found, so the agent writes the
+ * conversation out instead.
+ */
+export function sessionConversation(ctx: Ctx, tool: string): SessionConversation | null {
+  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session?.env && ctx.env[a.transcripts.session.env]);
   adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
   for (const a of adapters) {
-    const { env, match } = a.transcripts!.session!;
-    const re = new RegExp(match.replace('{id}', escapeRe(ctx.env[env]!)));
-    const sources = adapterSources(ctx, a)
-      .filter((src) => re.test(src.file))
-      .sort((x, y) => (x.file < y.file ? -1 : 1));
-    const markdown = renderConversation(sources.flatMap((src) => src.turns({ dedupe: false })));
-    if (markdown) return { tool: a.id, files: sources.map((src) => src.file), markdown };
+    const found = conversationFor(ctx, a, ctx.env[a.transcripts!.session!.env!]!);
+    if (found) return found;
   }
   return null;
 }
@@ -329,17 +352,22 @@ export interface TranscriptSource {
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
 }
 
-/** The first `"cwd":"…"` in a transcript's first 64 KB (Claude lines, Codex session_meta, Copilot session.start). */
-function cwdOf(file: string): string | undefined {
+/** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
+export function transcriptCwd(file: string): string | undefined {
   try {
     const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(64 * 1024);
+    let n: number;
     try {
-      const buf = Buffer.alloc(64 * 1024);
-      const m = /"cwd":\s*"((?:[^"\\]|\\.)*)"/.exec(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
-      return m ? (JSON.parse(`"${m[1]}"`) as string) : undefined;
+      n = fs.readSync(fd, buf, 0, buf.length, 0);
     } finally {
       fs.closeSync(fd);
     }
+    const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
+    if (m) return JSON.parse(`"${m[1]}"`) as string;
+    // Copilot keeps the session's folder beside its events, in workspace.yaml.
+    const ws = /^cwd:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8'));
+    return ws?.[1];
   } catch {
     return undefined;
   }
@@ -377,7 +405,7 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
         key: keyOf(file),
         mtime: st.mtime,
         started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
-        cwd: () => cwdOf(file),
+        cwd: () => transcriptCwd(file),
         turns: (o) => readTurns(file, o),
       });
     } catch {
@@ -395,25 +423,49 @@ export function transcriptSources(ctx: Ctx, max = Infinity): TranscriptSource[] 
     .slice(0, max);
 }
 
-export function snippetAround(text: string, terms: string[], width = 220): string {
+/** A window of the text around the first word that matches a query term (by stem or prefix). */
+export function snippetAround(text: string, qTerms: string[], width = 220): string {
   const flat = text.replace(/\s+/g, ' ');
-  const lower = flat.toLowerCase();
-  const at = Math.min(...terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0));
+  let at = 0;
+  for (const m of flat.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const st = stem(m[0].toLowerCase());
+    if (qTerms.some((q) => st === q || (q.length >= 3 && st.startsWith(q)))) {
+      at = m.index;
+      break;
+    }
+  }
   const start = Math.max(0, at - 60);
   const s = flat.slice(start, start + width);
   return `${start > 0 ? '…' : ''}${s}${start + width < flat.length ? '…' : ''}`;
 }
 
-export function searchTranscripts(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
-  const hits: TranscriptHit[] = [];
-  for (const { tool, file, mtime, turns } of transcriptSources(ctx, 300)) {
-    for (const t of turns()) {
-      const lower = t.text.toLowerCase();
-      const score = terms.filter((x) => lower.includes(x)).length;
-      if (!score) continue;
-      hits.push({ tool, file, line: t.line, role: t.role, snippet: snippetAround(t.text, terms), mtime, score });
-    }
+/**
+ * True for a session the background job ran (from its empty `friday-job-*` folder). Codex and Claude
+ * Code don't save those; Copilot and Devin do, and they must never feed back into memory.
+ */
+export function isJobRun(cwd: string | undefined): boolean {
+  return !!cwd && /(^|[\\/])friday-job-[^\\/]*[\\/]?$/.test(cwd);
+}
+
+/** BM25-ranked search over the user and assistant turns of every tool's local transcripts. */
+export function searchTranscripts(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
+  const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: Turn['role']; mtime: Date }> = [];
+  for (const { tool, file, mtime, turns, cwd } of transcriptSources(ctx, 300)) {
+    if (isJobRun(cwd())) continue;
+    const weight = recencyWeight((ctx.now().getTime() - mtime.getTime()) / 86_400_000);
+    for (const t of turns()) docs.push({ text: t.text, weight, tool, file, line: t.line, role: t.role, mtime });
   }
-  // Best match first; newer sessions win ties (files are already newest first, sort is stable).
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  const qTerms = queryTerms(query);
+  // Newer sessions win ties: sources are newest first and the ranking sort is stable.
+  return rank(docs, query, { limit }).map(({ doc: d, score, matched, total }) => ({
+    tool: d.tool,
+    file: d.file,
+    line: d.line,
+    role: d.role,
+    snippet: snippetAround(d.text, qTerms),
+    mtime: d.mtime,
+    score,
+    matched,
+    total,
+  }));
 }

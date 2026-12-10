@@ -3,7 +3,8 @@ import path from 'node:path';
 import { type Ctx, pretty } from './context.js';
 import { listDir, readText, writeText } from './fsx.js';
 import { projectName } from './source.js';
-import { renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
+import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
+import { queryTerms, rank, recencyWeight } from './search.js';
 
 /**
  * Every tool's sessions as plain conversation: `~/.friday/sessions/<tool>/<YYYY-MM>/<file>.md`, the
@@ -74,6 +75,8 @@ export function archiveSessions(ctx: Ctx): { created: number; updated: number; t
   const index = loadIndex(ctx);
   const groups = new Map<string, TranscriptSource[]>();
   for (const src of transcriptSources(ctx)) {
+    // Sessions the background job ran (Copilot and Devin save them) are Friday's own, not the user's.
+    if (isJobRun(src.cwd())) continue;
     const id = `${src.tool}:${src.key}`;
     groups.set(id, [...(groups.get(id) ?? []), src]);
   }
@@ -114,8 +117,11 @@ export function archiveSessions(ctx: Ctx): { created: number; updated: number; t
   return { created, updated, total };
 }
 
-/** Search the archive: one hit per matching turn, best first, newer sessions first on ties. */
-export function searchArchive(ctx: Ctx, terms: string[], limit = 10): TranscriptHit[] {
+/**
+ * Search the archive with the same BM25 ranking as memory and the raw transcripts: one doc per turn,
+ * weighted by the session's recency; newer sessions win ties.
+ */
+export function searchArchive(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
   const root = sessionsDir(ctx);
   const files: Array<{ tool: string; file: string; mtime: Date }> = [];
   for (const tool of listDir(root)) {
@@ -132,18 +138,16 @@ export function searchArchive(ctx: Ctx, terms: string[], limit = 10): Transcript
     }
   }
   files.sort((x, y) => y.mtime.getTime() - x.mtime.getTime());
-  const hits: TranscriptHit[] = [];
+  const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: TranscriptHit['role']; mtime: Date }> = [];
   for (const { tool, file, mtime } of files) {
+    const weight = recencyWeight((ctx.now().getTime() - mtime.getTime()) / 86_400_000);
     const lines = (readText(file) ?? '').split('\n');
     let role: TranscriptHit['role'] | null = null;
     let start = 0;
     let text: string[] = [];
     const flush = () => {
-      if (!role || !text.length) return;
       const body = text.join('\n').trim();
-      const lower = body.toLowerCase();
-      const score = terms.filter((t) => lower.includes(t)).length;
-      if (score) hits.push({ tool, file, line: start, role, snippet: snippetAround(body, terms), mtime, score });
+      if (role && body) docs.push({ text: body, weight, tool, file, line: start, role, mtime });
     };
     lines.forEach((l, i) => {
       const h = /^## (User|Assistant)$/.exec(l);
@@ -156,5 +160,16 @@ export function searchArchive(ctx: Ctx, terms: string[], limit = 10): Transcript
     });
     flush();
   }
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  const qTerms = queryTerms(query);
+  return rank(docs, query, { limit }).map(({ doc: d, score, matched, total }) => ({
+    tool: d.tool,
+    file: d.file,
+    line: d.line,
+    role: d.role,
+    snippet: snippetAround(d.text, qTerms),
+    mtime: d.mtime,
+    score,
+    matched,
+    total,
+  }));
 }

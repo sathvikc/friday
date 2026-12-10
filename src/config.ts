@@ -1,6 +1,8 @@
+import type { ModelInfo } from './adapters/types.js';
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
 import { readText, writeText } from './fsx.js';
+import { protectHome } from './home.js';
 
 export interface Config {
   version: 1;
@@ -16,6 +18,47 @@ export interface Config {
   git: boolean;
   /** Backup sets of files outside ~/.friday, taken before install, uninstall, sync and restore. */
   backups: { keep: number };
+  /** Install session hooks into tools that have them (project context at start, capture at end). */
+  hooks: boolean;
+  /**
+   * What the end and pre-compaction hooks keep. `full` (default): the whole conversation, verbatim,
+   * under conversations/, kept by Friday's own policy whatever the tool later deletes. `pointer`: one
+   * journal line per session (tool, project, first prompt, transcript). `off`: nothing.
+   */
+  capture: 'off' | 'pointer' | 'full';
+  /** Characters of project notes the start hook adds to a session. */
+  context: { maxChars: number };
+  /** The background job that distills finished sessions into memory (see job.ts). */
+  job: {
+    enabled: boolean;
+    /**
+     * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
+     * "tier": "efficiency" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
+     * the tool's own default; `friday models` lists what each tool takes. Empty: every installed tool
+     * that can run headless, with its recommended setting.
+     */
+    runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
+    /** Minutes between runs. */
+    every: number;
+    /** How far back the first runs reach, in days before `liveFrom`, or "all" for every transcript on disk. */
+    backfillDays: number | 'all';
+    /** When the job was set up (ISO time). Sessions after it are live and go ahead of the backlog. */
+    liveFrom?: string;
+    /** Model calls per run and per day, so a backfill spreads over days instead of burning quota. */
+    callsPerRun: number;
+    callsPerDay: number;
+    /** A session counts as finished after this many minutes without changes. */
+    idleMinutes: number;
+    /** Characters sent per model call; sessions of one project are batched up to it, long ones keep start and end. */
+    maxChars: number;
+    /** Sessions where the user typed less than this are skipped as trivial. */
+    minUserTurns: number;
+    minUserChars: number;
+    /** PATH captured at install, since schedulers start jobs without the user's shell PATH. */
+    path?: string;
+  };
+  /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
+  models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
 }
@@ -27,6 +70,21 @@ export const DEFAULT_CONFIG: Config = {
   recent: { days: 3, maxChars: 1500 },
   git: true,
   backups: { keep: 5 },
+  hooks: true,
+  capture: 'full',
+  context: { maxChars: 1500 },
+  job: {
+    enabled: true,
+    runners: [],
+    every: 15,
+    backfillDays: 90,
+    callsPerRun: 3,
+    callsPerDay: 40,
+    idleMinutes: 20,
+    maxChars: 60_000,
+    minUserTurns: 2,
+    minUserChars: 200,
+  },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -36,6 +94,7 @@ export function configPath(ctx: Ctx): string {
 export function loadConfig(ctx: Ctx): Config {
   const raw = readText(configPath(ctx));
   if (raw === null) throw new FridayError(`No Friday home at ${ctx.fridayHome}. Run \`friday init\` first.`);
+  protectHome(ctx); // homes created before this existed get closed on their next use
   let parsed: Partial<Config>;
   try {
     parsed = JSON.parse(raw) as Partial<Config>;
@@ -48,10 +107,24 @@ export function loadConfig(ctx: Ctx): Config {
     caps: { ...DEFAULT_CONFIG.caps, ...(parsed.caps ?? {}) },
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
+    context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
+    job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     harnesses: parsed.harnesses ?? [],
   };
 }
 
 export function saveConfig(ctx: Ctx, cfg: Config): void {
   writeText(ctx, configPath(ctx), JSON.stringify(cfg, null, 2) + '\n');
+}
+
+/** Earlier configs named one `tool` and a `since` cutoff; keep their meaning. */
+function migrateJob(job: Config['job'] & { tool?: string; since?: string; perRun?: number }): Config['job'] {
+  const { tool, since, perRun, ...rest } = job;
+  if (tool && !rest.runners.length) rest.runners = [{ tool }];
+  if (since && !rest.liveFrom) {
+    rest.liveFrom = since;
+    rest.backfillDays = 0;
+  }
+  void perRun;
+  return rest;
 }

@@ -1,5 +1,7 @@
 import type { PathSpec } from '../context.js';
 
+export type HookEvent = 'start' | 'end' | 'compact';
+
 export interface Capabilities {
   /** Can register a Friday MCP server. */
   mcp: boolean;
@@ -11,6 +13,23 @@ export interface Capabilities {
   headless: boolean;
   /** Keeps local transcripts Friday can mine. */
   transcripts: boolean;
+}
+
+/** One model a tool can run. Everything but `id` is optional: discovery fills what it can. */
+export interface ModelInfo {
+  /** What the tool's model flag takes (an alias or a full name). */
+  id: string;
+  name?: string;
+  /** Context window in tokens. */
+  context?: number;
+  efforts?: string[];
+  defaultEffort?: string;
+  /** For a router (Copilot Auto / Fusion): the routing profiles it takes. */
+  tiers?: string[];
+  router?: boolean;
+  /** USD per million tokens, when the tool bills per token. Optional: subscriptions don't. */
+  price?: { input: number; output: number };
+  note?: string;
 }
 
 /**
@@ -53,8 +72,9 @@ export interface AdapterSpec {
    * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
    * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively);
    * `exclude` is a regex on the full path for files that aren't the user's conversations (subagents).
-   * `session` finds the calling session's own transcript for `save-conversation --session`: `env` is the
-   * variable the tool sets in commands it runs, `match` a regex on the full path where `{id}` is its value.
+   * `session` finds one session's transcript by its id: `match` is a regex on the full path where `{id}`
+   * is the id; `env` is the variable the tool sets to that id in commands it runs (`save-conversation
+   * --session`). Hooks get the id from their input instead, so `env` is optional.
    * Several matching files are one session continued across files, read in path order.
    * `key`: regex on the full path whose first group names the conversation, so files that continue one
    * session archive together (default: the file name without extension).
@@ -67,7 +87,7 @@ export interface AdapterSpec {
     exclude?: string;
     key?: string;
     format?: 'jsonl' | 'devin-sqlite';
-    session?: { env: string; match: string };
+    session?: { env?: string; match: string };
   };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
@@ -77,7 +97,54 @@ export interface AdapterSpec {
    */
   mcp?: { add: string[]; remove: string[]; config: PathSpec; backup?: boolean };
   sandbox?: { format: 'codex-toml'; config: PathSpec };
+  /**
+   * Lifecycle hooks Friday installs: `start` adds project notes to the session's context, `end` and
+   * `compact` capture the session (see `capture` in friday.json). `events` maps each to the tool's own
+   * event name; leave one out to skip it.
+   * `claude`: Claude Code's settings shape, `{ hooks: { Event: [{ hooks: [{ type, command, timeout }] }] } }`,
+   * merged into a JSON file the tool also uses for other settings; only Friday's handlers are touched.
+   * `copilot`: a hook file Friday owns, `{ version: 1, hooks: { event: [{ type, bash, powershell, timeoutSec }] } }`.
+   * `timeouts` are seconds per event, where the tool's default is too short or its maximum is lower.
+   */
+  hooks?: {
+    format: 'claude' | 'copilot';
+    file: PathSpec;
+    events: Partial<Record<HookEvent, string>>;
+    timeouts?: Partial<Record<HookEvent, number>>;
+    /** Shown after install, e.g. a trust step the user has to take once. */
+    notice?: string;
+  };
   capabilities: Capabilities;
+  /**
+   * What `friday import` copies from this tool: the user's own global instructions and the tool's
+   * local memory. Paths may use `*` (one segment) and `**` (any depth). Friday's own block and files
+   * are left out.
+   */
+  import?: { files: PathSpec[] };
+  /**
+   * How the background job runs this tool non-interactively to distill sessions: the prompt goes to
+   * stdin; `{out}` in the argv is a file the tool writes its final answer to (else stdout is read).
+   * Runs must use no tools and must not be saved as sessions.
+   */
+  headless?: {
+    /**
+     * `{out}`: a file the tool writes its answer to (else stdout is read). `{prompt}`: the prompt as
+     * an argument, for tools that can't read it from stdin (else it goes to stdin).
+     */
+    argv: string[];
+    /** Appended when a runner names a model, effort or routing tier: `{model}`, `{effort}`, `{tier}`. */
+    model?: string[];
+    effort?: string[];
+    tier?: string[];
+    /** What install offers for background work: usually the tool's cheapest capable setting. */
+    recommended?: { model?: string; effort?: string; tier?: string };
+  };
+  /** The tool's models: what Friday ships, plus what the tool's own CLI lists (see models.ts). */
+  models?: {
+    /** A command that prints the model catalog without a login, and the shape of its output. */
+    discover?: { argv: string[]; format: 'codex-catalog' | 'copilot-config-help' };
+    known?: ModelInfo[];
+  };
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;
   /** Where the facts in this spec come from, shown by `friday adapters`. */
