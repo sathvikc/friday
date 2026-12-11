@@ -3,7 +3,7 @@ import path from 'node:path';
 import { type Ctx, pretty } from './context.js';
 import { listDir, readText, writeText } from './fsx.js';
 import { projectName } from './source.js';
-import { renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
+import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
 import { queryTerms, rank, recencyWeight } from './search.js';
 
 /**
@@ -75,6 +75,8 @@ export function archiveSessions(ctx: Ctx): { created: number; updated: number; t
   const index = loadIndex(ctx);
   const groups = new Map<string, TranscriptSource[]>();
   for (const src of transcriptSources(ctx)) {
+    // Sessions the background job ran (Copilot and Devin save them) are Friday's own, not the user's.
+    if (isJobRun(src.cwd())) continue;
     const id = `${src.tool}:${src.key}`;
     groups.set(id, [...(groups.get(id) ?? []), src]);
   }

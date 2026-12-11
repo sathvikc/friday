@@ -653,6 +653,31 @@ test('save-conversation --session copies the calling session from its transcript
   await assert.rejects(cli(bare, 'save-conversation', '--session'), /Can't find this session's transcript/);
 });
 
+test('archive: ranked like memory (word forms match), and the background job\'s own sessions stay out', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, rows: unknown[]) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  put('.claude/projects/-w/a.jsonl', [
+    { type: 'user', cwd: '/w', message: { role: 'user', content: 'how do we handle deployments of the ledger?' } },
+  ]);
+  // A session the job ran headless (Copilot and Devin save these) from its friday-job-* folder.
+  put('.copilot/session-state/j1/events.jsonl', [
+    { type: 'session.start', data: { context: { cwd: '/tmp/friday-job-abc' } } },
+    { type: 'user.message', data: { content: 'distill: deploying the ledger service' } },
+  ]);
+  fs.writeFileSync(path.join(home, '.copilot/session-state/j1/workspace.yaml'), 'cwd: /tmp/friday-job-abc\n');
+
+  await cli(ctx, 'recall', 'deploying ledger');
+  const text = lines.join('\n');
+  assert.ok(text.includes('deployments of the ledger'), 'stems match in the archive too');
+  assert.ok(text.includes('~/.friday/sessions/claude/'));
+  assert.ok(!text.includes('distill:'), "the job's sessions are not the user's");
+  assert.equal(fs.existsSync(path.join(home, '.friday/sessions/copilot')), false);
+});
+
 test('recall reads Devin CLI sessions from its SQLite store, active branch only', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const { ctx, home, lines } = sandbox();
