@@ -357,8 +357,12 @@ export function transcriptCwd(file: string): string | undefined {
   try {
     const fd = fs.openSync(file, 'r');
     const buf = Buffer.alloc(64 * 1024);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
+    let n: number;
+    try {
+      n = fs.readSync(fd, buf, 0, buf.length, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
     const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
     if (m) return JSON.parse(`"${m[1]}"`) as string;
     // Copilot keeps the session's folder beside its events, in workspace.yaml.
