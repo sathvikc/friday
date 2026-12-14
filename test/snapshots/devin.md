@@ -34,7 +34,13 @@ Run these in the terminal:
 
 Skills `friday-recall`, `friday-remember`, `friday-teach` and `friday-save-conversation` walk through these.
 
-A project's own instructions win on code conventions. These win on how to work with the user. Memory is personal: keep it out of project files, commits and PRs.
+## When rules overlap
+A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and `remember` what you find. Ask the user only when neither settles it.
+
+## Before you report where something stands
+Memory says what was true when it was written. Before you tell the user that a PR, branch, ticket or task is open, merged, done or waiting, check it now (git, the CLI, the tracker). If it changed, because the user or someone else finished or took it over, go by what you see, don't redo their work, and `remember` the new state.
+
+Memory is personal: keep it out of project files, commits and PRs.
 
 ## In Devin
 - Apply the Soul and Rules above to every reply (summaries, questions, plans), not only to code.
