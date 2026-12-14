@@ -1451,3 +1451,53 @@ test('archive: a version-1 archive is scrubbed in place and moves into git', asy
   assert.equal(read('.friday/.gitignore'), 'backups/\n.cache/\n');
   assert.equal(JSON.parse(read('.friday/sessions/.index.json')!).version, 2);
 });
+
+test('per-model instructions: longest prefix wins, tool-specific comes last, added at session start', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', 'claude', '--no-mcp');
+  const put = (rel: string, body: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, '.friday/instructions', rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, '.friday/instructions', rel), body);
+  };
+  put('model/claude.md', '# Claude\n<!-- any Claude model -->\n- Any Claude: cite file paths.');
+  put('model/claude-opus.md', '- Opus: keep answers under ten lines.');
+  put('harness/claude/model/claude-opus-4.md', '- In Claude Code on Opus 4: use plan mode for refactors.');
+  put('harness/codex/model/gpt-5.md', '- In Codex on GPT-5: ask before running migrations.');
+  const cfg = loadConfig(ctx);
+  const ctxOf = (out: string) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : '');
+
+  const opus = ctxOf(runHook(ctx, cfg, 'start', 'claude', { session_id: 'm1', cwd: home, model: 'claude-opus-4-5[1m]' }));
+  assert.match(opus, /instructions for claude-opus-4-5 in Claude Code/);
+  assert.ok(opus.includes('Opus: keep answers') && !opus.includes('Any Claude'), 'the longest prefix wins in each folder');
+  assert.ok(opus.indexOf('Opus: keep answers') < opus.indexOf('plan mode for refactors'), 'tool-specific comes after');
+  assert.ok(!opus.includes('<!--') && !opus.includes('# Claude'), 'cleaned like every memory file');
+
+  const sonnet = ctxOf(runHook(ctx, cfg, 'start', 'claude', { session_id: 'm2', cwd: home, model: { id: 'claude-sonnet-4-6', display_name: 'Sonnet' } }));
+  assert.ok(sonnet.includes('Any Claude: cite file paths') && !sonnet.includes('plan mode'));
+
+  const codex = ctxOf(runHook(ctx, cfg, 'start', 'codex', { session_id: 'm3', cwd: home, model: 'gpt-5.1-codex' }));
+  assert.ok(codex.includes('ask before running migrations'));
+  const fromEnv = ctxOf(runHook({ ...ctx, env: { ...ctx.env, CODEX_MODEL: 'gpt-5-mini' } }, cfg, 'start', 'codex', { session_id: 'm4', cwd: home }));
+  assert.ok(fromEnv.includes('ask before running migrations'), 'the environment when the input has no model');
+  assert.equal(runHook(ctx, cfg, 'start', 'codex', { session_id: 'm5', cwd: home }), '', 'unknown model, no project: nothing');
+  assert.ok(!fs.readFileSync(path.join(home, '.codex/AGENTS.md'), 'utf8').includes('migrations'), "a tool's instruction file is shared by every model, so model text stays out of it");
+
+  lines.length = 0;
+  await cli(ctx, 'render', 'claude', '--model', 'claude-opus-4-5');
+  const shown = lines.join('\n');
+  assert.ok(shown.includes('Added at session start for claude-opus-4-5') && shown.includes('plan mode for refactors'));
+  lines.length = 0;
+  await cli(ctx, 'render', 'codex', '--model', 'o3');
+  assert.match(lines.join('\n'), /nothing: no file/);
+});
+
+test('per-model instructions: Windows home', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-win-'));
+  const ctx = createCtx({ home, env: { PATH: '', USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming') }, platform: 'win32', out: () => {}, now: () => new Date(2026, 11, 7, 9, 30), interactive: false, cwd: home, ancestors: () => [] });
+  await cli(ctx, 'init');
+  fs.mkdirSync(path.join(home, '.friday', 'instructions', 'harness', 'devin', 'model'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.friday', 'instructions', 'harness', 'devin', 'model', 'swe.md'), '- SWE model note');
+  const { modelInstructions } = await import('../src/instructions.js');
+  assert.equal(modelInstructions(ctx, 'devin', 'SWE-1.5').text, '- SWE model note');
+});

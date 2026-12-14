@@ -28,6 +28,7 @@ Why Friday is shaped the way it is. Newest first within each section. Add an ent
 
 ## Rendering and installation
 
+- **Instructions per tool and per model, both optional.** RULES.md is the layer every tool gets; `instructions/harness/<tool>.md` adds to one tool's file. A model can't have its own file, because a tool reads one instruction file whatever model the user picks, so per-model text (`instructions/model/<prefix>.md`, then `instructions/harness/<tool>/model/<prefix>.md`) is added by the session-start hook, which knows the model: Codex and Claude Code put it in the hook input, other tools only through env vars (`DEVIN_MODEL`, `COPILOT_MODEL`, …) if set. Files match by prefix of the model id and the longest prefix wins, so `claude-opus.md` beats `claude.md`. Capped at 4,000 characters, under what Codex honours. Where the model is unknown only the tool and global layers apply. `friday render <tool> --model <id>` shows what a model would get. (2026-12-14)
 - **Inline content, except where the tool can import.** Agents skip "go read this file" instructions. Only Claude Code resolves `@imports`, so it imports `~/.friday/*.md` live; the others get content rendered in and re-rendered on every change.
 - **Persona wording is layered, never "You are X".** Each tool's system prompt already asserts an identity (Devin's literally starts "You are Devin…"). See `docs/prompting.md`.
 - **Global and user-level locations only.** Never repo files: personal memory would be committed.

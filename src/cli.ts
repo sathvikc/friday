@@ -11,7 +11,7 @@ import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill }
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { detectSource } from './source.js';
-import { renderInstructions } from './instructions.js';
+import { modelInstructions, renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { BASE_TEMPLATE } from './templates.js';
 import { spawnSync } from 'node:child_process';
@@ -41,7 +41,7 @@ Setup
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
-  friday render <tool>                 Print exactly what a tool receives
+  friday render <tool> [--model <id>]  Print exactly what a tool receives (and what a model adds at start)
   friday edit <soul|user|rules|...>    Open a memory file in your editor, then sync every tool
   friday template [--eject]            Print the instruction template (--eject: copy it to edit)
 
@@ -520,8 +520,15 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     case 'render': {
       const cfg = loadConfig(ctx);
       const id = args.pos[0];
-      if (!id) throw new FridayError('Usage: friday render <tool>');
-      out(renderInstructions(ctx, cfg, getAdapter(ctx, id)).trimEnd());
+      if (!id) throw new FridayError('Usage: friday render <tool> [--model <id>]');
+      const adapter = getAdapter(ctx, id);
+      out(renderInstructions(ctx, cfg, adapter).trimEnd());
+      const model = str(args, 'model');
+      if (model) {
+        const m = modelInstructions(ctx, adapter.id, model);
+        out(`\n---\nAdded at session start for ${m.key ?? model}${m.files.length ? ` (${m.files.map((f) => pretty(f, ctx)).join(', ')})` : ''}:`);
+        out(m.text || '(nothing: no file in instructions/model/ or instructions/harness/' + adapter.id + '/model/ matches)');
+      }
       return 0;
     }
 

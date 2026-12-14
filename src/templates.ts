@@ -59,6 +59,10 @@ export const HOME_FILES: Record<string, string> = {
   'instructions/README.md': `# Instructions
 <!-- What every tool receives is rendered from Friday's built-in template plus your memory files.
      - Per-tool additions: create harness/<tool-id>.md (devin.md, copilot.md, codex.md, claude.md).
+     - Per-model additions, in every tool: model/<prefix>.md, e.g. model/gpt-5.md or model/claude-opus.md.
+       The longest prefix of the model id wins. Added at session start where the tool reports its model
+       (Codex, Claude Code; elsewhere DEVIN_MODEL, COPILOT_MODEL, …).
+     - Per-model additions in one tool: harness/<tool-id>/model/<prefix>.md, added after model/.
      - Own the whole template: \`friday template --eject\` writes base.md here (you then stop getting upgrades).
      Templates support {{var}}, {{#if x}}…{{else}}…{{/if}} and {{#unless x}}. Preview with \`friday render <tool>\`. -->
 `,

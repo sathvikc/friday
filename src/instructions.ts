@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, resolvePath } from './context.js';
 import type { Config } from './config.js';
-import { exists, findBin, readText } from './fsx.js';
+import { exists, findBin, listDir, readText } from './fsx.js';
 import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE } from './templates.js';
@@ -76,4 +76,49 @@ export function fileModeContent(adapter: AdapterSpec, body: string): string {
 
 export function renderSkill(ctx: Ctx, cfg: Config, raw: string): string {
   return raw.replace(/\{\{cmd\}\}/g, resolveCommand(ctx, cfg));
+}
+
+// ---------- per-model instructions ----------
+
+/**
+ * A model id as the tools report it, reduced to what files are matched against:
+ * "anthropic/claude-opus-4-5[1m]" → "claude-opus-4-5". Claude Code may send an object.
+ */
+export function modelKey(model: unknown): string | undefined {
+  const raw = typeof model === 'string' ? model : model && typeof model === 'object' ? (model as { id?: unknown }).id : undefined;
+  if (typeof raw !== 'string') return undefined;
+  const key = raw.trim().toLowerCase().split('/').pop()!.replace(/\[[^\]]*\]$/, '').trim();
+  return key || undefined;
+}
+
+/** Most-specific match in one folder: the longest file name (without .md) that the model id starts with. */
+function pickByPrefix(dir: string, key: string): string | undefined {
+  const names = listDir(dir)
+    .filter((f) => f.endsWith('.md') && f !== 'README.md')
+    .map((f) => f.slice(0, -3))
+    .filter((n) => n && key.startsWith(n.toLowerCase()))
+    .sort((a, b) => b.length - a.length);
+  return names[0] ? path.join(dir, `${names[0]}.md`) : undefined;
+}
+
+/** Characters of model instructions a session start may add. Codex honours ~2,500 tokens, Claude Code 10,000 characters. */
+export const MODEL_CONTEXT_MAX = 4000;
+
+/**
+ * Instructions the user wrote for one model, in any tool (`instructions/model/<prefix>.md`) and in one
+ * tool (`instructions/harness/<tool>/model/<prefix>.md`), the second last so it can refine the first.
+ * A tool's instruction file is shared by every model, so these reach the session through the start hook,
+ * which knows the model.
+ */
+export function modelInstructions(ctx: Ctx, toolId: string, model: unknown): { key?: string; text: string; files: string[] } {
+  const key = modelKey(model);
+  if (!key) return { text: '', files: [] };
+  const base = path.join(ctx.fridayHome, 'instructions');
+  const files = [pickByPrefix(path.join(base, 'model'), key), pickByPrefix(path.join(base, 'harness', toolId, 'model'), key)].filter((f): f is string => !!f);
+  let text = files
+    .map((f) => cleanForPrompt(readText(f) ?? ''))
+    .filter(Boolean)
+    .join('\n\n');
+  if (text.length > MODEL_CONTEXT_MAX) text = `${text.slice(0, MODEL_CONTEXT_MAX - 1).trimEnd()}…`;
+  return { key, text, files };
 }
