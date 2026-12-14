@@ -72,6 +72,10 @@ test('teach routing', () => {
   assert.equal(routeTeaching('Always open PRs as drafts'), 'rules');
   assert.equal(routeTeaching('Use pnpm, never npm'), 'rules');
   assert.equal(routeTeaching('The ledger service runs on Postgres 17'), 'memory');
+  assert.equal(routeTeaching('I prefer squash merges'), 'rules');
+  assert.equal(routeTeaching("I don't like merge commits"), 'rules');
+  assert.equal(routeTeaching("I'd rather get one PR per change"), 'rules');
+  assert.equal(routeTeaching('I work on the platform team'), 'user');
 });
 
 test('arg parsing: flags, values, --, stdin dash', () => {

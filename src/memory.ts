@@ -108,6 +108,8 @@ export type TeachTarget = 'user' | 'rules' | 'memory';
 /** Route a teaching to the right file when the caller didn't say. */
 export function routeTeaching(text: string): TeachTarget {
   const t = text.trim().toLowerCase();
+  // "I prefer…", "I don't like…" are how-to-work rules even though they start with "I".
+  if (/^i(?:'d| would)? (?:prefer|want|like|love|hate|rather|never|always)\b|^i (?:don't|do not|dont) (?:like|want)\b/.test(t)) return 'rules';
   if (/^(i|i'm|i am|i've|i'd|my|me|we|our)\b/.test(t)) return 'user';
   if (/^(always|never|don't|do not|dont|avoid|prefer|use|stop|from now on|when|before|after|make sure|remember to|no )\b/.test(t)) return 'rules';
   if (/\b(always|never)\b/.test(t)) return 'rules';
