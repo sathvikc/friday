@@ -104,7 +104,7 @@ Run each in at least Claude Code and one other tool.
 
 ## 8. Activity log and programs
 
-Run `friday init` once first, so an existing home gets `programs/`.
+Run `friday init` once first, so an existing home gets `programs/`. GitHub is off by default since 2026-12-14: for 8.1–8.4 set `"activity": {"github": true}`, or skip them and use section 9 for your own code host.
 
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
@@ -123,3 +123,23 @@ Run `friday init` once first, so an existing home gets `programs/`.
 | 8.13 | Takeover | Open a PR whose title has the ticket key, run sprint-start again | The ticket's line is ticked "(resolved …)"; no new call | |
 | 8.14 | Proceed | In a session: "proceed with <KEY>" | The agent reads the plan, checks the ticket and branch first, and doesn't push or open a PR until you say so | |
 | 8.15 | Own check | A program with `command: ["/path/to/script"]` printing one JSON line, then one printing `{"wakeAgent": false}` | One digest line; the second leaves the digest as it was | |
+
+## 9. Tools for your systems
+
+Unit tests cover the tool runner, the queue and the drafting prompt with fake runners and local scripts. These need your real systems, your browser and a logged-in tool.
+
+| # | Check | How | Expected | Result |
+|---|---|---|---|---|
+| 9.1 | Token tool for your code host | In Claude Code: "make a Friday tool that lists my open merge requests on <GitLab/Bitbucket URL>" | It uses skill friday-make-tool, runs `friday tool new`, asks you to put the token in the env var it names, explores once, and `friday tool run <name>` prints one short line per MR. The token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
+| 9.2 | Lean output | Ask for a tool that reads one PR's review comments, human vs bot | A line per comment with author, bot flag, path, line, text; compare its size with the raw API (`wc -c`). Expect well under a tenth | |
+| 9.3 | Cookie tool, keychain | For Argo CD or another internal app your company allows: copy the session cookie from the browser's dev tools into the keychain (`security add-generic-password -s argo -a me -w '<cookie>'`), then ask for a tool with `secretCommand: ["security", "find-generic-password", "-s", "argo", "-w"]` | It calls the app's JSON API (the one the page calls in the Network tab), not HTML. Works with no env var | |
+| 9.4 | Expired cookie | Sign out of the app in the browser, run the tool | `... didn't accept the session cookie (sign in again in the browser, then refresh it ...)`; `friday tool list` shows the error | |
+| 9.5 | Windows | 9.1 on Windows, the secret from `secretCommand` (a PowerShell `Get-Secret` or `cmdkey`-based script) | Same as 9.1 | |
+| 9.6 | Agents see kept tools | After 9.1, open Codex, Copilot CLI and Devin and ask the same question | Each runs `friday tool run <name>` (or MCP `run_tool`) instead of calling the API itself | |
+| 9.7 | Note, don't build | Mid-task in each tool, have it query an internal system twice by hand | It runs `friday tool want <name> "<note>"` once and carries on; `friday tool queue` shows one line, counted again if another tool notes the same name | |
+| 9.8 | Background draft | `friday job run` with Claude Code or Codex as runner (`friday job use claude/haiku`) | `Tools: drafted <name>.`; `tools/<name>/TOOL.md` says `status: draft`; `friday digest` has the "ready to try" line; one call counted in `friday job status` | |
+| 9.9 | Draft quality | Read the drafted script | Read-only calls to the host in the note only, secret from `FRIDAY_SECRET`, exit 3 on 401/403/redirect, only the fields the note named | |
+| 9.10 | Approve | `friday tool run <name> <args>`, then `friday tool approve <name>` | The tool appears in `friday render claude` under "Tools for the user's systems"; drafts never do | |
+| 9.11 | Reject | `friday tool reject <name>` on another draft, then note the same idea again from an agent | The folder is gone; the agent is told it was turned down | |
+| 9.12 | Tool as a source | Add `{"id": "gitlab", "tool": "<name>"}` to `activity.sources`, with the tool printing `key`, `title`, `state`, `kind: "pr"`, `roles: ["author"]`, `created`, `updated` | `friday activity poll` logs your MRs; `stale-prs` raises one left idle | |
+

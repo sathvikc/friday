@@ -23,14 +23,16 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   MEMORY.md                   curated long-term facts (small on purpose, capped)
   HEARTBEAT.md                kept for OpenClaw/Hermes compatibility; scheduled checks are programs
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
-  activity/YYYY-MM-DD.md      what happened on GitHub and Jira, logged by code, no model (`friday activity`)
+  activity/YYYY-MM-DD.md      what happened in your trackers and code hosts, logged by code, no model (`friday activity`)
   programs/*.md               scheduled checks: stale PRs, review requests, sprint start (`friday program`)
   prep/*.md                   plans a program prepared for you to review; nothing is started
+  tools/<name>/               small scripts agents wrote for your systems (TOOL.md + script; `friday tool`)
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
   inbox/agent.md              open work the background job found; the next session in that project starts with it
   inbox/user.md               what the background job proposes for USER and RULES (`friday review`)
   inbox/digest.md             what programs found, newest day first; tick a line or `friday digest done`
+  inbox/tools.md              tool ideas agents noted mid-task, drafted in the background (`friday tool queue`)
   imports/<tool>/             copies of what each tool already knew (`friday import`)
   skills/<name>/SKILL.md      shared skills, installed into every tool
   instructions/base.md        the template every tool receives (edit it)
@@ -96,11 +98,15 @@ Install asks who does background work. By default every installed tool is tried 
 
 `recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
 
-**Activity log and programs.** Each job run first polls what you did, with code and no model: your PRs, reviews and review requests through `gh` (GitHub Enterprise too, with `activity.github.host`), your Jira tickets where `activity.jira` is set, and any command of your own in `activity.sources` that prints JSON lines. Each event (opened, merged, reviewed, moved to In Progress) is written once to `activity/<day>.md`, dated when it happened, so `recall` answers "what did I do last week" without a model. A source that fails keeps its last known state, so nothing reads as closed because the network was down. Jira's token never goes in `friday.json`: set `JIRA_API_TOKEN` (or `tokenEnv`), or give `tokenCommand`, such as a keychain lookup.
+**Tools for your systems.** Friday doesn't assume GitHub or Jira: companies run GitLab, Bitbucket, Rally, Monday and their own internal apps. Instead, agents build small tools. A tool is a folder in `tools/` with a `TOOL.md` (what it returns, how it signs in) and a zero-dependency script that makes the calls once and prints only the fields that answer the question, so the next time costs one call and a few hundred characters (a test against this repo's GitHub API: 24 KB of raw JSON became 1.2 KB). Sign-in is, in order: the system's official API with a narrow token; a CLI you're already signed in to (`gh`, `glab`, `az`); or, for an internal app where your company allows it, your browser session's cookie sent to the same JSON API the web page calls, never scraped HTML. Tokens and cookies never go in the folder or in `friday.json`: `secretEnv` names an environment variable, or `secretCommand` reads it from your keychain, and the script gets it as `FRIDAY_SECRET`. A tool whose files look like they hold a secret doesn't run. An expired sign-in exits 3, and Friday tells you which variable to refresh. Every agent sees the tools you kept in its rules and runs them through `friday tool run` or the MCP tool `run_tool`.
 
-Programs then read that log. Each one is a file in `programs/` with a schedule (`every`, `hours`, `days`), a check, and what to do with what it finds. Three ship: `stale-prs` and `review-requests` (on, no model) and `sprint-start` (off, because it spends model calls: for each new ticket assigned to you, it drafts a plan in `prep/` with a tool you already have, run headless with tools off). A check can also be your own command (`command: ["..."]`), one item per line; empty output or a last line of `{"wakeAgent": false}` means nothing to do. What programs find lands in `inbox/digest.md`. Before raising anything, a program checks the current state: a PR you already updated, or a ticket you already opened a PR for, is marked resolved, not nagged about. An item comes back only after `remind` hours, and a line you tick stays done until the item changes. The next session in any tool mentions up to three new items once a day. Nothing is pushed, posted or opened: when you say proceed, open a PR or ask for approval, the agent checks the ticket and branch first and does only that.
+An agent doesn't stop a task to build one. When it notices a tool would help, it notes the idea in one line (`friday tool want <name> "<system, calls, fields>"`, MCP `want_tool`) and carries on. The next job run drafts it with your own tool, headless with its tools off, and the digest tells you it's ready. A draft doesn't run in the background or reach any agent's rules until you try it (`friday tool run`) and keep it (`friday tool approve`). `friday tool reject` drops it for good. Ask an agent to build one now and it uses skill `friday-make-tool`.
 
-Homes made before this release get the program files with `friday init`.
+**Activity log and programs.** Each job run first polls what you did, with code and no model, from the sources in `activity.sources`: each a saved tool (`{"id": "gitlab", "tool": "gl-my-mrs"}`) or a command that prints JSON lines (`key`, `title`, `state`, `kind`, `ref`, `url`, `created`, `updated`, `closed`, `roles`). GitHub through `gh` (`activity.github: true`, Enterprise with `activity.github.host`) and Jira (`activity.jira`) are built in as shortcuts, off until you turn them on. Each event (opened, merged, reviewed, moved to In Progress) is written once to `activity/<day>.md`, dated when it happened, so `recall` answers "what did I do last week" without a model. A source that fails keeps its last known state, so nothing reads as closed because the network was down. Jira's token never goes in `friday.json`: set `JIRA_API_TOKEN` (or `tokenEnv`), or give `tokenCommand`, such as a keychain lookup.
+
+Programs then read that log. Each one is a file in `programs/` with a schedule (`every`, `hours`, `days`), a check, and what to do with what it finds. Three ship: `stale-prs` and `review-requests` (on, no model) and `sprint-start` (off, because it spends model calls: for each new ticket assigned to you, it drafts a plan in `prep/` with a tool you already have, run headless with tools off). A check can also be a saved tool (`tool: <name>`, `args: ...`) or your own command (`command: ["..."]`), one item per line; empty output or a last line of `{"wakeAgent": false}` means nothing to do. What programs find lands in `inbox/digest.md`. Before raising anything, a program checks the current state: a PR you already updated, or a ticket you already opened a PR for, is marked resolved, not nagged about. An item comes back only after `remind` hours, and a line you tick stays done until the item changes. The next session in any tool mentions up to three new items once a day. Nothing is pushed, posted or opened: when you say proceed, open a PR or ask for approval, the agent checks the ticket and branch first and does only that.
+
+`stale-prs` and `review-requests` read whatever source reports `kind: pr` items with your `roles`, so they work for GitLab or Bitbucket once a tool reports them. Homes made before this release get the program and tool files with `friday init`.
 
 ## Commands
 
@@ -125,7 +131,8 @@ Homes made before this release get the program files with `friday init`.
 | `friday job [status\|run\|on\|off]` | The background job that distills finished sessions. |
 | `friday job use <tool>[/model[/effort\|tier]] ...` | Who does background work, tried in order. |
 | `friday models [tool...] [--refresh] [--json]` | Models each tool takes: context, effort levels, routing tiers, price. |
-| `friday activity [log [--days n] \| poll \| status]` | What happened on GitHub and Jira, logged without a model. `poll` refreshes now. |
+| `friday activity [log [--days n] \| poll \| status]` | What happened in your sources, logged without a model. `poll` refreshes now. |
+| `friday tool [list \| queue \| run <name> [args…] \| new <name> \| want <name> "<note>" \| approve <name> \| reject <name>]` | Tools agents made for your systems, and ideas waiting to be drafted. `new` scaffolds one (`--auth token\|cookie\|cli\|none`, `--system`, `--description`). |
 | `friday program [list \| run <name> \| on <name> \| off <name>]` | Scheduled checks. `run` runs one now, whatever its schedule. |
 | `friday digest [--all] \| done <n,...>` | What programs found. `done` ticks items off. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
@@ -162,6 +169,7 @@ Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped 
 4. ✅ Session hooks: project notes at start, capture at end and before compaction; BM25 recall
 5. ✅ Import at install, background job that distills sessions into memory, `friday review`
 6. ✅ Which fact goes in which file, in every tool's rules; activity log (GitHub, Jira, own commands); programs with a daily digest and sprint-start prep
+7. ✅ No built-in tracker or code host: saved tools for any system (token, signed-in CLI, or an allowed session cookie), token-lean output, ideas noted mid-task and drafted in the background for you to keep
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 

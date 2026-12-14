@@ -12,14 +12,16 @@ Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a
 | `RULES.md` | How the AI should work, in your words: "always", "never", "I prefer" | `friday teach --as rule`, accepted `friday review` proposals, you | In every tool's instructions (capped) |
 | `MEMORY.md` | The few facts nearly every session needs | `friday teach --as memory`, you | In every tool's instructions (capped, small on purpose) |
 | `journal/<day>.md` | Everything else learned along the way: decisions, causes, how a system works, where work stands. One dated line each, tagged with tool and project | `friday remember` (agents, unasked), the background job (`#distilled`), hooks | Last 3 days in every tool (what agents wrote on purpose); the current project's notes at session start; the rest through `recall` |
-| `activity/<day>.md` | What happened in GitHub and Jira: your PRs opened, merged, reviewed; tickets assigned and moved | The background job, model-free (`friday activity`) | Through `recall` and `friday activity` |
+| `activity/<day>.md` | What happened in your trackers and code hosts: PRs opened, merged, reviewed; tickets assigned and moved; whatever your sources report | The background job, model-free (`friday activity`), from `activity.sources` | Through `recall` and `friday activity` |
 | `topics/*.md` | Long-lived notes by subject, when the journal isn't enough | You | Through `recall` |
 | `skills/<name>/` | Steps you repeat: a deploy, a release, a triage | `friday teach --skill`, you | Installed into every tool's skills folder |
+| `tools/<name>/` | A script that answers one question about one of your systems (GitLab MR threads, Argo CD apps out of sync), printing only the needed fields. Never a token or cookie: those come from an env var or keychain command | Agents with skill `friday-make-tool` when you ask; background work drafts from `inbox/tools.md`; you keep a draft with `friday tool approve` | Kept tools are listed in every tool's instructions; agents run them with `friday tool run` or MCP `run_tool` |
 | `programs/*.md` | Scheduled checks: what to look at, when, what to prepare, what needs your yes | You | Run by the background job; results in `inbox/digest.md` |
 | `prep/*.md` | Plans a program drafted for you to review, one per ticket. Nothing is started | Programs with `then: prepare` | Named in the digest line; the agent reads it when you say proceed |
 | `inbox/agent.md` | Open work from earlier sessions | The background job | The next session in that project starts with it |
 | `inbox/user.md` | Proposed edits to USER and RULES, with your own words as evidence | The background job | `friday review` |
 | `inbox/digest.md` | What programs found: forgotten PRs, review requests, prepared tickets | Programs | Session start (a few new items a day), `friday digest` |
+| `inbox/tools.md` | Tool ideas agents noted mid-task, one line each, with a status (proposed, drafted, approved, blocked, rejected) | `friday tool want` (agents, unasked), the background job, `approve`/`reject` | `friday tool queue`; a ready draft is announced in the digest |
 | `sessions/`, `conversations/` | Every tool's sessions as plain conversation; conversations an agent saved | Hooks, `friday archive`, `friday save-conversation` | Through `recall` |
 | `imports/<tool>/` | Copies of what each tool already knew | `friday import` | Through `recall` |
 | `instructions/` | Your own additions per tool and per model, or the whole template | You | Rendered into each tool, or added at session start for a model |
@@ -32,6 +34,7 @@ Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a
 - **Does nearly every session in every tool need it?** `MEMORY.md`, and only when you ask to keep it for good. Everything in it costs tokens in every session, so it stays small.
 - **Anything else worth knowing later?** The journal, through `remember`. It is dated, tagged with the tool and project, and `recall` finds it.
 - **Steps?** A skill.
+- **A script that fetches something from one of your systems?** A tool. Mid-task, an agent only notes the idea (`tool want`); the tool is drafted later.
 - **Already in the repo, its docs or the ticket?** Leave it there. Friday is personal memory; it never writes project files.
 
 ## Why it's split this way
