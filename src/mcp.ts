@@ -80,6 +80,28 @@ export const TOOLS: ToolDef[] = [
     },
     argv: (a) => ['save-conversation', ...(typeof a.title === 'string' ? ['--title', a.title] : []), '--', str(a.conversation, 'conversation')],
   },
+  {
+    name: 'run_tool',
+    description:
+      "Run one of the user's saved tools (listed in your instructions under \"Tools for the user's systems\"): a script that answers a question about one of their systems in one call and returns only what's needed, with sign-in handled by Friday. Prefer it to calling that system's API or CLI by hand.",
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' }, args: { type: 'array', items: { type: 'string' }, description: 'Arguments, as its description says.' } },
+      required: ['name'],
+    },
+    argv: (a) => ['tool', 'run', str(a.name, 'name'), '--', ...(Array.isArray(a.args) ? a.args.map(String) : [])],
+  },
+  {
+    name: 'want_tool',
+    description:
+      'Note an idea for a saved tool, then carry on with your task: background work drafts it for the user to try. Use when you query a system the user works with and the same kind of question is likely again, or the raw output was far bigger than the answer. The note says the system and its address, the calls you made, the arguments, the fields that answered the question, and how sign-in works. Never a token or cookie.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'kebab-case, like gitlab-mr-threads.' }, note: { type: 'string' } },
+      required: ['name', 'note'],
+    },
+    argv: (a) => ['tool', 'want', str(a.name, 'name'), '--', str(a.note, 'note')],
+  },
 ];
 
 export const PROTOCOL_VERSION = '2025-06-18';

@@ -76,6 +76,7 @@ export const HOME_FILES: Record<string, string> = {
      hours: 9-18                  only in these local hours (optional)
      days: mon-fri                only on these days (optional)
      check: stale-prs             a built-in check (stale-prs, review-requests, new-tickets), or
+     tool: gitlab-stale-mrs       a saved tool as the check (tools/), with args: ["group/project"]; or
      command: ["~/bin/check.sh"]  your own check: one item per line (text, or {"key","text","url"} JSON);
                                   no output, or {"wakeAgent": false} as the last line, means nothing to do.
                                   It can read the activity snapshot at $FRIDAY_ACTIVITY.
@@ -84,10 +85,25 @@ export const HOME_FILES: Record<string, string> = {
      remind: 24                   hours before an item still open is raised again
      max: 5                       items per run
 
-     Checks run without a model, on the activity log the job refreshed just before (GitHub, Jira), so a
+     Built-in checks read the activity log (activity.sources in friday.json), refreshed just before, so a
      nudge never rests on stale notes. An item that stops matching (the PR moved, you started the ticket)
      is ticked as resolved. Nothing is ever pushed, opened, posted or merged: you decide in your own tool.
      \`friday program list\` shows them, \`friday program run <name>\` runs one now, \`friday digest\` shows results. -->
+`,
+
+  'tools/README.md': `# Tools
+<!-- Small scripts that answer a question about one of your systems in one call, returning only what's needed.
+     One folder each: tools/<name>/TOOL.md (description, how to run it, how it signs in) and the script.
+
+     Agents note ideas while they work (\`friday tool want\`, kept in inbox/tools.md); background work drafts
+     them with your own tool, its tools off. A draft doesn't run in the background or show up in agents'
+     instructions until you try it (\`friday tool run <name>\`) and keep it (\`friday tool approve <name>\`).
+     Ask any agent to make or fix one: skill friday-make-tool.
+
+     Secrets never go in these files: TOOL.md says where they are (secretEnv: VAR, or secretCommand: a keychain
+     lookup) and Friday passes them to the script as FRIDAY_SECRET. A tool that looks like it holds one won't run.
+     Tools that feed the activity log print JSON lines: key, title, state, kind, ref, phase, url, created,
+     updated, closed, roles (see skill friday-make-tool). -->
 `,
 
   'programs/stale-prs.md': `---
@@ -129,7 +145,8 @@ then: prepare
 max: 3
 remind: 72
 ---
-<!-- Tickets assigned to you that nobody started (needs \`activity.jira\` in friday.json). Turning this on spends
+<!-- Tickets assigned to you that nobody started (needs a tracker in activity.sources: items with kind "ticket",
+     phase "new" and a ref like ABC-12). Turning this on spends
      model calls from the job's daily budget: one per ticket. A ticket you move or open a PR for resolves. -->
 For each ticket, write:
 1. What it asks for, in two or three sentences, and the acceptance criteria if it has them.
@@ -202,7 +219,7 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 {{/if}}
 
 ## Using memory
-{{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
+{{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`; \`run_tool\` and \`want_tool\` for the tools below). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
 - Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": \`{{cmd}} recall "<2-4 keywords>"\`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
 - Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: \`{{cmd}} remember "<one line>"\`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
 - Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
@@ -222,6 +239,13 @@ Where each kind of thing goes:
 {{#if caps.skills}}
 Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-save-conversation\` walk through these.
 {{/if}}
+
+## Tools for the user's systems
+{{#if tools}}
+Saved tools return only what a question needs, with sign-in handled by Friday. Use one before calling the system's API or CLI by hand: \`{{cmd}} tool run <name> <args>\`.
+{{tools}}
+{{/if}}
+When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: \`{{cmd}} tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"\`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks{{#if caps.skills}} (skill \`friday-make-tool\`){{/if}}.
 
 ## When rules overlap
 A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and \`remember\` what you find. Ask the user only when neither settles it.
@@ -282,6 +306,31 @@ Teach only what the user said, in their words. Your own conclusions go to \`frid
 Never write to SOUL.md or IDENTITY.md (who the AI is): the user writes those. A lasting change of tone they ask for ("be blunter") is a rule; \`{{cmd}} edit soul\` is how they change the soul itself. What a repo, its docs or a ticket already hold stays there.
 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently. Tell the user it's saved only after Friday printed that it was.
+`,
+
+  'friday-make-tool': `---
+name: friday-make-tool
+description: Build or fix a small saved tool that answers a question about one of the user's systems (code host, tracker, CI, deploys, an internal web app) in one call, returning only the fields needed. Use when the user asks for a tool or script for a system, or to finish a draft Friday made in the background.
+---
+# Make a Friday tool
+
+A tool is a short script in \`~/.friday/tools/<name>/\` that every AI tool the user works with can run with \`{{cmd}} tool run <name> <args>\`. It replaces walking an API by hand: one call, a few hundred characters out, instead of pages of raw JSON.
+
+If you're in the middle of other work, don't build it now: \`{{cmd}} tool want <name> "<note>"\` and carry on. Build it here only when the user asked, or is finishing a draft (\`{{cmd}} tool queue\`).
+
+1. **Check first.** \`{{cmd}} tool list\`. Extend a tool that covers the system rather than making a second one.
+2. **Pick how it signs in**, in this order:
+   - The system's official API with a token the user creates. Ask for the narrowest one: read-only scopes, one project, an expiry.
+   - A CLI the user is already signed in to (\`gh\`, \`glab\`, \`az\`, \`kubectl\`, \`argocd\`): \`auth: cli\`, no secret.
+   - Only for an internal app with no token access, and only when the user says their company allows it: the session cookie from their browser, sent to the same JSON API the web app calls (find the request in the browser's Network panel). Never parse HTML, and never read the browser's cookie files yourself; the user copies the cookie into an environment variable or their keychain.
+3. **Keep secrets out of the folder.** \`~/.friday\` is a git repo. Name where the secret lives in TOOL.md, \`secretEnv: GITLAB_TOKEN\` or \`secretCommand: ["security", "find-generic-password", "-s", "gitlab", "-w"]\`; Friday passes it to the script as \`FRIDAY_SECRET\`. Friday refuses to run a tool whose files look like they hold one.
+4. **Explore once.** \`{{cmd}} tool new <name> --system "<system>" --auth <token|cookie|cli|none> --description "<what it prints; args>"\` makes TOOL.md and a script to fill in. Make the few calls the question needs, look at what comes back, and decide which fields answer it.
+5. **Print only that.** One compact JSON object per line, or short text lines. Drop what the question doesn't need: bot comments, resolved or outdated threads, avatars, links to links. Example for "what's left to address on this PR": one line per unresolved review thread with \`author\`, \`bot\` (true for Copilot and other apps), \`path\`, \`line\` and the comment text, newest last.
+6. **Read only.** GET requests and read commands. A tool that changes something (posts, approves, merges, deploys) gets \`writes: true\`; it never runs in the background, and you run it only when the user asks, each time.
+7. **Handle an expired sign-in.** On 401, 403 or a redirect to a sign-in page, print why to stderr and exit 3; Friday tells the user to refresh the token or cookie.
+8. **Try it** with \`{{cmd}} tool run <name> <args>\` and fix it until the output is right and small. Write in the notes under TOOL.md's front matter the endpoints it calls, what each field means and a sample line, so the next agent can fix it without exploring again.
+9. **Feeding the activity log or a program:** print items as JSON lines with \`key\` (stable id), \`title\`, \`state\`, \`kind\` (pr, issue, ticket, deploy…), \`ref\` (#12, ABC-12), \`phase\` (new, active, done), \`url\`, \`created\`, \`updated\`, \`closed\` (ISO times) and \`roles\` (author, review-requested, reviewer, assignee). The built-in programs read these: stale-prs wants kind pr with role author, sprint-start wants kind ticket with phase new. Then the user adds \`{"id": "<name>", "tool": "<name>"}\` to \`activity.sources\` in friday.json, or \`tool: <name>\` to a program.
+10. **Finishing a draft:** read its note and script, fix it against the real system, run it, and tell the user to keep it with \`{{cmd}} tool approve <name>\`. Approving is the user's step.
 `,
 
   'friday-save-conversation': `---

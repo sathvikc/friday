@@ -24,7 +24,7 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 - 2026-12-07 09:30 [cli] The ledger service runs on Postgres 17
 
 ## Using memory
-Use the `friday` MCP tools (`recall`, `remember`, `teach`, `save_conversation`). If they aren't available, run these in the terminal:
+Use the `friday` MCP tools (`recall`, `remember`, `teach`, `save_conversation`; `run_tool` and `want_tool` for the tools below). If they aren't available, run these in the terminal:
 - Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": `friday recall "<2-4 keywords>"`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
 - Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: `friday remember "<one line>"`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
 - Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
@@ -43,6 +43,10 @@ Where each kind of thing goes:
 - Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
 
 Skills `friday-recall`, `friday-remember`, `friday-teach` and `friday-save-conversation` walk through these.
+
+## Tools for the user's systems
+
+When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: `friday tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks (skill `friday-make-tool`).
 
 ## When rules overlap
 A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and `remember` what you find. Ask the user only when neither settles it.

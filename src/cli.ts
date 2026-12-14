@@ -29,6 +29,8 @@ import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
 import { activityLines, describeActivity, pollActivity } from './activity.js';
+import { approveTool, buildQueuedTools, describeQueue, readQueue, rejectTool, wantTool } from './toolqueue.js';
+import { describeTools, getTool, runTool, scaffoldTool } from './tools.js';
 import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from './programs.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
@@ -65,9 +67,13 @@ Memory
   friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
   friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
   friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
-  friday activity [--days 7] | poll | status              What happened in your GitHub and Jira (logged without a model)
+  friday activity [--days 7] | poll | status              What happened in your trackers and code hosts (logged without a model)
   friday program [list | run <name> [--force] | on <name> | off <name>]   Scheduled checks (~/.friday/programs)
   friday digest [--all] | done <n,...>                    What programs found; tick what's handled
+  friday tool [list | run <name> [args...] | new <name> [--description D] [--system S] [--auth token|cookie|cli|none] [--secret-env VAR]]
+                                                          Saved tools: one call that returns only what's needed
+  friday tool want <name> "<system, calls made, fields needed>"   Note a tool idea; background work drafts it
+  friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -290,6 +296,13 @@ async function selectAdapters(ctx: Ctx, args: Args, cfg: Config, mode: 'install'
 }
 
 export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<number> {
+  // `tool run <name> ...`: everything after the name belongs to the tool, flags included.
+  let toolArgs: string[] = [];
+  if (argv[0] === 'tool' && argv[1] === 'run' && argv.length > 3) {
+    toolArgs = argv.slice(3);
+    if (toolArgs[0] === '--') toolArgs = toolArgs.slice(1);
+    argv = argv.slice(0, 3);
+  }
   const args = parseArgs(argv);
   ctx.dryRun = !!args.flags['dry-run'];
   const homeFlag = typeof args.flags.home === 'string' ? args.flags.home : undefined;
@@ -386,6 +399,9 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const r of runPrograms(ctx, cfg).filter((x) => x.ran)) {
           out(`Program ${r.name}: ${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.${r.error ? ` ! ${r.error}` : ''}`);
         }
+        const b = buildQueuedTools(ctx, cfg);
+        const tb = [b.drafted.length ? `drafted ${b.drafted.join(', ')}` : '', b.blocked.length ? `blocked ${b.blocked.join(', ')}` : '', b.error ? `! ${b.error}` : ''].filter(Boolean);
+        if (tb.length) out(`Tools: ${tb.join('; ')}.`);
         const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
         out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
         return s.lastError ? 1 : 0;
@@ -427,7 +443,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       }
       if (sub !== 'log') throw new FridayError('friday activity [--days n] | poll | status');
       const lines = activityLines(ctx, Number(str(args, 'days') ?? 7));
-      if (!lines.length) out('No activity logged yet. `friday activity poll` reads GitHub (through gh) and Jira now.');
+      if (!lines.length) out('No activity logged yet. `friday activity poll` reads every source in activity.sources now (`friday activity status` lists them).');
       for (const l of lines) out(l);
       return 0;
     }
@@ -476,6 +492,61 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (!lines.length) out(loadPrograms(ctx).some((p) => p.enabled) ? 'Nothing waiting.' : 'No program is on. `friday program list` shows them.');
       for (const l of lines) out(`${String(l.n).padStart(3)}. ${l.done ? '[x] ' : ''}${l.day} ${l.text}`);
       return 0;
+    }
+
+    case 'tool':
+    case 'tools': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      const name = args.pos[1];
+      if (sub === 'list') {
+        const lines = describeTools(ctx);
+        if (!lines.length) out('No tools yet. When an agent queries the same system twice, it notes a tool idea (`friday tool want`), and background work drafts it.');
+        else out('Tools:');
+        for (const l of lines) out(l);
+        const waiting = readQueue(ctx).filter((q) => q.status === 'proposed' || q.status === 'drafted' || q.status === 'blocked');
+        if (waiting.length) out(`${waiting.length} idea(s) or draft(s) waiting: \`friday tool queue\``);
+        return 0;
+      }
+      if (sub === 'queue') {
+        const lines = describeQueue(ctx);
+        if (!lines.length) out('No tool ideas yet.');
+        for (const l of lines) out(l);
+        return 0;
+      }
+      if (!name) throw new FridayError(`friday tool ${sub} <name>`);
+      if (sub === 'run') {
+        const r = runTool(ctx, getTool(ctx, name), toolArgs);
+        if (r.output) out(r.output);
+        if (r.cut) out(`[cut: ${r.cut} more characters. Narrow the question, or make the tool print less.]`);
+        if (r.error) throw new FridayError(`${name}: ${r.error}`);
+        return 0;
+      }
+      if (sub === 'new') {
+        const dir = scaffoldTool(ctx, name, { description: str(args, 'description'), system: str(args, 'system'), auth: str(args, 'auth'), secretEnv: str(args, 'secret-env') });
+        out(`Made ${pretty(dir, ctx)}: edit TOOL.md and ${name}.mjs, then \`friday tool run ${name}\`.`);
+        return 0;
+      }
+      if (sub === 'want') {
+        const note = args.pos.slice(2).join(' ');
+        const r = wantTool(ctx, name, note);
+        out(r.message);
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: tool idea ${name}`);
+        return 0;
+      }
+      if (sub === 'approve') {
+        approveTool(ctx, name);
+        afterChange(ctx, cfg, `friday: approve tool ${name}`);
+        out(`Kept ${name}. Every tool's agent now sees it, and background work may run it.`);
+        return 0;
+      }
+      if (sub === 'reject') {
+        const removed = rejectTool(ctx, name);
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: reject tool ${name}`);
+        out(removed ? `Removed the draft of ${name}; it won't be proposed again.` : `${name} won't be proposed again.`);
+        return 0;
+      }
+      throw new FridayError('friday tool [list | run <name> [args...] | new <name> | want <name> "<note>" | queue | approve <name> | reject <name>]');
     }
 
     case 'models': {

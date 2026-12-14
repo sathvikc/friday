@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { toolsForInstructions } from './tools.js';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, resolvePath } from './context.js';
 import type { Config } from './config.js';
@@ -40,6 +41,7 @@ export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec):
     rules: readCurated(ctx, 'rules'),
     memory: readCurated(ctx, 'memory'),
     recent: recentNotes(ctx, cfg),
+    tools: toolsForInstructions(ctx, resolveCommand(ctx, cfg)),
     overlay,
     imports: importLines(ctx, adapter),
   };

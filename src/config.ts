@@ -4,6 +4,14 @@ import { type Ctx, FridayError } from './context.js';
 import { readText, writeText } from './fsx.js';
 import { protectHome } from './home.js';
 
+/** One activity source: a saved tool with its arguments, or a plain command. */
+export interface ActivitySource {
+  id: string;
+  tool?: string;
+  args?: string[];
+  argv?: string[];
+}
+
 export interface Config {
   version: 1;
   /** Adapters Friday is installed into, in priority order. */
@@ -74,7 +82,10 @@ export interface Config {
     every: number;
     /** How far back a poll reads, in days. */
     days: number;
-    /** GitHub through `gh` (its own login); `{ "host": "github.example.com" }` for Enterprise; false turns it off. */
+    /**
+     * Built-in GitHub through `gh` (its own login); `{ "host": "github.example.com" }` for Enterprise. Off by
+     * default: every company has its own mix of systems, so sources are normally tools (see tools.ts).
+     */
     github: boolean | { host?: string };
     /**
      * Jira, when set. `api`: "cloud" (default; needs `email`) or "server" (Data Center, personal access token).
@@ -82,8 +93,11 @@ export interface Config {
      * never from this file. `jql` overrides the default (assigned to you, open or updated recently).
      */
     jira?: { url: string; api?: 'cloud' | 'server'; email?: string; tokenEnv?: string; tokenCommand?: string[]; jql?: string };
-    /** Commands that print items as JSON, for systems Friday doesn't know (a feature-flag service, a release tool). */
-    sources: Array<{ id: string; argv: string[] }>;
+    /**
+     * Where activity comes from: a saved tool (`{ "id": "gitlab", "tool": "gitlab-activity" }`, its secret handled
+     * by Friday) or any command (`argv`). Each prints items as JSON lines (key, title, state, kind, url, updated, roles).
+     */
+    sources: ActivitySource[];
   };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
@@ -114,7 +128,7 @@ export const DEFAULT_CONFIG: Config = {
     minUserTurns: 2,
     minUserChars: 200,
   },
-  activity: { enabled: true, every: 60, days: 14, github: true, sources: [] },
+  activity: { enabled: true, every: 60, days: 14, github: false, sources: [] },
 };
 
 export function configPath(ctx: Ctx): string {

@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError } from './context.js';
-import type { Config } from './config.js';
+import type { ActivitySource, Config } from './config.js';
+import { getTool, runTool } from './tools.js';
 import { findBin, listDir, readText, writeText } from './fsx.js';
 import { dayKey, timeKey } from './memory.js';
 import { gitCommit } from './git.js';
@@ -68,7 +69,7 @@ export type JiraConfig = NonNullable<Config['activity']['jira']>;
 export interface Fetchers {
   github: (ctx: Ctx, cfg: Config, since: Date) => Item[];
   jira: (ctx: Ctx, cfg: Config, since: Date) => Promise<Item[]>;
-  command: (ctx: Ctx, source: { id: string; argv: string[] }) => Item[];
+  command: (ctx: Ctx, source: ActivitySource) => Item[];
 }
 
 const DAY = 86_400_000;
@@ -256,6 +257,14 @@ export const jiraFetch: Fetchers['jira'] = async (ctx, cfg, since) => {
 
 /** A command that prints items as a JSON array or one JSON object per line: {key, title, state, url, ...}. */
 export const commandFetch: Fetchers['command'] = (ctx, source) => {
+  if (source.tool) {
+    // A saved tool: Friday passes its secret and refuses tools that write.
+    const r = runTool(ctx, getTool(ctx, source.tool), source.args ?? [], { background: true });
+    if (r.error) throw new FridayError(r.error);
+    if (r.cut) throw new FridayError(`${source.tool} printed more than its max characters; raise max in its TOOL.md or print less`);
+    return parseItems(source.id, r.output);
+  }
+  if (!source.argv?.length) throw new FridayError('a source needs a tool or an argv');
   const bin = path.isAbsolute(source.argv[0]!) ? source.argv[0]! : findBin(source.argv[0]!, ctx);
   if (!bin) throw new FridayError(`${source.argv[0]} is not on PATH`);
   const r = spawnSync(bin, source.argv.slice(1), { encoding: 'utf8', timeout: 120_000, cwd: ctx.fridayHome, env: { ...ctx.env, FRIDAY_INTERNAL: '1' } });
@@ -285,7 +294,8 @@ export function eventsOf(i: Item): Array<Event & { id: string }> {
   const add = (what: string, at: string | undefined) => {
     if (at) out.push({ id: `${i.key}|${what}`, what, at });
   };
-  if (i.source === 'jira' || i.kind === 'ticket') {
+  // Tickets, and items a tool reports without a creation time (a build, a deploy), log each state they reach.
+  if (i.source === 'jira' || i.kind === 'ticket' || (i.source !== 'github' && !i.created)) {
     add(`status ${i.state}`, i.updated);
     return out;
   }
@@ -328,7 +338,7 @@ export interface PollResult {
   errors: Record<string, string>;
 }
 
-/** Sources that are on: GitHub unless turned off, Jira when configured, command sources. */
+/** Sources that are on: GitHub when turned on, Jira when configured, saved tools and commands in activity.sources. */
 export function activitySources(cfg: Config): string[] {
   return [...(cfg.activity.github !== false ? ['github'] : []), ...(cfg.activity.jira?.url ? ['jira'] : []), ...(cfg.activity.sources ?? []).map((s) => s.id)];
 }
@@ -407,5 +417,8 @@ export function describeActivity(ctx: Ctx, cfg: Config): string[] {
     `Activity log: ${cfg.activity.enabled ? `every ${cfg.activity.every} min` : 'off'}, ${sources.length ? sources.join(', ') : 'no sources'}; last poll ${s.lastPoll ?? 'never'}, ${Object.keys(s.items).length} item(s) tracked`,
   ];
   for (const [src, err] of Object.entries(s.errors)) lines.push(`  ! ${src}: ${err}`);
+  if (!sources.length) {
+    lines.push('  Add a source: ask an agent to make a tool for your tracker or code host (skill friday-make-tool), then list it in activity.sources in friday.json.');
+  }
   return lines;
 }

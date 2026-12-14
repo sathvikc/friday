@@ -5,6 +5,8 @@ import type { Config } from './config.js';
 import { findBin, listDir, readText, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
 import { activitySnapshotPath, activityState, type Item } from './activity.js';
+import { parseCommand, parseFrontMatter } from './frontmatter.js';
+import { getTool, runTool } from './tools.js';
 import { jobRunners, type Runner, runHeadless, releaseLock, spendCall, takeLock } from './job.js';
 import { gitCommit } from './git.js';
 
@@ -39,6 +41,9 @@ export interface Program {
   /** Days of the week it may run on, 0 = Sunday. */
   days?: number[];
   check: string;
+  /** A saved tool to run as the check (its secret handled by Friday), with `args`. */
+  tool?: string;
+  args?: string[];
   command?: string[];
   then: 'digest' | 'prepare';
   /** Hours before an item still open is raised again. */
@@ -140,20 +145,8 @@ export function parseEvery(v: string): number {
 }
 
 /** Split a command written in front matter: a JSON array, or words separated by spaces. */
-function parseCommand(v: string): string[] {
-  const t = v.trim();
-  if (t.startsWith('[')) return JSON.parse(t) as string[];
-  return t.split(/\s+/).filter(Boolean);
-}
-
 export function parseProgram(name: string, file: string, raw: string): Program {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
-  const opts: Record<string, string> = {};
-  for (const line of (m?.[1] ?? '').split('\n')) {
-    const kv = /^\s*([\w-]+)\s*:\s*(.*?)\s*(?:#.*)?$/.exec(line);
-    if (kv) opts[kv[1]!] = kv[2]!.replace(/^["']|["']$/g, '');
-  }
-  const body = (m ? m[2]! : raw).replace(/<!--[\s\S]*?-->/g, '').trim();
+  const { opts, body } = parseFrontMatter(raw);
   const hours = opts.hours ? /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(opts.hours) : null;
   if (opts.hours && !hours) throw new FridayError(`${name}: hours "${opts.hours}" should look like 9-18`);
   const command = opts.command ? parseCommand(opts.command) : undefined;
@@ -166,8 +159,10 @@ export function parseProgram(name: string, file: string, raw: string): Program {
     every: opts.every ? parseEvery(opts.every) : 240,
     ...(hours ? { hours: [Number(hours[1]), Number(hours[2])] as [number, number] } : {}),
     ...(opts.days ? { days: parseDays(opts.days) } : {}),
-    check: opts.check ?? (command ? 'command' : ''),
+    check: opts.check ?? (opts.tool ? 'tool' : command ? 'command' : ''),
     ...(command ? { command } : {}),
+    ...(opts.tool ? { tool: opts.tool } : {}),
+    ...(opts.args ? { args: parseCommand(opts.args) } : {}),
     then,
     remind: opts.remind ? Number(opts.remind) : 24,
     max: opts.max ? Number(opts.max) : 5,
@@ -280,6 +275,12 @@ export function parseCheckOutput(stdout: string): CheckResult {
 }
 
 export function runCheck(ctx: Ctx, p: Program, now: Date): CheckResult {
+  if (p.check === 'tool') {
+    if (!p.tool) throw new FridayError(`${p.name}: check is tool but no tool is set`);
+    const r = runTool(ctx, getTool(ctx, p.tool), p.args ?? [], { background: true });
+    if (r.error) throw new FridayError(`${p.name}: ${r.error}`);
+    return parseCheckOutput(r.output);
+  }
   if (p.check === 'command') {
     if (!p.command?.length) throw new FridayError(`${p.name}: check is command but no command is set`);
     const bin = path.isAbsolute(p.command[0]!) ? p.command[0]! : findBin(p.command[0]!, ctx);
@@ -294,7 +295,7 @@ export function runCheck(ctx: Ctx, p: Program, now: Date): CheckResult {
     return parseCheckOutput(r.stdout ?? '');
   }
   const check = CHECKS[p.check];
-  if (!check) throw new FridayError(`${p.name}: no check "${p.check}" (built in: ${Object.keys(CHECKS).join(', ')}, or command)`);
+  if (!check) throw new FridayError(`${p.name}: no check "${p.check}" (built in: ${Object.keys(CHECKS).join(', ')}, or tool, or command)`);
   return { items: check(Object.values(activityState(ctx).items), p, now), silent: false };
 }
 
@@ -323,6 +324,22 @@ function writeDigest(ctx: Ctx, lines: string[]): void {
   const out = ['# Digest', '<!-- What your programs found. Tick a line ([x]) or run `friday digest done <n>` when it is handled; ticked items are not raised again unless they change. -->', ''];
   for (const d of days) out.push(`## ${d}`, ...sections.get(d)!, '');
   writeText(ctx, digestPath(ctx), out.join('\n'));
+}
+
+/** Add one line to today's digest for something outside a program (a drafted tool), replacing its older unticked line. */
+export function addDigestLine(ctx: Ctx, source: string, text: string, key: string): void {
+  const lines = readDigest(ctx);
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i]!.startsWith('- [ ]') && KEY_RE.exec(lines[i]!)?.[1] === key) lines.splice(i, 1);
+  const heading = `## ${dayKey(ctx.now())}`;
+  let at = lines.indexOf(heading);
+  if (at === -1) {
+    lines.push(heading);
+    at = lines.length - 1;
+  }
+  let end = at + 1;
+  while (end < lines.length && lines[end]!.startsWith('- ')) end++;
+  lines.splice(end, 0, `- [ ] ${source}: ${text.replace(/\s+/g, ' ')} <!-- k:${key} -->`);
+  writeDigest(ctx, lines);
 }
 
 export interface DigestLine {
