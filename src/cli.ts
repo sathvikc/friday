@@ -126,6 +126,9 @@ function str(args: Args, name: string): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
+/** Longest line `recall` prints; the file and line it names hold the rest. */
+const RECALL_LINE_MAX = 400;
+
 function textArg(args: Args): string {
   const joined = args.pos.join(' ');
   if (joined === '-') return fs.readFileSync(0, 'utf8');
@@ -573,7 +576,9 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const limit = Number(str(args, 'limit') ?? 20);
       const query = textArg(args);
       const hits = recall(ctx, query, limit);
-      for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${h.text}`);
+      // A saved conversation can hold a whole paragraph on one line; every character here costs the agent context.
+      const clip = (t: string) => (t.length > RECALL_LINE_MAX ? `${t.slice(0, RECALL_LINE_MAX - 1).trimEnd()}…` : t);
+      for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${clip(h.text)}`);
       // Fallback: past sessions of every tool (Claude Code, Codex, Copilot, Devin CLI), from the archive
       // in ~/.friday/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
       // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).

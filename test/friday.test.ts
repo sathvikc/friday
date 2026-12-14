@@ -1515,3 +1515,14 @@ test('copilot: the first prompt of a session carries the start context, once', a
   assert.equal(first.hookSpecificOutput.hookEventName, 'userPromptSubmitted');
   assert.equal(runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'p1', cwd: repo, prompt: 'next' }), '', 'later prompts add nothing');
 });
+
+test('recall: long lines are clipped, with the file and line to read the rest', async () => {
+  const { ctx, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'remember', `kafka consumer lag runbook ${'step '.repeat(200)}`);
+  lines.length = 0;
+  await cli(ctx, 'recall', 'kafka consumer lag');
+  const hit = lines.find((l) => l.includes('kafka consumer lag'))!;
+  assert.ok(hit.length < 480 && hit.endsWith('…'), hit);
+  assert.match(hit, /^journal\/2026-12-07\.md:\d+ /);
+});
