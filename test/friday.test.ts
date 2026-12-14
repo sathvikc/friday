@@ -113,7 +113,7 @@ test('install → every tool gets instructions and skills; user files preserved 
   assert.ok(claude.includes('## In Claude Code'));
   assert.ok(claude.includes('@~/.friday/SOUL.md'), 'Claude imports memory files live');
   assert.ok(!claude.includes('## Soul'), 'and does not inline them');
-  assert.ok(devin.includes('## Soul') && devin.includes('Be direct'), 'other tools get the content inline');
+  assert.ok(devin.includes('## Soul') && devin.includes('Lead with the answer'), 'other tools get the content inline');
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
