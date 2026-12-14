@@ -948,7 +948,8 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
 
   const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
   assert.equal(copilot.version, 1);
-  assert.deepEqual(Object.keys(copilot.hooks), ['sessionEnd', 'preCompact']);
+  assert.deepEqual(Object.keys(copilot.hooks), ['userPromptSubmitted', 'sessionEnd', 'preCompact']);
+  assert.equal(copilot.hooks.userPromptSubmitted[0].timeoutSec, 5, 'runs on every prompt, so a short timeout');
   assert.match(copilot.hooks.sessionEnd[0].powershell, /^& .* hook end --tool copilot$/);
 
   assert.equal(read('.codex/hooks.json'), '{ not json', 'unparseable file left alone');
@@ -962,12 +963,12 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   await cli(ctx, 'files');
   assert.ok(lines.some((l) => l.includes('hooks') && l.includes('.claude/settings.json')), lines.join('\n'));
 
-  // capture off: only the start hooks stay; Copilot has none, so its file goes.
+  // capture off: only the start hooks stay.
   const cfg = JSON.parse(read('.friday/friday.json')!);
   fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...cfg, capture: 'off' }));
   await cli(ctx, 'sync');
   assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart']);
-  assert.equal(read('.copilot/hooks/friday.json'), null);
+  assert.deepEqual(Object.keys(JSON.parse(read('.copilot/hooks/friday.json')!).hooks), ['userPromptSubmitted']);
 
   await cli(ctx, 'uninstall', '--all');
   assert.deepEqual(JSON.parse(read('.claude/settings.json')!), { model: 'opus', hooks: { SessionStart: [userHook] } });
@@ -1500,4 +1501,17 @@ test('per-model instructions: Windows home', async () => {
   fs.writeFileSync(path.join(home, '.friday', 'instructions', 'harness', 'devin', 'model', 'swe.md'), '- SWE model note');
   const { modelInstructions } = await import('../src/instructions.js');
   assert.equal(modelInstructions(ctx, 'devin', 'SWE-1.5').text, '- SWE model note');
+});
+
+test('copilot: the first prompt of a session carries the start context, once', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const repo = path.join(home, 'w/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.appendFileSync(path.join(home, '.friday/journal/2026-11-20.md'), '# 2026-11-20\n\n- 10:00 [codex · ledger] ledger pool raised to 50\n');
+  const cfg = loadConfig(ctx);
+  const first = JSON.parse(runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'p1', cwd: repo, prompt: 'hi' }));
+  assert.ok(first.additionalContext.includes('ledger pool raised to 50'), 'top-level field for Copilot');
+  assert.equal(first.hookSpecificOutput.hookEventName, 'userPromptSubmitted');
+  assert.equal(runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'p1', cwd: repo, prompt: 'next' }), '', 'later prompts add nothing');
 });

@@ -107,7 +107,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     hooks: {
       format: 'copilot',
       file: '${COPILOT_HOME:-~/.copilot}/hooks/friday.json',
-      events: { end: 'sessionEnd', compact: 'preCompact' },
+      // No start event that adds context (docs list additionalContext on userPromptSubmitted and
+      // postToolUse), so the first prompt of a session stands in for it; later prompts return at once.
+      events: { start: 'userPromptSubmitted', end: 'sessionEnd', compact: 'preCompact' },
+      timeouts: { start: 5 },
     },
     // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
     mcp: {

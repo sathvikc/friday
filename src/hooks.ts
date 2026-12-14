@@ -282,7 +282,10 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
     const context = startContext(hctx, cfg, projectName(cwd, ctx.home), { label, text: m.text });
     if (!context) return '';
-    return JSON.stringify({ hookSpecificOutput: { hookEventName: adapter.hooks?.events.start ?? 'SessionStart', additionalContext: context } });
+    const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events.start ?? 'SessionStart', additionalContext: context } };
+    // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
+    if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
+    return JSON.stringify(out);
   }
   if (!sessionId) return '';
   const done = capture(hctx, cfg, adapter, actual, sessionId, event);
