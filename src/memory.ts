@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { scrub } from './scrub.js';
 import { type Ctx, FridayError } from './context.js';
-import type { Config } from './config.js';
+import { type Config, scrubEnabled } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
@@ -197,10 +197,11 @@ export function conversationsDir(ctx: Ctx): string {
  * Save a conversation the agent wrote out verbatim (user and assistant turns, no tool noise).
  * This is the capture path for sessions whose transcripts Friday can't read locally (Devin Desktop
  * keeps them encrypted, cloud sessions aren't on the machine). Saved under conversations/YYYY-MM-DD/,
- * in git with secrets scrubbed, searchable by recall.
+ * in git (secrets scrubbed when `scrub` is on), searchable by recall.
  */
 export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string; copiedFrom?: string[] } = {}): string {
-  const text = scrub(body.replace(/\r\n/g, '\n').trim());
+  const raw = body.replace(/\r\n/g, '\n').trim();
+  const text = scrubEnabled(ctx) ? scrub(raw) : raw;
   if (!text) throw new FridayError('The conversation is empty. Pass it on stdin with "-", or with --file <path>.');
   const now = ctx.now();
   const src = detectSource(ctx, opts.from);

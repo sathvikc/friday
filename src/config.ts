@@ -21,11 +21,18 @@ export interface Config {
   /** Install session hooks into tools that have them (project context at start, capture at end). */
   hooks: boolean;
   /**
-   * What the end and pre-compaction hooks keep. `full` (default): the whole conversation, verbatim,
-   * under conversations/, kept by Friday's own policy whatever the tool later deletes. `pointer`: one
-   * journal line per session (tool, project, first prompt, transcript). `off`: nothing.
+   * What the end and pre-compaction hooks keep. `full` (default): that tool's sessions are refreshed
+   * in the archive (sessions/, in git), kept by Friday's own policy whatever the tool later deletes.
+   * `pointer`: one journal line per session (tool, project, first prompt, transcript). `off`: nothing.
    */
   capture: 'off' | 'pointer' | 'full';
+  /**
+   * Replace secrets (keys, tokens, passwords) with `[redacted:…]` in everything Friday copies out of a
+   * conversation (the archive, saved conversations). Off by default: the tools already hold the same
+   * text on this machine. Turn it on before pushing ~/.friday anywhere; the next archive refresh scrubs
+   * the files already there, but git history keeps what was committed before.
+   */
+  scrub: boolean;
   /** Characters of project notes the start hook adds to a session. */
   context: { maxChars: number };
   /** The background job that distills finished sessions into memory (see job.ts). */
@@ -72,6 +79,7 @@ export const DEFAULT_CONFIG: Config = {
   backups: { keep: 5 },
   hooks: true,
   capture: 'full',
+  scrub: false,
   context: { maxChars: 1500 },
   job: {
     enabled: true,
@@ -111,6 +119,15 @@ export function loadConfig(ctx: Ctx): Config {
     job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     harnesses: parsed.harnesses ?? [],
   };
+}
+
+/** Whether `scrub` is on, for code that runs without a loaded config; false when there is none. */
+export function scrubEnabled(ctx: Ctx): boolean {
+  try {
+    return loadConfig(ctx).scrub === true;
+  } catch {
+    return false;
+  }
 }
 
 export function saveConfig(ctx: Ctx, cfg: Config): void {

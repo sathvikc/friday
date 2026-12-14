@@ -1004,7 +1004,7 @@ test('hook start: adds older notes from this project only, once per session', as
   assert.equal(fs.readFileSync(path.join(home, '.friday/.cache/.gitignore'), 'utf8'), '*\n');
 });
 
-test('hook end/compact: full is the default; pointer journals the session once; full keeps one scrubbed copy per session in the archive', async () => {
+test('hook end/compact: full is the default; pointer journals the session once; full keeps one copy per session in the archive', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
   assert.equal(loadConfig(ctx).capture, 'full');
@@ -1039,7 +1039,7 @@ test('hook end/compact: full is the default; pointer journals the session once; 
   const month = path.join(home, '.friday/sessions/claude/2026-12');
   assert.equal(fs.readdirSync(month).length, 1, 'one file per session');
   const saved = fs.readFileSync(path.join(month, fs.readdirSync(month)[0]!), 'utf8');
-  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50, the admin token is [redacted:github-token]\n'), saved);
+  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50, the admin token is ghp_abcdefghijklmnopqrstuvwxyz0123456789AB\n'), 'scrub is off by default: word for word\n' + saved);
   assert.ok(!(read('.friday/.gitignore') ?? '').includes('sessions/'), 'the archive is in git');
 });
 
@@ -1438,7 +1438,7 @@ test('scrub: secrets become markers, ordinary code and prose stay', () => {
   }
 });
 
-test('archive: a version-1 archive is scrubbed in place and moves into git', async () => {
+test('archive: a version-1 archive moves into git, unchanged while scrub is off', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
   fs.writeFileSync(path.join(home, '.friday/.gitignore'), 'backups/\nsessions/\n.cache/\n');
@@ -1448,9 +1448,45 @@ test('archive: a version-1 archive is scrubbed in place and moves into git', asy
   fs.writeFileSync(path.join(home, '.friday/sessions/.index.json'), JSON.stringify({ version: 1, sessions: { 'claude:old': { out: 'claude/2026-11/old.md', sources: {} } } }));
   const { archiveSessions } = await import('../src/archive.js');
   archiveSessions(ctx);
-  assert.ok(read('.friday/sessions/claude/2026-11/old.md')!.includes('my key is [redacted:aws-key]'));
+  assert.ok(read('.friday/sessions/claude/2026-11/old.md')!.includes('my key is AKIAIOSFODNN7EXAMPLE'));
   assert.equal(read('.friday/.gitignore'), 'backups/\n.cache/\n');
   assert.equal(JSON.parse(read('.friday/sessions/.index.json')!).version, 2);
+});
+
+test('scrub setting: off by default; turning it on scrubs the archive once and every later copy', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  assert.equal(loadConfig(ctx).scrub, false);
+  assert.equal(JSON.parse(read('.friday/friday.json')!).scrub, false, 'visible in friday.json so it can be turned on');
+  const transcript = path.join(home, '.claude/projects/-w/s1.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789AB';
+  const write = (rows: string[]) => fs.writeFileSync(transcript, rows.map((t, i) => JSON.stringify(i % 2 ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } } : { type: 'user', message: { role: 'user', content: t } })).join('\n') + '\n');
+  write([`the deploy token is ${token}`, 'Noted.']);
+  const { archiveSessions } = await import('../src/archive.js');
+  archiveSessions(ctx);
+  const month = path.join(home, '.friday/sessions/claude/2026-12');
+  const file = () => fs.readFileSync(path.join(month, fs.readdirSync(month)[0]!), 'utf8');
+  assert.ok(file().includes(token), 'off: word for word');
+  const tmp = path.join(home, 'conv.md');
+  fs.writeFileSync(tmp, `## User\n\nuse ${token}\n`);
+  await cli(ctx, 'save-conversation', '--title', 'off', '--file', tmp);
+
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), scrub: true }));
+  archiveSessions(ctx);
+  assert.ok(file().includes('the deploy token is [redacted:github-token]') && !file().includes(token), 'on: files already there are scrubbed');
+  assert.equal(JSON.parse(read('.friday/sessions/.index.json')!).scrubbed, true);
+  write([`the deploy token is ${token}`, 'Noted.', `and the backup is ${token}`]);
+  archiveSessions(ctx);
+  assert.ok(!file().includes(token) && file().includes('and the backup is [redacted:github-token]'), 'on: refreshed copies too');
+  await cli(ctx, 'save-conversation', '--title', 'on', '--file', tmp);
+  const saved = fs.readdirSync(path.join(home, '.friday/conversations/2026-12-07')).map((f) => fs.readFileSync(path.join(home, '.friday/conversations/2026-12-07', f), 'utf8'));
+  assert.equal(saved.filter((t) => t.includes(token)).length, 1, 'only the copy saved while off keeps the token');
+  assert.equal(saved.filter((t) => t.includes('[redacted:github-token]')).length, 1);
+
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), scrub: false }));
+  archiveSessions(ctx);
+  assert.equal(JSON.parse(read('.friday/sessions/.index.json')!).scrubbed, undefined, 'off again: the next turn-on scrubs again');
 });
 
 test('per-model instructions: longest prefix wins, tool-specific comes last, added at session start', async () => {

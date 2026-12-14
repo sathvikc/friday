@@ -47,7 +47,7 @@ Delete the two test files afterwards.
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
 | 3.1 | Upgrade migration | On a machine with an older `~/.friday`: `friday archive` once | `sessions/` gone from `~/.friday/.gitignore`; `sessions/.index.json` has `"version":2`; `git -C ~/.friday status` shows sessions as new files | |
-| 3.2 | Secret scan of the real archive | `grep -rEn 'AKIA[0-9A-Z]{16}\|gh[pousr]_[A-Za-z0-9]{36}\|sk-[A-Za-z0-9_-]{20}\|BEGIN [A-Z ]*PRIVATE KEY\|xox[abposr]-' ~/.friday/sessions ~/.friday/conversations` (and `gitleaks detect --source ~/.friday` if installed) | No hits; only `[redacted:…]` markers | |
+| 3.2 | Secret scan of the real archive (with `"scrub": true`) | Set `"scrub": true` in `~/.friday/friday.json`, run `friday archive`, then `grep -rEn 'AKIA[0-9A-Z]{16}\|gh[pousr]_[A-Za-z0-9]{36}\|sk-[A-Za-z0-9_-]{20}\|BEGIN [A-Z ]*PRIVATE KEY\|xox[abposr]-' ~/.friday/sessions ~/.friday/conversations` (and `gitleaks detect --source ~/.friday` if installed) | No hits; only `[redacted:…]` markers | |
 | 3.3 | False positives | Open 3 or 4 archived sessions with code or config in them | No ordinary code wrongly redacted (e.g. `password: string`). Note any pattern that misfires | |
 | 3.4 | End of session archives it | Finish a short session in each tool, then `ls -t ~/.friday/sessions/<tool>/*/ \| head -2` and `git -C ~/.friday log -1 --format=%s` | The session's file is updated within seconds; last commit "friday: capture <tool> session" | |
 | 3.5 | No duplicate copy | `ls ~/.friday/conversations/` after 3.4 | Nothing new there unless you asked to save a conversation | |

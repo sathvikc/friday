@@ -6,14 +6,16 @@ import { projectName } from './source.js';
 import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
 import { queryTerms, rank, recencyWeight } from './search.js';
 import { scrubSecrets } from './scrub.js';
+import { scrubEnabled } from './config.js';
 
 /**
  * Every tool's sessions as plain conversation: `~/.friday/sessions/<tool>/<YYYY-MM>/<file>.md`, the
  * user's and the agent's messages word for word, nothing else (no tool calls, tool output or injected
  * context). One file per conversation, kept current as the session grows, and still there after the
  * tool deletes its own transcript. The conversations are part of the user's history with their AI, so
- * `sessions/` is in Friday's git repo, with secrets scrubbed before anything is written (scrub.ts).
- * Deleting a file removes it from now on; it stays in git history until history is purged.
+ * `sessions/` is in Friday's git repo. With `scrub` on, secrets are replaced before anything is written
+ * (scrub.ts), and turning it on scrubs the files already there on the next refresh. Deleting a file
+ * removes it from now on; it stays in git history until history is purged.
  *
  * `.index.json` maps each conversation to its archive file and the sources it was built from, so a
  * refresh only re-reads what changed. A file the user deletes stays deleted.
@@ -26,8 +28,10 @@ interface IndexEntry {
   removed?: true;
 }
 interface ArchiveIndex {
-  /** 2: files are scrubbed and sessions/ is in git. 1 (older): neither. */
+  /** 2: sessions/ is in git. 1 (older): kept out of git. */
   version: 2;
+  /** Every file was scrubbed since `scrub` was last turned on; cleared while it's off. */
+  scrubbed?: true;
   sessions: Record<string, IndexEntry>;
 }
 
@@ -36,7 +40,7 @@ const indexPath = (ctx: Ctx) => path.join(sessionsDir(ctx), '.index.json');
 
 function loadIndex(ctx: Ctx): ArchiveIndex {
   try {
-    const parsed = JSON.parse(readText(indexPath(ctx)) ?? '') as { version: number; sessions: Record<string, IndexEntry> };
+    const parsed = JSON.parse(readText(indexPath(ctx)) ?? '') as { version: number; scrubbed?: true; sessions: Record<string, IndexEntry> };
     if (parsed.version === 2 && parsed.sessions) return parsed as ArchiveIndex;
     if (parsed.version === 1 && parsed.sessions) return migrate(ctx, parsed.sessions);
   } catch {
@@ -45,20 +49,8 @@ function loadIndex(ctx: Ctx): ArchiveIndex {
   return { version: 2, sessions: {} };
 }
 
-/**
- * Version 1 archives were written unscrubbed and kept out of git. Scrub every file in place (a source
- * may be gone, so re-rendering can't be relied on), then stop ignoring sessions/ so the next commit
- * takes them in.
- */
+/** Version 1 archives were kept out of git: stop ignoring sessions/ so the next commit takes them in. */
 function migrate(ctx: Ctx, sessions: Record<string, IndexEntry>): ArchiveIndex {
-  for (const e of Object.values(sessions)) {
-    if (!e.out || e.removed) continue;
-    const file = path.join(sessionsDir(ctx), e.out);
-    const raw = readText(file);
-    if (raw === null) continue;
-    const s = scrubSecrets(raw);
-    if (s.count) writeText(ctx, file, s.text);
-  }
   const ignore = path.join(ctx.fridayHome, '.gitignore');
   const raw = readText(ignore);
   if (raw !== null && /^sessions\/?$/m.test(raw)) writeText(ctx, ignore, raw.replace(/^sessions\/?\n?/m, ''));
@@ -67,12 +59,35 @@ function migrate(ctx: Ctx, sessions: Record<string, IndexEntry>): ArchiveIndex {
   return index;
 }
 
+/**
+ * `scrub` was turned on since the last refresh: scrub every archived file in place (a source may be
+ * gone, so re-rendering can't be relied on). Returns whether the index changed.
+ */
+function scrubExisting(ctx: Ctx, index: ArchiveIndex, on: boolean): boolean {
+  if (!on) {
+    if (!index.scrubbed) return false;
+    delete index.scrubbed;
+    return true;
+  }
+  if (index.scrubbed) return false;
+  for (const e of Object.values(index.sessions)) {
+    if (!e.out || e.removed) continue;
+    const file = path.join(sessionsDir(ctx), e.out);
+    const raw = readText(file);
+    if (raw === null) continue;
+    const s = scrubSecrets(raw);
+    if (s.count) writeText(ctx, file, s.text);
+  }
+  index.scrubbed = true;
+  return true;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const stamp = (d: Date) => `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 
-function render(ctx: Ctx, group: TranscriptSource[], body: string, project: string | undefined, cwd: string | undefined): string {
+function render(ctx: Ctx, group: TranscriptSource[], body: string, project: string | undefined, cwd: string | undefined, scrub: boolean): string {
   const first = body.match(/^## User\n\n(.*)$/m)?.[1] ?? '';
   const title = first.replace(/\s+/g, ' ').trim().slice(0, 80) || `${group[0]!.tool} session`;
   const started = new Date(Math.min(...group.map((s) => s.started.getTime())));
@@ -88,7 +103,8 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
     '',
     '',
   ];
-  return scrubSecrets(lines.join('\n') + body).text;
+  const text = lines.join('\n') + body;
+  return scrub ? scrubSecrets(text).text : text;
 }
 
 /**
@@ -99,6 +115,7 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
 export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { created: number; updated: number; total: number } {
   const root = sessionsDir(ctx);
   const index = loadIndex(ctx);
+  const scrub = scrubEnabled(ctx);
   const groups = new Map<string, TranscriptSource[]>();
   for (const src of transcriptSources(ctx, Infinity, opts.tool)) {
     // Sessions the background job ran (Copilot and Devin save them) are Friday's own, not the user's.
@@ -108,7 +125,7 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
   }
   let created = 0;
   let updated = 0;
-  let dirty = false;
+  let dirty = scrubExisting(ctx, index, scrub);
   for (const [id, group] of groups) {
     group.sort((x, y) => (x.file < y.file ? -1 : 1));
     const entry = index.sessions[id];
@@ -133,7 +150,7 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
         const name = [day(started), `${pad(started.getHours())}${pad(started.getMinutes())}`, slug(project ?? (cwd ? path.basename(cwd) : '')), group[0]!.key.slice(0, 8)];
         out = path.join(group[0]!.tool, day(started).slice(0, 7), `${name.filter(Boolean).join('-')}.md`);
       }
-      if (writeText(ctx, path.join(root, out), render(ctx, group, body, project, cwd))) entry?.out ? updated++ : created++;
+      if (writeText(ctx, path.join(root, out), render(ctx, group, body, project, cwd, scrub))) entry?.out ? updated++ : created++;
     }
     index.sessions[id] = { ...(out ? { out } : {}), sources };
     dirty = true;
