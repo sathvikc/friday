@@ -2,6 +2,19 @@
 
 What each tool reads and offers, verified on 2026-12-07 against official docs and, where possible, the shipped CLI. When a tool changes, update its adapter in `src/adapters/builtin.ts` (or override it with `~/.friday/adapters/<id>.json`) and this file.
 
+## Sessions and models at a glance (2026-12-14)
+
+Where each tool keeps its sessions, whether Friday can read them, and whether hook input names the model. Sources: each tool's docs as of 2026-12, and the per-tool sections below. Rows marked † are in [local-testing.md](local-testing.md).
+
+| Tool | Sessions | Kept | Friday reads it | Friday writes its own copy | Model in hook input |
+|---|---|---|---|---|---|
+| Claude Code | `~/.claude/projects/<slug>/<id>.jsonl` | 30 days by default (`cleanupPeriodDays`; 0 keeps them) | yes | no: the archive copies it | SessionStart `model` (string or object) † |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | no documented cleanup | yes | no | every hook: `model`, the active model slug † |
+| Copilot CLI | `~/.copilot/session-state/<id>/events.jsonl` (+ a SQLite session store) | until deleted | yes † | no | none; `COPILOT_MODEL` if set |
+| VS Code Copilot | local SQLite store, path undocumented | ? | no (R26) | no | none |
+| Devin CLI | `~/.local/share/devin/cli/sessions.db` (SQLite, JSON rows) | ? | yes † | no | none; `DEVIN_MODEL` if set |
+| Devin Desktop / cloud | encrypted / not on the machine | n/a | no | the agent, with `save-conversation` | none |
+
 ## Devin (CLI + Devin Local)
 
 Verified with **devin 3000.16.16** on a throwaway HOME (no login needed): `devin rules list` shows `~/.config/devin/AGENTS.md` as `Standard · always-on` and `~/.claude/CLAUDE.md` as `Claude · always-on` (but not `~/.claude/rules/*`); `devin skills list` shows Friday's skills from `~/.agents/skills`; `devin skills paths` lists user skills in `~/.config/devin/skills`, `~/.config/cognition/skills`, `~/.agents/skills`. Base prompt starts "You are Devin, a powerful agentic AI coding assistant created by Cognition".
