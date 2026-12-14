@@ -13,6 +13,7 @@ import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec, HookEvent } from './adapters/types.js';
 import { gitCommit } from './git.js';
 import { openItems } from './job.js';
+import { digestForSession } from './programs.js';
 
 /**
  * Session hooks. Each tool runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
@@ -223,6 +224,16 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
 export function startContext(ctx: Ctx, cfg: Config, project: string | undefined, model?: { label: string; text: string }): string {
   const parts: string[] = [];
   if (model?.text) parts.push(`Friday: the user's instructions for ${model.label}:`, model.text);
+  const digest = digestForSession(ctx);
+  if (digest.length) {
+    parts.push(
+      "Friday: found by the user's scheduled checks (inbox/digest.md). Mention them once, briefly, if they matter to what the user is doing; don't act on them unasked." +
+        (digest.some((l) => l.includes('(plan: '))
+          ? ' A plan was drafted for review: nothing was started. When the user says to proceed, open a PR or ask for approval, read the plan, check the ticket and branch first, then do only that.'
+          : ''),
+      ...digest,
+    );
+  }
   if (!project) return parts.join('\n');
   const notes = projectNotes(ctx, cfg, project);
   const open = openItems(ctx, project);

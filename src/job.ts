@@ -472,9 +472,23 @@ export function jobState(ctx: Ctx): JobState {
   return readJson<JobState>(cacheFile(ctx, 'job.json'), { distilled: 0, pending: 0 });
 }
 
-/** True when this process holds the run lock (a stale lock, older than two hours, is taken over). */
-function lock(ctx: Ctx): boolean {
-  const file = cacheFile(ctx, 'job.lock');
+/** Count one model call against today's budget (`callsPerDay`), shared by distillation and programs. False when spent. */
+export function spendCall(ctx: Ctx, cfg: Config): boolean {
+  const state = jobState(ctx);
+  const today = dayKey(ctx.now());
+  if (state.day !== today) {
+    state.day = today;
+    state.calls = 0;
+  }
+  if ((state.calls ?? 0) >= cfg.job.callsPerDay) return false;
+  state.calls = (state.calls ?? 0) + 1;
+  writeText(ctx, cacheFile(ctx, 'job.json'), `${JSON.stringify(state, null, 2)}\n`);
+  return true;
+}
+
+/** True when this process holds the named lock (a stale lock, older than two hours, is taken over). */
+export function takeLock(ctx: Ctx, name = 'job'): boolean {
+  const file = cacheFile(ctx, `${name}.lock`);
   try {
     fs.closeSync(fs.openSync(file, 'wx'));
     return true;
@@ -496,7 +510,7 @@ const runnerName = (r: JobRunner) => [r.tool, r.model, r.tier, r.effort].filter(
 /** One run: plan, then up to `limit` (default `callsPerRun`) model calls within today's budget. */
 export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: number } = {}): JobState {
   const state = jobState(ctx);
-  if (!lock(ctx)) return state;
+  if (!takeLock(ctx)) return state;
   try {
     const today = dayKey(ctx.now());
     if (state.day !== today) {
@@ -556,8 +570,12 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     return state;
   } finally {
     writeText(ctx, cacheFile(ctx, 'job.json'), `${JSON.stringify(state, null, 2)}\n`);
-    removePath(ctx, cacheFile(ctx, 'job.lock'));
+    releaseLock(ctx);
   }
+}
+
+export function releaseLock(ctx: Ctx, name = 'job'): void {
+  removePath(ctx, cacheFile(ctx, `${name}.lock`));
 }
 
 export function describeJob(ctx: Ctx, cfg: Config): string[] {

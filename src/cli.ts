@@ -28,6 +28,8 @@ import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
 import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
+import { activityLines, describeActivity, pollActivity } from './activity.js';
+import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from './programs.js';
 
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
@@ -63,6 +65,9 @@ Memory
   friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
   friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
   friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
+  friday activity [--days 7] | poll | status              What happened in your GitHub and Jira (logged without a model)
+  friday program [list | run <name> [--force] | on <name> | off <name>]   Scheduled checks (~/.friday/programs)
+  friday digest [--all] | done <n,...>                    What programs found; tick what's handled
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -199,7 +204,9 @@ function useRunners(ctx: Ctx, cfg: Config, out: (l: string) => void, runners: Jo
 /** Install or remove the scheduled background job to match friday.json. `backfill` sets how far back it reads. */
 function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: number | 'all'): void {
   const runners = jobRunners(ctx, cfg);
-  if (!cfg.job.enabled || !runners.length) {
+  // The activity log and digest programs need no model, so they keep the schedule even without a runner.
+  const modelFree = cfg.activity.enabled && cfg.harnesses.length > 0;
+  if (!cfg.job.enabled || (!runners.length && !modelFree)) {
     for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
     if (cfg.job.enabled && cfg.harnesses.length) out('Background job: off, no installed tool can run headless (Claude Code or Codex).');
     return;
@@ -212,7 +219,9 @@ function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: nu
   if (!ctx.dryRun) saveConfig(ctx, cfg);
   const r = installSchedule(ctx, cfg);
   const back = cfg.job.backfillDays === 'all' ? ', reading all past sessions' : cfg.job.backfillDays ? `, reading the last ${cfg.job.backfillDays} days` : '';
-  const what = `every ${cfg.job.every} min with ${runners.map((x) => describeRunner(x, x.adapter.name)).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`;
+  const what = runners.length
+    ? `every ${cfg.job.every} min with ${runners.map((x) => describeRunner(x, x.adapter.name)).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`
+    : `every ${cfg.job.every} min for the activity log and programs; no installed tool can run headless, so sessions aren't distilled`;
   if (r.status === 'active') out(`Background job: on, ${what}. \`friday job\` shows progress, \`friday review\` what it proposes.`);
   else out(`Background job: set up (${what}), but not scheduled. Run:\n  ${r.manual ?? 'friday job run'}`);
 }
@@ -371,6 +380,12 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const cfg = loadConfig(ctx);
       const sub = args.pos[0] ?? 'status';
       if (sub === 'run') {
+        // Reconcile first (model-free), then the programs that read it, then distillation.
+        const a = await pollActivity(ctx, cfg);
+        if (a.polled) out(`Activity: ${a.items} item(s), ${a.logged} new event(s).${Object.keys(a.errors).length ? ` ! ${Object.entries(a.errors).map(([k, v]) => `${k}: ${v}`).join('; ')}` : ''}`);
+        for (const r of runPrograms(ctx, cfg).filter((x) => x.ran)) {
+          out(`Program ${r.name}: ${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.${r.error ? ` ! ${r.error}` : ''}`);
+        }
         const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
         out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
         return s.lastError ? 1 : 0;
@@ -383,6 +398,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       }
       if (sub === 'status') {
         for (const l of describeJob(ctx, cfg)) out(l);
+        for (const l of describeActivity(ctx, cfg)) out(l);
+        for (const l of describePrograms(ctx)) out(l);
         return 0;
       }
       if (sub === 'use') {
@@ -393,6 +410,72 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         return 0;
       }
       throw new FridayError('friday job [status | run [--limit n] | on | off | use <tool>[/model[/effort|tier]] ...]');
+    }
+
+    case 'activity': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'log';
+      if (sub === 'poll') {
+        const a = await pollActivity(ctx, cfg, { force: true });
+        out(`Polled ${a.items} item(s); ${a.logged} new event(s) logged.`);
+        for (const [k, v] of Object.entries(a.errors)) out(`  ! ${k}: ${v}`);
+        return Object.keys(a.errors).length ? 1 : 0;
+      }
+      if (sub === 'status') {
+        for (const l of describeActivity(ctx, cfg)) out(l);
+        return 0;
+      }
+      if (sub !== 'log') throw new FridayError('friday activity [--days n] | poll | status');
+      const lines = activityLines(ctx, Number(str(args, 'days') ?? 7));
+      if (!lines.length) out('No activity logged yet. `friday activity poll` reads GitHub (through gh) and Jira now.');
+      for (const l of lines) out(l);
+      return 0;
+    }
+
+    case 'program':
+    case 'programs': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      if (sub === 'list') {
+        for (const l of describePrograms(ctx)) out(l);
+        return 0;
+      }
+      const name = args.pos[1];
+      if (!name) throw new FridayError(`friday program ${sub} <name>`);
+      const p = getProgram(ctx, name);
+      if (sub === 'on' || sub === 'off') {
+        setEnabled(ctx, p, sub === 'on');
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: program ${p.name} ${sub}`);
+        out(`Program ${p.name}: ${sub}.${sub === 'on' && p.then === 'prepare' ? ' It spends model calls from the job\'s daily budget.' : ''}`);
+        return 0;
+      }
+      if (sub === 'run') {
+        // Run now: reconcile first, so the check reads the current state, then ignore the schedule.
+        await pollActivity(ctx, cfg, { force: true });
+        const r = runProgram(ctx, cfg, p, { force: true });
+        if (r.error) out(`! ${r.error}`);
+        out(r.raised.length ? `Raised ${r.raised.length}:` : `Nothing new${r.resolved ? `; ${r.resolved} resolved` : ''}.`);
+        for (const t of r.raised) out(`  - ${t}`);
+        if (cfg.git && (r.raised.length || r.resolved)) gitCommit(ctx, `friday: program ${p.name}`);
+        return r.error ? 1 : 0;
+      }
+      throw new FridayError('friday program [list | run <name> [--force] | on <name> | off <name>]');
+    }
+
+    case 'digest': {
+      const cfg = loadConfig(ctx);
+      if (args.pos[0] === 'done') {
+        const ns = (args.pos[1] ?? '').split(',').map(Number).filter((n) => n > 0);
+        if (!ns.length) throw new FridayError('friday digest done <n,...> (numbers from `friday digest`)');
+        const done = markDone(ctx, ns);
+        for (const t of done) out(`Done: ${t}`);
+        if (cfg.git && done.length) gitCommit(ctx, 'friday: digest done');
+        return 0;
+      }
+      const lines = digestLines(ctx).filter((l) => args.flags.all || !l.done);
+      if (!lines.length) out(loadPrograms(ctx).some((p) => p.enabled) ? 'Nothing waiting.' : 'No program is on. `friday program list` shows them.');
+      for (const l of lines) out(`${String(l.n).padStart(3)}. ${l.done ? '[x] ' : ''}${l.day} ${l.text}`);
+      return 0;
     }
 
     case 'models': {

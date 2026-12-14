@@ -67,6 +67,78 @@ export const HOME_FILES: Record<string, string> = {
      Templates support {{var}}, {{#if x}}…{{else}}…{{/if}} and {{#unless x}}. Preview with \`friday render <tool>\`. -->
 `,
 
+  'programs/README.md': `# Programs
+<!-- Standing orders the background job runs on a schedule. One file each: settings between the --- lines,
+     and below them what to prepare (only read when \`then: prepare\`).
+
+     enabled: true | false        off until you turn it on (\`friday program on <name>\`)
+     every: 4h                    how often to check (90m, 4h, 1d)
+     hours: 9-18                  only in these local hours (optional)
+     days: mon-fri                only on these days (optional)
+     check: stale-prs             a built-in check (stale-prs, review-requests, new-tickets), or
+     command: ["~/bin/check.sh"]  your own check: one item per line (text, or {"key","text","url"} JSON);
+                                  no output, or {"wakeAgent": false} as the last line, means nothing to do.
+                                  It can read the activity snapshot at $FRIDAY_ACTIVITY.
+     then: digest | prepare       digest: a line in inbox/digest.md, no model.
+                                  prepare: also a plan per item in prep/, drafted by your tool with its tools off.
+     remind: 24                   hours before an item still open is raised again
+     max: 5                       items per run
+
+     Checks run without a model, on the activity log the job refreshed just before (GitHub, Jira), so a
+     nudge never rests on stale notes. An item that stops matching (the PR moved, you started the ticket)
+     is ticked as resolved. Nothing is ever pushed, opened, posted or merged: you decide in your own tool.
+     \`friday program list\` shows them, \`friday program run <name>\` runs one now, \`friday digest\` shows results. -->
+`,
+
+  'programs/stale-prs.md': `---
+enabled: true
+every: 4h
+hours: 9-18
+days: mon-fri
+check: stale-prs
+stale: 2
+ignore: 60
+then: digest
+remind: 24
+---
+<!-- Your open PRs that nobody touched for \`stale\` days, most recent first. PRs idle for \`ignore\` days or
+     more count as left on purpose (0 keeps them all). Add \`drafts: true\` to include drafts. -->
+`,
+
+  'programs/review-requests.md': `---
+enabled: true
+every: 2h
+hours: 9-18
+days: mon-fri
+check: review-requests
+wait: 4
+ignore: 60
+then: digest
+remind: 24
+---
+<!-- Open PRs waiting on your review for \`wait\` hours; requests idle for \`ignore\` days or more are skipped. -->
+`,
+
+  'programs/sprint-start.md': `---
+enabled: false
+every: 1h
+hours: 8-18
+days: mon-fri
+check: new-tickets
+then: prepare
+max: 3
+remind: 72
+---
+<!-- Tickets assigned to you that nobody started (needs \`activity.jira\` in friday.json). Turning this on spends
+     model calls from the job's daily budget: one per ticket. A ticket you move or open a PR for resolves. -->
+For each ticket, write:
+1. What it asks for, in two or three sentences, and the acceptance criteria if it has them.
+2. Questions to settle before starting, if any (vague requirements, missing designs, dependencies).
+3. A plan: the likely repo and area, the steps, the tests to add, and a branch name in the repo's convention if the ticket shows one.
+4. Risks and what to check first.
+End with: "Reply proceed, open a PR, or ask for approval."
+`,
+
   'adapters/README.md': `# Custom adapters
 <!-- Drop <id>.json here to teach Friday about another tool (or override a built-in).
      Same shape as the built-ins: see \`friday adapters --json\`. -->
