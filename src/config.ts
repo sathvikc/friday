@@ -64,6 +64,27 @@ export interface Config {
     /** PATH captured at install, since schedulers start jobs without the user's shell PATH. */
     path?: string;
   };
+  /**
+   * The activity log (activity.ts): the user's GitHub and Jira work polled without a model into
+   * activity/<day>.md, and the snapshot programs check before they act.
+   */
+  activity: {
+    enabled: boolean;
+    /** Minutes between polls (the job runs more often; a poll happens when this much time has passed). */
+    every: number;
+    /** How far back a poll reads, in days. */
+    days: number;
+    /** GitHub through `gh` (its own login); `{ "host": "github.example.com" }` for Enterprise; false turns it off. */
+    github: boolean | { host?: string };
+    /**
+     * Jira, when set. `api`: "cloud" (default; needs `email`) or "server" (Data Center, personal access token).
+     * The token comes from `tokenEnv` (default JIRA_API_TOKEN) or `tokenCommand` (e.g. a keychain lookup),
+     * never from this file. `jql` overrides the default (assigned to you, open or updated recently).
+     */
+    jira?: { url: string; api?: 'cloud' | 'server'; email?: string; tokenEnv?: string; tokenCommand?: string[]; jql?: string };
+    /** Commands that print items as JSON, for systems Friday doesn't know (a feature-flag service, a release tool). */
+    sources: Array<{ id: string; argv: string[] }>;
+  };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
@@ -93,6 +114,7 @@ export const DEFAULT_CONFIG: Config = {
     minUserTurns: 2,
     minUserChars: 200,
   },
+  activity: { enabled: true, every: 60, days: 14, github: true, sources: [] },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -117,6 +139,7 @@ export function loadConfig(ctx: Ctx): Config {
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
     job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
+    activity: { ...DEFAULT_CONFIG.activity, ...(parsed.activity ?? {}) },
     harnesses: parsed.harnesses ?? [],
   };
 }

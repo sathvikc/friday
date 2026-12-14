@@ -242,6 +242,9 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   const topics = path.join(ctx.fridayHome, 'topics');
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
+  // The activity log (GitHub, Jira): what the user did, dated, written without a model.
+  const activity = path.join(ctx.fridayHome, 'activity');
+  for (const f of listDir(activity).reverse()) if (/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) files.push(path.join(activity, f));
   if (includeSoul) {
     // Imported copies of what the tools knew: recalled, never edited by forget (re-import refreshes them).
     const imports = path.join(ctx.fridayHome, 'imports');
