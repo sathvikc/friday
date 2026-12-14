@@ -84,7 +84,13 @@ export function recentNotes(ctx: Ctx, cfg: Config): string {
   let used = 0;
   outer: for (const f of files) {
     const day = f.slice(0, 10);
-    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session|imported) /.test(l)).reverse();
+    // Always-loaded text is what an agent wrote on purpose. Notes the background job distilled from
+    // transcripts (#distilled) stay out: they come from text anyone could have put in a chat, so they
+    // reach a session only through recall or the per-project start hook, both framed as records.
+    const lines = (readText(path.join(journalDir(ctx), f)) ?? '')
+      .split('\n')
+      .filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session|imported) /.test(l) && !/\s#distilled\b/.test(l))
+      .reverse();
     for (const l of lines) {
       const entry = `- ${day} ${l.slice(2)}`;
       if (used + entry.length + 1 > cfg.recent.maxChars) break outer;
