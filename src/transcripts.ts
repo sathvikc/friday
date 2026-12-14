@@ -416,8 +416,9 @@ function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
 }
 
 /** Every tool's transcripts, newest first; subagent threads are left out before the cap applies. */
-export function transcriptSources(ctx: Ctx, max = Infinity): TranscriptSource[] {
+export function transcriptSources(ctx: Ctx, max = Infinity, tool?: string): TranscriptSource[] {
   return loadAdapters(ctx)
+    .filter((a) => !tool || a.id === tool)
     .flatMap((a) => adapterSources(ctx, a))
     .sort((x, y) => y.mtime.getTime() - x.mtime.getTime())
     .slice(0, max);

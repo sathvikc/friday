@@ -5,13 +5,15 @@ import { listDir, readText, writeText } from './fsx.js';
 import { projectName } from './source.js';
 import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
 import { queryTerms, rank, recencyWeight } from './search.js';
+import { scrubSecrets } from './scrub.js';
 
 /**
  * Every tool's sessions as plain conversation: `~/.friday/sessions/<tool>/<YYYY-MM>/<file>.md`, the
  * user's and the agent's messages word for word, nothing else (no tool calls, tool output or injected
  * context). One file per conversation, kept current as the session grows, and still there after the
- * tool deletes its own transcript. `sessions/` is outside Friday's git history: it's a copy, and a
- * forgotten session must be really gone.
+ * tool deletes its own transcript. The conversations are part of the user's history with their AI, so
+ * `sessions/` is in Friday's git repo, with secrets scrubbed before anything is written (scrub.ts).
+ * Deleting a file removes it from now on; it stays in git history until history is purged.
  *
  * `.index.json` maps each conversation to its archive file and the sources it was built from, so a
  * refresh only re-reads what changed. A file the user deletes stays deleted.
@@ -24,7 +26,8 @@ interface IndexEntry {
   removed?: true;
 }
 interface ArchiveIndex {
-  version: 1;
+  /** 2: files are scrubbed and sessions/ is in git. 1 (older): neither. */
+  version: 2;
   sessions: Record<string, IndexEntry>;
 }
 
@@ -33,12 +36,35 @@ const indexPath = (ctx: Ctx) => path.join(sessionsDir(ctx), '.index.json');
 
 function loadIndex(ctx: Ctx): ArchiveIndex {
   try {
-    const parsed = JSON.parse(readText(indexPath(ctx)) ?? '') as ArchiveIndex;
-    if (parsed.version === 1 && parsed.sessions) return parsed;
+    const parsed = JSON.parse(readText(indexPath(ctx)) ?? '') as { version: number; sessions: Record<string, IndexEntry> };
+    if (parsed.version === 2 && parsed.sessions) return parsed as ArchiveIndex;
+    if (parsed.version === 1 && parsed.sessions) return migrate(ctx, parsed.sessions);
   } catch {
     /* missing or unreadable: start over, files are rewritten in place */
   }
-  return { version: 1, sessions: {} };
+  return { version: 2, sessions: {} };
+}
+
+/**
+ * Version 1 archives were written unscrubbed and kept out of git. Scrub every file in place (a source
+ * may be gone, so re-rendering can't be relied on), then stop ignoring sessions/ so the next commit
+ * takes them in.
+ */
+function migrate(ctx: Ctx, sessions: Record<string, IndexEntry>): ArchiveIndex {
+  for (const e of Object.values(sessions)) {
+    if (!e.out || e.removed) continue;
+    const file = path.join(sessionsDir(ctx), e.out);
+    const raw = readText(file);
+    if (raw === null) continue;
+    const s = scrubSecrets(raw);
+    if (s.count) writeText(ctx, file, s.text);
+  }
+  const ignore = path.join(ctx.fridayHome, '.gitignore');
+  const raw = readText(ignore);
+  if (raw !== null && /^sessions\/?$/m.test(raw)) writeText(ctx, ignore, raw.replace(/^sessions\/?\n?/m, ''));
+  const index: ArchiveIndex = { version: 2, sessions };
+  writeText(ctx, indexPath(ctx), JSON.stringify(index) + '\n');
+  return index;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -62,7 +88,7 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
     '',
     '',
   ];
-  return lines.join('\n') + body;
+  return scrubSecrets(lines.join('\n') + body).text;
 }
 
 /**
@@ -70,11 +96,11 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
  * when ~/.friday isn't writable here, e.g. inside an agent's sandbox: callers fall back to the raw
  * transcripts.
  */
-export function archiveSessions(ctx: Ctx): { created: number; updated: number; total: number } {
+export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { created: number; updated: number; total: number } {
   const root = sessionsDir(ctx);
   const index = loadIndex(ctx);
   const groups = new Map<string, TranscriptSource[]>();
-  for (const src of transcriptSources(ctx)) {
+  for (const src of transcriptSources(ctx, Infinity, opts.tool)) {
     // Sessions the background job ran (Copilot and Devin save them) are Friday's own, not the user's.
     if (isJobRun(src.cwd())) continue;
     const id = `${src.tool}:${src.key}`;

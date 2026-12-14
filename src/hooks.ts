@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { type Ctx, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { appendText, ensureDir, readText, removePath, writeText } from './fsx.js';
-import { dayKey, journalAppend, journalDir, slugify, timeKey, conversationsDir } from './memory.js';
+import { dayKey, journalAppend, journalDir } from './memory.js';
 import { detectSource, formatSource, projectName } from './source.js';
 import { conversationFor } from './transcripts.js';
+import { archiveSessions } from './archive.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec, HookEvent } from './adapters/types.js';
 import { gitCommit } from './git.js';
@@ -229,10 +230,6 @@ export function startContext(ctx: Ctx, cfg: Config, project: string | undefined)
   return parts.join('\n');
 }
 
-interface Captures {
-  [sessionKey: string]: string;
-}
-
 function title(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > 80 ? `${line.slice(0, 77)}…` : line;
@@ -253,25 +250,11 @@ export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: strin
     return 'pointer';
   }
 
-  // full: one file per session, rewritten on every capture (a compaction, then the end).
-  const registry = cache(ctx, 'captures.json');
-  const captures = (parseJson(readText(registry)) ?? {}) as Captures;
-  const key = `${tool}:${sessionId}`;
-  let rel = captures[key];
-  const now = ctx.now();
-  if (!rel) {
-    const dir = path.join(conversationsDir(ctx), dayKey(now));
-    const base = path.join(dir, `${timeKey(now).replace(':', '')}-${tool}-${slugify(name)}`);
-    let file = `${base}.md`;
-    for (let i = 2; readText(file) !== null; i++) file = `${base}-${i}.md`;
-    rel = path.relative(ctx.fridayHome, file).split(path.sep).join('/');
-    captures[key] = rel;
-    writeText(ctx, registry, `${JSON.stringify(captures, null, 2)}\n`);
-    journalAppend(ctx, `${src} session "${name}": ${rel}`);
-  }
-  const header = `# ${name}\n\n- Saved: ${dayKey(now)} ${timeKey(now)}\n- From: ${src}\n- Copied from: ${conv.files.map((f) => pretty(f, ctx)).join(', ')}\n\n`;
-  writeText(ctx, path.join(ctx.fridayHome, ...rel.split('/')), `${header}${conv.markdown.trim()}\n`);
-  return 'full';
+  // full: bring this tool's sessions into the archive (sessions/, scrubbed, in git). The tool's own
+  // transcript is the source, so Friday writes no second copy; tools whose sessions can't be read
+  // (Devin Desktop, cloud sessions) are saved by the agent with save-conversation instead.
+  const r = archiveSessions(ctx, { tool: adapter.id });
+  return r.created || r.updated ? 'full' : 'unchanged';
 }
 
 /**

@@ -48,3 +48,4 @@ Memory is personal: keep it out of project files, commits and PRs.
 - Apply the Soul and Rules above to every reply (summaries, questions, plans), not only to code.
 - You start every session with no memory of earlier ones. When a task touches earlier work, run `recall` first. Before you finish, `remember` decisions made and anything left open.
 - When a skill fits (the `/friday-*` skills or ones the user taught), use it instead of improvising.
+- Friday reads Devin CLI sessions itself, but not Devin Desktop or cloud sessions. Outside the CLI, when a session settles decisions worth keeping, save it with `save-conversation` (the `friday-save-conversation` skill) before you finish.

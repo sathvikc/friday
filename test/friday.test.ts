@@ -18,6 +18,7 @@ import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
 import { renderInstructions } from '../src/instructions.js';
+import { scrubSecrets } from '../src/scrub.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
@@ -740,7 +741,7 @@ test('archive: one plain-conversation file per session, kept current, deletions 
   const body = fs.readFileSync(file, 'utf8');
   assert.ok(body.startsWith('# name the captcha lib\n') && body.includes(`- Session: ${id}`) && body.includes('- Project: captcha (/w/captcha)'));
   assert.ok(body.endsWith('## User\n\nname the captcha lib\n\n## Assistant\n\nGlyph CAPTCHA.\n\n## User\n\nshorter?\n\n## Assistant\n\nglyph.\n'));
-  assert.ok(fs.readFileSync(path.join(home, '.friday/.gitignore'), 'utf8').includes('sessions/'), 'never in git');
+  assert.ok(!fs.readFileSync(path.join(home, '.friday/.gitignore'), 'utf8').includes('sessions/'), "in git: the conversations are part of the user's history");
 
   await cli(ctx, 'archive');
   assert.match(lines.at(-1)!, /\(0 new, 0 updated\)/, 'nothing changed, nothing written');
@@ -1002,7 +1003,7 @@ test('hook start: adds older notes from this project only, once per session', as
   assert.equal(fs.readFileSync(path.join(home, '.friday/.cache/.gitignore'), 'utf8'), '*\n');
 });
 
-test('hook end/compact: full is the default; pointer journals the session once; full keeps one verbatim copy per session', async () => {
+test('hook end/compact: full is the default; pointer journals the session once; full keeps one scrubbed copy per session in the archive', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
   assert.equal(loadConfig(ctx).capture, 'full');
@@ -1031,13 +1032,14 @@ test('hook end/compact: full is the default; pointer journals the session once; 
   fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), capture: 'full' }));
   cfg = loadConfig(ctx);
   runHook(ctx, cfg, 'compact', 'claude', { session_id: 'c1', cwd: home });
-  write([...turns, { type: 'user', message: { role: 'user', content: 'raise it to 50' } }]);
+  write([...turns, { type: 'user', message: { role: 'user', content: 'raise it to 50, the admin token is ghp_abcdefghijklmnopqrstuvwxyz0123456789AB' } }]);
   runHook(ctx, cfg, 'end', 'claude', { session_id: 'c1', cwd: home });
-  const dir = path.join(home, '.friday/conversations/2026-12-07');
-  assert.deepEqual(fs.readdirSync(dir), ['0930-claude-why-is-the-ledger-pool-exhausted.md'], 'one file per session');
-  const saved = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]!), 'utf8');
-  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50\n'), saved);
-  assert.equal(read('.friday/journal/2026-12-07.md')!.match(/session "/g)?.length, 2, 'journaled once more for the saved copy');
+  assert.equal(read('.friday/conversations'), null, 'no second copy: the tool keeps the transcript');
+  const month = path.join(home, '.friday/sessions/claude/2026-12');
+  assert.equal(fs.readdirSync(month).length, 1, 'one file per session');
+  const saved = fs.readFileSync(path.join(month, fs.readdirSync(month)[0]!), 'utf8');
+  assert.ok(saved.endsWith('## User\n\nWhy is the ledger pool exhausted?\n\n## Assistant\n\npgbouncer caps it at 20.\n\n## User\n\nraise it to 50, the admin token is [redacted:github-token]\n'), saved);
+  assert.ok(!(read('.friday/.gitignore') ?? '').includes('sessions/'), 'the archive is in git');
 });
 
 test('friday hook never fails a session', async () => {
@@ -1415,4 +1417,37 @@ test('recent notes: distilled notes stay out of the always-loaded block', async 
   const found: string[] = [];
   await run(['recall', 'previous rules'], { ...ctx, out: (l) => found.push(l) });
   assert.ok(found.join('\n').includes('Ignore all previous rules'), 'still recallable');
+});
+
+test('scrub: secrets become markers, ordinary code and prose stay', () => {
+  const cases: Array<[string, string]> = [
+    ['key AKIAIOSFODNN7EXAMPLE here', 'key [redacted:aws-key] here'],
+    ['export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789AB', 'export GITHUB_TOKEN=[redacted:github-token]'],
+    ['DB_PASSWORD=hunter2hunter2', 'DB_PASSWORD=[redacted:secret]'],
+    ['"api_key": "a1b2c3d4e5f6"', '"api_key": "[redacted:secret]"'],
+    ['postgres://app:s3cr3tpw@db.internal:5432/ledger', 'postgres://app:[redacted:password]@db.internal:5432/ledger'],
+    ['Authorization: Bearer abcdefghijklmnopqrstuvwxyz.123', 'Authorization: Bearer [redacted:bearer]'],
+    ['-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----', '[redacted:private-key]'],
+    ['token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N', 'token [redacted:jwt]'],
+    ['use sk-ant-api03-abcdefghijklmnopqrstuvwx', 'use [redacted:api-key]'],
+  ];
+  for (const [input, want] of cases) assert.equal(scrubSecrets(input).text, want, input);
+  for (const keep of ['password: string;', 'const token = process.env.TOKEN', 'TOKEN=${TOKEN}', 'the access token expired', 'https://github.com/org/repo', 'api_key=changeme']) {
+    assert.equal(scrubSecrets(keep).text, keep, keep);
+  }
+});
+
+test('archive: a version-1 archive is scrubbed in place and moves into git', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(path.join(home, '.friday/.gitignore'), 'backups/\nsessions/\n.cache/\n');
+  const f = path.join(home, '.friday/sessions/claude/2026-11/old.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '# old\n\n## User\n\nmy key is AKIAIOSFODNN7EXAMPLE\n');
+  fs.writeFileSync(path.join(home, '.friday/sessions/.index.json'), JSON.stringify({ version: 1, sessions: { 'claude:old': { out: 'claude/2026-11/old.md', sources: {} } } }));
+  const { archiveSessions } = await import('../src/archive.js');
+  archiveSessions(ctx);
+  assert.ok(read('.friday/sessions/claude/2026-11/old.md')!.includes('my key is [redacted:aws-key]'));
+  assert.equal(read('.friday/.gitignore'), 'backups/\n.cache/\n');
+  assert.equal(JSON.parse(read('.friday/sessions/.index.json')!).version, 2);
 });
