@@ -882,6 +882,9 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(none.result.isError, false, 'nothing found is an answer, not an error');
   await call({ id: 6, method: 'tools/call', params: { name: 'teach', arguments: { text: 'never force-push shared branches' } } });
   assert.ok(read('.friday/RULES.md')!.includes('never force-push'));
+  const sk = (await call({ id: 11, method: 'tools/call', params: { name: 'teach', arguments: { skill: 'deploy-ledger', description: 'Deploying the ledger', text: '1. Run the load test.\n2. Deploy blue-green.' } } })) as any;
+  assert.equal(sk.result.isError, false, sk.result.content[0].text);
+  assert.ok(read('.friday/skills/friday-deploy-ledger/SKILL.md')!.includes('Deploy blue-green'), 'MCP can save a skill');
   await call({ id: 7, method: 'tools/call', params: { name: 'save_conversation', arguments: { title: 'Pool', conversation: '## User\nhi\n\n## Assistant\nhello' } } });
   assert.ok(read('.friday/conversations/2026-12-07/0930-devin-pool.md')!.endsWith('## User\nhi\n\n## Assistant\nhello\n'));
 

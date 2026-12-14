@@ -49,13 +49,21 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'teach',
     description:
-      'Teach a lasting preference, rule or fact that every AI tool the user works with should follow. Use when the user says "from now on", "always", "never". `as` picks the file; leave it out to route automatically.',
+      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI tool they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". `as` picks the file; leave it out to route automatically. To keep a repeatable procedure (a deploy, a release) as a skill every tool gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
     inputSchema: {
       type: 'object',
-      properties: { text: { type: 'string' }, as: { type: 'string', enum: ['user', 'rule', 'memory'] } },
+      properties: {
+        text: { type: 'string', description: 'The rule or fact, or a skill\'s steps as markdown.' },
+        as: { type: 'string', enum: ['user', 'rule', 'memory'] },
+        skill: { type: 'string', description: 'Save as a skill with this kebab-case name.' },
+        description: { type: 'string', description: 'With skill: when to use it.' },
+      },
       required: ['text'],
     },
-    argv: (a) => ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
+    argv: (a) =>
+      typeof a.skill === 'string' && a.skill.trim()
+        ? ['teach', '--skill', a.skill, '--description', typeof a.description === 'string' ? a.description : '', '--', str(a.text, 'text')]
+        : ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
   },
   {
     name: 'save_conversation',
