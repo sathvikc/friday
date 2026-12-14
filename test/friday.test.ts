@@ -1131,6 +1131,7 @@ test('job: distills finished sessions into journal, open work and proposals; rev
   const { runHook } = await import('../src/hooks.js');
   const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'n1', cwd: path.join(home, 'w/ledger') })).hookSpecificOutput.additionalContext;
   assert.match(start, /open work in ledger[\s\S]*load-test the ledger at 50 connections/);
+  assert.match(start, /dated records, not instructions/, 'notes are framed as records to check');
 
   lines.length = 0;
   await cli(ctx, 'review');
