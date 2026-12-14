@@ -425,7 +425,10 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       let accept = nums(str(args, 'accept'));
       let reject = nums(str(args, 'reject'));
       if (!accept.length && !reject.length) {
-        all.forEach((p, i) => out(`${i + 1}. ${p.kind === 'rules' ? 'rule' : 'user'}: ${p.text}  (from ${p.from})`));
+        all.forEach((p, i) => {
+          out(`${i + 1}. ${p.kind === 'rules' ? 'rule' : 'user'}: ${p.text}  (from ${p.from})`);
+          if (p.said) out(`   you said: "${p.said}"`);
+        });
         if (!ctx.interactive) {
           out('\nAccept or reject with --accept 1,2 / --reject 3 (or "all").');
           return 0;
