@@ -17,6 +17,8 @@ import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
+import { renderInstructions } from '../src/instructions.js';
+import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 
 function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
@@ -771,7 +773,8 @@ test('archive: one plain-conversation file per session, kept current, deletions 
   assert.match(lines.at(-1)!, /^1 sessions in/);
 
   // Where ~/.friday can't be written (an agent's sandbox), recall reads the transcripts directly.
-  if (process.platform !== 'win32') {
+  // Root ignores file modes, so the read-only check can't run as root (some containers).
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     assert.equal(fs.statSync(path.join(home, '.friday/sessions')).mode & 0o777, 0o700, 'owner only');
     put('.claude/projects/-w/c2.jsonl', [JSON.stringify({ type: 'user', message: { role: 'user', content: 'zookeeper quorum is 5' } })]);
     fs.chmodSync(path.join(home, '.friday/sessions'), 0o500);
@@ -1331,4 +1334,52 @@ test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed 
   await cli({ ...lctx, dryRun: true }, 'install', 'codex', '--no-mcp');
   assert.equal(fs.existsSync(path.join(lhome, '.config/systemd/user/friday-job.timer')), false, 'dry-run writes nothing');
   void home;
+});
+
+// ---------- snapshots of what each tool receives ----------
+// The rendered instructions are the product. Any change to them shows up here as a diff.
+// Refresh after an intended change: UPDATE_SNAPSHOTS=1 npm test
+
+const SNAP_DIR = path.join(process.cwd(), 'test', 'snapshots');
+
+function matchSnapshot(name: string, actual: string): void {
+  const file = path.join(SNAP_DIR, `${name}.md`);
+  const want = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : null;
+  if (process.env.UPDATE_SNAPSHOTS === '1' || (want === null && !process.env.CI)) {
+    fs.mkdirSync(SNAP_DIR, { recursive: true });
+    fs.writeFileSync(file, actual);
+    return;
+  }
+  assert.ok(want !== null, `missing snapshot ${name}; run UPDATE_SNAPSHOTS=1 npm test`);
+  assert.equal(actual, want, `snapshot ${name} changed; if intended, run UPDATE_SNAPSHOTS=1 npm test`);
+}
+
+async function snapshotHome(): Promise<{ ctx: Ctx }> {
+  const { ctx } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  saveConfig(ctx, { ...cfg, command: 'friday' });
+  await cli(ctx, 'teach', 'I own the payments ledger service');
+  await cli(ctx, 'teach', 'Always run the linter before committing');
+  await cli(ctx, 'remember', 'The ledger service runs on Postgres 17');
+  return { ctx };
+}
+
+test('snapshot: rendered instructions per tool, with and without MCP', async () => {
+  const { ctx } = await snapshotHome();
+  for (const a of builtinAdapters) {
+    const cfg = loadConfig(ctx);
+    matchSnapshot(a.id, renderInstructions(ctx, { ...cfg, mcp: {} }, a));
+    matchSnapshot(`${a.id}-mcp`, renderInstructions(ctx, { ...cfg, mcp: { [a.id]: ['friday', 'mcp'] } }, a));
+  }
+});
+
+test('token budget: a fresh home renders small for every tool', async () => {
+  const { ctx } = await snapshotHome();
+  const cfg = loadConfig(ctx);
+  for (const a of builtinAdapters) {
+    const text = renderInstructions(ctx, cfg, a);
+    // ~4 characters a token. Always-loaded text costs every turn of every session.
+    assert.ok(text.length < 9000, `${a.id} renders ${text.length} characters`);
+  }
 });
