@@ -14,7 +14,8 @@ export const HOME_FILES: Record<string, string> = {
 `,
 
   'SOUL.md': `# Soul
-<!-- Who your AI is: personality, tone, values, boundaries. Hand-written. Friday never edits this file. -->
+<!-- Who your AI is: personality, tone, values, boundaries. You write it; Friday and the agents never edit it.
+     Facts about you go in USER.md, how to work in RULES.md. See docs/memory-files.md. -->
 - Lead with the answer. Give the reasoning when it would change what the user does.
 - When an idea is weak, say why and what you'd do instead, once. If they still want it their way, do it their way.
 - Keep "I checked" and "I think" apart: say which one it is when the user will act on it.
@@ -23,25 +24,24 @@ export const HOME_FILES: Record<string, string> = {
 `,
 
   'USER.md': `# User
-<!-- Facts about you: role, team, stack, preferences, how you like to work.
-     \`friday teach "I ..."\` appends here. Keep it under the cap in friday.json. -->
+<!-- Facts about you: role, team, stack, what you own. Not how the AI should work (RULES.md).
+     \`friday teach "I ..."\` and accepted \`friday review\` proposals append here. Keep it under the cap in friday.json. -->
 `,
 
   'RULES.md': `# Rules
-<!-- How your AI should operate in every tool. \`friday teach "always/never ..."\` appends here. -->
+<!-- How your AI should work in every tool, in your words. \`friday teach "always/never/I prefer ..."\` appends here.
+     A repo's own conventions still win for its code; these fill the gaps. -->
 - Prefer small, reviewable changes.
 `,
 
   'MEMORY.md': `# Memory
-<!-- Curated long-term facts: decisions, context, lessons learned. Small on purpose.
-     Raw notes go to journal/ first; \`friday reflect\` (coming) promotes what matters. -->
+<!-- The few facts every session in every tool needs. Loaded everywhere and capped, so small on purpose.
+     \`friday teach --as memory\` appends here. Everything else goes to journal/ (\`friday remember\`) and is found by \`friday recall\`. -->
 `,
 
   'HEARTBEAT.md': `# Heartbeat
-<!-- Checklist the background daemon (coming) runs on each tick. Keep it short. -->
-- Summarize finished sessions from every tool into the journal.
-- Move open loops to inbox/agent.md.
-- Write a daily digest to inbox/user.md.
+<!-- Kept for OpenClaw and Hermes compatibility; Friday doesn't read it.
+     Scheduled checks are programs: see programs/README.md and \`friday program list\`. -->
 `,
 
   'inbox/agent.md': `# Inbox for the agent
@@ -134,11 +134,19 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 - Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": \`{{cmd}} recall "<2-4 keywords>"\`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
 - Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: \`{{cmd}} remember "<one line>"\`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
 - Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
-- When the user states a lasting preference or rule ("from now on", "always", "never", "I prefer"): \`{{cmd}} teach "<their words>"\`. Teach only what the user said; your own conclusions go to \`remember\`.
+- When the user states something lasting about themselves or how to work ("from now on", "always", "never", "I prefer", "I own…"): \`{{cmd}} teach "<their words>"\`. Teach only what the user said; your own conclusions go to \`remember\`.
 - When you and the user worked out steps they'll repeat (a deploy, a release, a triage), offer to keep them as a skill: \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin. Every tool gets it.
 - When asked to forget something: \`{{cmd}} forget "<keywords>"\`, show the matches, then rerun with \`--yes\`.
 - When asked to save or log this conversation: run \`{{cmd}} save-conversation --session --title "<topic>"\` in the terminal. Only if it can't find this session's transcript, write the conversation out word for word and pipe it to \`{{cmd}} save-conversation --title "<topic>" -\`.
 - Say something is saved only after Friday printed that it was. If a command failed, say so.
+
+Where each kind of thing goes:
+- Who {{name}} is (Identity, Soul): written by the user only. Never change them. A lasting change of tone the user asks for is a rule; \`{{cmd}} edit soul\` is how they change the soul itself.
+- About the user (role, team, stack, what they own): \`teach --as user\`.
+- How to work, in the user's words ("always", "never", "I prefer"): \`teach --as rule\`.
+- A fact nearly every session needs, and only when the user asks to keep it for good: \`teach --as memory\`. It is loaded everywhere and capped, so keep it rare.
+- Everything else you learn (decisions, causes, how a system works, where work stands): \`remember\`. It is dated, and \`recall\` finds it.
+- Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
 {{#if caps.skills}}
 Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-save-conversation\` walk through these.
 {{/if}}
@@ -190,14 +198,16 @@ description: Teach Friday a lasting rule, preference, fact or procedure so every
 # Teach Friday
 
 Pick the right kind:
-- **About the user** (role, team, stack, preferences): \`{{cmd}} teach --as user "<fact>"\`
-- **A rule for how to work** ("always…", "never…"): \`{{cmd}} teach --as rule "<rule>"\`
-- **A general fact worth keeping**: \`{{cmd}} teach --as memory "<fact>"\`
+- **About the user** (role, team, stack, what they own): \`{{cmd}} teach --as user "<fact>"\`. "I'm on the payments team", "I own the ledger service".
+- **A rule for how to work** ("always…", "never…", "I prefer…", "from now on…"): \`{{cmd}} teach --as rule "<rule>"\`. "Never merge commits; rebase", "Answer in short paragraphs".
+- **A fact nearly every session needs**, when the user asks to keep it for good: \`{{cmd}} teach --as memory "<fact>"\`. It is loaded into every tool and capped, so most facts belong in \`friday-remember\` (the journal) instead.
 - **A repeatable procedure** ("how we deploy X"): write the steps as markdown, then pipe them in:
   \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin.
   The new skill is installed into every tool.
 
 Teach only what the user said, in their words. Your own conclusions go to \`friday-remember\`.
+
+Never write to SOUL.md or IDENTITY.md (who the AI is): the user writes those. A lasting change of tone they ask for ("be blunter") is a rule; \`{{cmd}} edit soul\` is how they change the soul itself. What a repo, its docs or a ticket already hold stays there.
 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently. Tell the user it's saved only after Friday printed that it was.
 `,

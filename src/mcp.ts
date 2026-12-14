@@ -42,7 +42,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'remember',
     description:
-      "Save a durable fact, decision or open loop to the user's personal memory, shared with all their AI tools. One self-contained line. Friday records which tool and project it came from.",
+      "Save a durable fact, decision or open loop to the user's personal memory (the dated journal), shared with all their AI tools and found by recall. One self-contained line. Friday records which tool and project it came from. Lasting facts about the user and their rules go to teach instead.",
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
     argv: (a) => ['remember', '--', str(a.text, 'text')],
   },
@@ -54,7 +54,11 @@ export const TOOLS: ToolDef[] = [
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The rule or fact, or a skill\'s steps as markdown.' },
-        as: { type: 'string', enum: ['user', 'rule', 'memory'] },
+        as: {
+          type: 'string',
+          enum: ['user', 'rule', 'memory'],
+          description: 'user: facts about the user (role, team, stack, what they own). rule: how to work, in their words. memory: a fact nearly every session needs, only when they ask to keep it for good (loaded everywhere, capped). Most facts belong in `remember` instead.',
+        },
         skill: { type: 'string', description: 'Save as a skill with this kebab-case name.' },
         description: { type: 'string', description: 'With skill: when to use it.' },
       },

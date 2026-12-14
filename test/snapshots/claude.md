@@ -17,11 +17,19 @@ Run these in the terminal:
 - Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": `friday recall "<2-4 keywords>"`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
 - Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: `friday remember "<one line>"`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
 - Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
-- When the user states a lasting preference or rule ("from now on", "always", "never", "I prefer"): `friday teach "<their words>"`. Teach only what the user said; your own conclusions go to `remember`.
+- When the user states something lasting about themselves or how to work ("from now on", "always", "never", "I prefer", "I own…"): `friday teach "<their words>"`. Teach only what the user said; your own conclusions go to `remember`.
 - When you and the user worked out steps they'll repeat (a deploy, a release, a triage), offer to keep them as a skill: `friday teach --skill <kebab-name> --description "<when to use it>" -` with the steps on stdin. Every tool gets it.
 - When asked to forget something: `friday forget "<keywords>"`, show the matches, then rerun with `--yes`.
 - When asked to save or log this conversation: run `friday save-conversation --session --title "<topic>"` in the terminal. Only if it can't find this session's transcript, write the conversation out word for word and pipe it to `friday save-conversation --title "<topic>" -`.
 - Say something is saved only after Friday printed that it was. If a command failed, say so.
+
+Where each kind of thing goes:
+- Who Friday is (Identity, Soul): written by the user only. Never change them. A lasting change of tone the user asks for is a rule; `friday edit soul` is how they change the soul itself.
+- About the user (role, team, stack, what they own): `teach --as user`.
+- How to work, in the user's words ("always", "never", "I prefer"): `teach --as rule`.
+- A fact nearly every session needs, and only when the user asks to keep it for good: `teach --as memory`. It is loaded everywhere and capped, so keep it rare.
+- Everything else you learn (decisions, causes, how a system works, where work stands): `remember`. It is dated, and `recall` finds it.
+- Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
 
 Skills `friday-recall`, `friday-remember`, `friday-teach` and `friday-save-conversation` walk through these.
 
