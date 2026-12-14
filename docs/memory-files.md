@@ -1,0 +1,42 @@
+# Which file holds what
+
+Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a fixed way of reaching your tools. When something "didn't stick" or landed in the wrong place, this page says where it should have gone. The agents get a short version of this table in every tool (the "Where each kind of thing goes" list in the instructions, and the `friday-teach` skill).
+
+## The table
+
+| File | Holds | Who writes it | How tools see it |
+|---|---|---|---|
+| `IDENTITY.md` | The AI's name and vibe | You (`friday edit identity`) | In every tool's instructions |
+| `SOUL.md` | Who the AI is: how it talks, what it values, its boundaries | You only (`friday edit soul`). Agents never edit it | In every tool's instructions |
+| `USER.md` | Who you are: role, team, stack, what you own | `friday teach --as user`, accepted `friday review` proposals, you | In every tool's instructions (capped) |
+| `RULES.md` | How the AI should work, in your words: "always", "never", "I prefer" | `friday teach --as rule`, accepted `friday review` proposals, you | In every tool's instructions (capped) |
+| `MEMORY.md` | The few facts nearly every session needs | `friday teach --as memory`, you | In every tool's instructions (capped, small on purpose) |
+| `journal/<day>.md` | Everything else learned along the way: decisions, causes, how a system works, where work stands. One dated line each, tagged with tool and project | `friday remember` (agents, unasked), the background job (`#distilled`), hooks | Last 3 days in every tool (what agents wrote on purpose); the current project's notes at session start; the rest through `recall` |
+| `activity/<day>.md` | What happened in GitHub and Jira: your PRs opened, merged, reviewed; tickets assigned and moved | The background job, model-free (`friday activity`) | Through `recall` and `friday activity` |
+| `topics/*.md` | Long-lived notes by subject, when the journal isn't enough | You | Through `recall` |
+| `skills/<name>/` | Steps you repeat: a deploy, a release, a triage | `friday teach --skill`, you | Installed into every tool's skills folder |
+| `programs/*.md` | Scheduled checks: what to look at, when, what to prepare, what needs your yes | You | Run by the background job; results in `inbox/digest.md` |
+| `prep/*.md` | Plans a program drafted for you to review, one per ticket. Nothing is started | Programs with `then: prepare` | Named in the digest line; the agent reads it when you say proceed |
+| `inbox/agent.md` | Open work from earlier sessions | The background job | The next session in that project starts with it |
+| `inbox/user.md` | Proposed edits to USER and RULES, with your own words as evidence | The background job | `friday review` |
+| `inbox/digest.md` | What programs found: forgotten PRs, review requests, prepared tickets | Programs | Session start (a few new items a day), `friday digest` |
+| `sessions/`, `conversations/` | Every tool's sessions as plain conversation; conversations an agent saved | Hooks, `friday archive`, `friday save-conversation` | Through `recall` |
+| `imports/<tool>/` | Copies of what each tool already knew | `friday import` | Through `recall` |
+| `instructions/` | Your own additions per tool and per model, or the whole template | You | Rendered into each tool, or added at session start for a model |
+
+## Deciding where something goes
+
+- **Is it about the AI's personality or tone?** `SOUL.md`, and only you write it. If you ask an agent "be blunter from now on", it saves that as a rule; edit the soul when you want the personality itself to change.
+- **Is it about you?** `USER.md`. "I'm on the payments team", "I own the ledger service".
+- **Is it how you want work done?** `RULES.md`, in your words. A repo's own conventions still win for that repo's code, commits, branches and PRs; your rules fill the gaps.
+- **Does nearly every session in every tool need it?** `MEMORY.md`, and only when you ask to keep it for good. Everything in it costs tokens in every session, so it stays small.
+- **Anything else worth knowing later?** The journal, through `remember`. It is dated, tagged with the tool and project, and `recall` finds it.
+- **Steps?** A skill.
+- **Already in the repo, its docs or the ticket?** Leave it there. Friday is personal memory; it never writes project files.
+
+## Why it's split this way
+
+- Files loaded into every tool are capped, so they stay worth their tokens. The journal and archives are unlimited because they're only read when searched.
+- Curated files (USER, RULES, MEMORY) have one writer path that names the target, so nothing the background job reads in a chat becomes a rule without your yes (`friday review`).
+- SOUL and IDENTITY are hand-written because they decide how every answer sounds; an agent rewriting them would drift.
+- Hermes draws the same lines (SOUL for the persona, USER for you, MEMORY for what the agent learned, AGENTS.md for the project). Friday adds RULES, because in a company your rules for how work is done matter as much as facts about you, and the journal, because most of what's learned is only needed when it's searched for.

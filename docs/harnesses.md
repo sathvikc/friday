@@ -118,6 +118,12 @@ Verified: a real Claude Code session records `[claude · payments]`; inside `cod
 | Shared skills | `~/.agents/skills/` | `%USERPROFILE%\.agents\skills\` |
 | VS Code user data (detection only) | `~/Library/Application Support/Code/User` (mac), `~/.config/Code/User` | `%APPDATA%\Code\User` |
 
+## Activity sources (2026-12-14)
+
+- **GitHub search** (verified live with gh 2.x): `gh api -X GET search/issues -f q='is:pr author:@me'` works without knowing the login. Each item has `html_url`, `number`, `title`, `state` (`open`/`closed`), `draft`, `created_at`, `updated_at`, `closed_at`, `repository_url` (`https://api.github.com/repos/<owner>/<repo>`) and, for PRs, `pull_request.merged_at`. Qualifiers used: `author:@me`, `review-requested:@me`, `reviewed-by:@me`, `assignee:@me`, `updated:>=YYYY-MM-DD`. Search is rate-limited to 30 requests a minute; one poll makes five. GitHub Enterprise: `--hostname <host>` (`activity.github.host`), not checked against a real GHES.
+- **Jira Cloud** (from Atlassian's docs, not checked against a live site): `GET /rest/api/3/search/jql?jql=...&fields=...&maxResults=100`, Basic auth with `email:api_token`. The older `/rest/api/3/search` is being removed. Descriptions come as ADF (JSON), flattened to text by `adfText`. `fields.status.statusCategory.key` is `new`, `indeterminate` or `done`.
+- **Jira Data Center / Server** (from docs, not checked): `GET /rest/api/2/search`, `Authorization: Bearer <personal access token>`; descriptions are plain text or wiki markup.
+
 ## Cross-tool overlaps to remember
 
 - Devin reads `~/.claude/CLAUDE.md`, so Friday writes Claude Code memory to `~/.claude/rules/` to avoid double-loading in Devin (verified: `devin rules list` doesn't show `rules/`).

@@ -5,7 +5,7 @@ Everything here was built and unit-tested in a cloud container with no logged-in
 ## Setup
 
 ```sh
-git pull && npm install && npm test          # 62+ tests, all green
+git pull && npm install && npm test          # 70+ tests, all green
 npm run build && npm link                    # or: alias friday="node $PWD/dist/src/cli.js"
 friday backup list                           # install/uninstall back up every file they touch
 friday install --yes                         # renders every detected tool, hooks included
@@ -101,3 +101,25 @@ Run each in at least Claude Code and one other tool.
 |---|---|---|---|---|
 | 7.1 | Instruction size | `friday doctor` | Token cost per tool close to the snapshot sizes in `test/snapshots/` plus your own memory | |
 | 7.2 | Uninstall | `friday uninstall --all`, then `friday files` | Nothing left; your own hooks and settings untouched | |
+
+## 8. Activity log and programs
+
+Run `friday init` once first, so an existing home gets `programs/`.
+
+| # | Check | How | Expected | Result |
+|---|---|---|---|---|
+| 8.1 | GitHub poll | `friday activity poll`, then `friday activity log --days 14` | Your PRs, reviews and review requests from the last 14 days, each event once, dated when it happened. No errors in `friday activity status` | |
+| 8.2 | No duplicates | `friday activity poll` twice more, an hour apart | No new lines unless something happened | |
+| 8.3 | Merge shows up | Merge one of your PRs, wait for the next poll | `PR #n merged` on the merge day | |
+| 8.4 | GitHub Enterprise | If you use GHES: `"activity": {"github": {"host": "<host>"}}` in friday.json, `gh auth login --hostname <host>`, poll | Items from that host | |
+| 8.5 | Jira Cloud | `"activity": {"jira": {"url": "https://<site>.atlassian.net", "email": "<you>"}}`, `export JIRA_API_TOKEN=...`, poll | Your tickets; a status change logs `<KEY> is In Progress` | |
+| 8.6 | Jira Data Center | `"jira": {"url": "https://jira.<company>", "api": "server"}` with a PAT | Same as 8.5 | |
+| 8.7 | Token from keychain | `"tokenCommand": ["security", "find-generic-password", "-s", "jira", "-w"]` (macOS) with no env var | Poll works; the token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
+| 8.8 | Scheduler polls | With the job on, leave the machine for two hours | `friday activity status` shows recent polls; the job's PATH finds `gh` | |
+| 8.9 | Stale PRs | Have a PR idle 2+ days, `friday program run stale-prs`, `friday digest` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
+| 8.10 | Review requests | Be asked to review a PR, wait 4h, `friday program run review-requests` | One line | |
+| 8.11 | Digest in sessions | Start Claude Code, Codex, Copilot CLI and Devin in turn, ask "did Friday mention anything?" | The first session that day mentions the items once; later ones don't repeat them | |
+| 8.12 | Sprint start | `friday program on sprint-start`, have a To Do ticket assigned, `friday program run sprint-start` | `prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday job status` | |
+| 8.13 | Takeover | Open a PR whose title has the ticket key, run sprint-start again | The ticket's line is ticked "(resolved …)"; no new call | |
+| 8.14 | Proceed | In a session: "proceed with <KEY>" | The agent reads the plan, checks the ticket and branch first, and doesn't push or open a PR until you say so | |
+| 8.15 | Own check | A program with `command: ["/path/to/script"]` printing one JSON line, then one printing `{"wakeAgent": false}` | One digest line; the second leaves the digest as it was | |

@@ -21,12 +21,16 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   IDENTITY.md  SOUL.md        who your AI is (name, vibe, personality); hand-written
   USER.md  RULES.md           who you are, how it should work (`friday teach` appends)
   MEMORY.md                   curated long-term facts (small on purpose, capped)
-  HEARTBEAT.md                checklist for the background job (not read yet)
+  HEARTBEAT.md                kept for OpenClaw/Hermes compatibility; scheduled checks are programs
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
+  activity/YYYY-MM-DD.md      what happened on GitHub and Jira, logged by code, no model (`friday activity`)
+  programs/*.md               scheduled checks: stale PRs, review requests, sprint start (`friday program`)
+  prep/*.md                   plans a program prepared for you to review; nothing is started
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
   inbox/agent.md              open work the background job found; the next session in that project starts with it
   inbox/user.md               what the background job proposes for USER and RULES (`friday review`)
+  inbox/digest.md             what programs found, newest day first; tick a line or `friday digest done`
   imports/<tool>/             copies of what each tool already knew (`friday import`)
   skills/<name>/SKILL.md      shared skills, installed into every tool
   instructions/base.md        the template every tool receives (edit it)
@@ -34,6 +38,8 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   adapters/*.json             plug in more tools without code
   friday.json                 installed tools, size caps, settings
 ```
+
+Which kind of fact goes in which file, and who writes it, is in [docs/memory-files.md](docs/memory-files.md). Every tool gets the short version in its global instructions.
 
 File names follow the convention OpenClaw and Hermes converged on, except that OpenClaw's `AGENTS.md` is `RULES.md` here, because every coding tool already uses `AGENTS.md` for project instructions.
 
@@ -90,6 +96,12 @@ Install asks who does background work. By default every installed tool is tried 
 
 `recall` ranks results with BM25: word forms match (`deploying` finds `deployment`), common abbreviations match (`k8s`, `db`, `pg`), lines matching more of the query rank first, and newer notes win ties.
 
+**Activity log and programs.** Each job run first polls what you did, with code and no model: your PRs, reviews and review requests through `gh` (GitHub Enterprise too, with `activity.github.host`), your Jira tickets where `activity.jira` is set, and any command of your own in `activity.sources` that prints JSON lines. Each event (opened, merged, reviewed, moved to In Progress) is written once to `activity/<day>.md`, dated when it happened, so `recall` answers "what did I do last week" without a model. A source that fails keeps its last known state, so nothing reads as closed because the network was down. Jira's token never goes in `friday.json`: set `JIRA_API_TOKEN` (or `tokenEnv`), or give `tokenCommand`, such as a keychain lookup.
+
+Programs then read that log. Each one is a file in `programs/` with a schedule (`every`, `hours`, `days`), a check, and what to do with what it finds. Three ship: `stale-prs` and `review-requests` (on, no model) and `sprint-start` (off, because it spends model calls: for each new ticket assigned to you, it drafts a plan in `prep/` with a tool you already have, run headless with tools off). A check can also be your own command (`command: ["..."]`), one item per line; empty output or a last line of `{"wakeAgent": false}` means nothing to do. What programs find lands in `inbox/digest.md`. Before raising anything, a program checks the current state: a PR you already updated, or a ticket you already opened a PR for, is marked resolved, not nagged about. An item comes back only after `remind` hours, and a line you tick stays done until the item changes. The next session in any tool mentions up to three new items once a day. Nothing is pushed, posted or opened: when you say proceed, open a PR or ask for approval, the agent checks the ticket and branch first and does only that.
+
+Homes made before this release get the program files with `friday init`.
+
 ## Commands
 
 | | |
@@ -113,6 +125,9 @@ Install asks who does background work. By default every installed tool is tried 
 | `friday job [status\|run\|on\|off]` | The background job that distills finished sessions. |
 | `friday job use <tool>[/model[/effort\|tier]] ...` | Who does background work, tried in order. |
 | `friday models [tool...] [--refresh] [--json]` | Models each tool takes: context, effort levels, routing tiers, price. |
+| `friday activity [log [--days n] \| poll \| status]` | What happened on GitHub and Jira, logged without a model. `poll` refreshes now. |
+| `friday program [list \| run <name> \| on <name> \| off <name>]` | Scheduled checks. `run` runs one now, whatever its schedule. |
+| `friday digest [--all] \| done <n,...>` | What programs found. `done` ticks items off. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
@@ -146,6 +161,7 @@ Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped 
 3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
 4. ✅ Session hooks: project notes at start, capture at end and before compaction; BM25 recall
 5. ✅ Import at install, background job that distills sessions into memory, `friday review`
+6. ✅ Which fact goes in which file, in every tool's rules; activity log (GitHub, Jira, own commands); programs with a daily digest and sprint-start prep
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 
