@@ -177,4 +177,17 @@ Built against throwaway homes and the CLIs' help text, never a logged-in session
 | 11.7 | Codex trust | After `friday sync` with a new hook | Codex asks once to trust it; nothing runs before you do | |
 | 11.8 | Ideas at start | `friday suggest skill release-notes "we wrote release notes by hand three times"`, then open a new session in any tool | The agent asks about it once, briefly; on yes it uses `friday-create-skill` and runs `friday ideas done 1`; a second session the same day doesn't ask again | |
 | 11.9 | Inline suggestion | Work through a multi-step task you'll repeat, in any tool | One line at the end of a reply offering to keep it; nothing built until you say yes | |
-| 11.10 | Distilled notes at start | After a `friday job run` with a real runner, open a new session in the same project | The start context lists that day's distilled notes for the project | |
+| 11.10 | Distilled notes at start | After a `friday job run` with a real runner, open a new session in the same project | The start context does **not** list notes from one session; `friday facts --all` shows them as `1/3` (changed 2026-12-15, see 12.2) | |
+
+## 12. Learned facts, counted repeats, lean harnesses
+
+Built 2026-12-15 against hand-made transcripts and a throwaway home. These need your real sessions and logged-in tools.
+
+| # | What | How | Expect | Result |
+|---|---|---|---|---|
+| 12.1 | Counting your real sessions | `FRIDAY_HOME=$(mktemp -d) node dist/src/cli.js init`, set `"harnesses": ["claude","codex","copilot","devin"]` in its `friday.json`, then `FRIDAY_HOME=… node dist/src/cli.js facts scan` and `facts` | Commands you really run often in a repo (test, build, lint, a compose up) show as `Run in N sessions`; nothing from `ls`, `grep` or plain `git`; no tokens, cookies or auth headers anywhere in `facts/` or `.cache/repeats.json` | |
+| 12.2 | Facts across job runs | Let the job run for a few days on real sessions, then `friday facts --all` | Notes move from `1/3` to `used` as later sessions repeat them; a note you know changed shows `dropped`. Wrong merges or confirms that don't fit: note them here | |
+| 12.3 | Copilot and Devin calls | After a Copilot CLI session that ran a failing command twice and one in Devin CLI, `friday facts scan` | Their commands are counted too. If not, record the real JSON shape of a shell call and its result in docs/harnesses.md and fix `toolCalls` | |
+| 12.4 | A query becomes a tool idea | Run the same `curl` or `gh api` call in three sessions in one repo, then `friday facts scan` and `friday tool queue` | One proposed tool named after the API path; no counted fact for it | |
+| 12.5 | Lean core in Claude Code and Codex | Run `friday sync`, then in each tool ask about a past decision, state a preference, and finish some work | It still runs `recall` first, `teach` for your words and `remember` for findings, about as often as before. If it stops, move that tool out of `lean.harnesses` and note what it missed | |
+| 12.6 | Lean in Devin or Copilot | Add `"lean": {"harnesses": ["claude","codex","copilot"]}`, `friday sync` | Copilot's file loses the "More on…" sections; try the same three asks as 12.5 | |

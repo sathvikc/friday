@@ -113,6 +113,16 @@ Friday writes `~/.friday/agents/<name>.md` as `friday-<name>` in each tool's own
 - **Copilot CLI:** `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop`, `sessionEnd`, `preCompact`; matcher is a regex on the tool name; block with JSON `permissionDecision: "deny"`; `additionalContext` on userPromptSubmitted and postToolUse; fields are camelCase (`sessionId`, `toolName`, `toolArgs`). Source: `copilot help hooks`, 1.0.126.
 - **Devin:** Claude-style names (no compaction event); matcher is a regex on `tool_name` (`exec`, `edit`, `write`, `apply_patch`, `read`, `grep`…); its docs block with exit 2. Unverified: the full list of tool names, and whether JSON deny works too.
 
+## Shell calls in transcripts (2026-12-15)
+
+What `src/facts.ts` reads to count repeated commands. Built from hand-made fixtures; real sessions not checked yet (docs/local-testing.md 12).
+
+- **Claude Code:** assistant `tool_use` parts `{id, name: "Bash", input: {command}}`; the result is a user `tool_result` part `{tool_use_id, is_error, content}`. `is_error: true` means it failed.
+- **Codex:** `function_call` `{name: "shell" | "exec_command", call_id, arguments}` where `arguments` is a JSON string with `command` (an array like `["bash","-lc","npm test"]`) or `cmd`; `function_call_output` `{call_id, output}` where `output` is JSON with `metadata.exit_code`, or text with an `Exit code: N` line. Also `local_shell_call` with `action.command`. **Unverified** which of these each Codex version writes.
+- **Copilot CLI and Devin:** read by shape only (a shell-like tool name with a `command`, `success: false` or `is_error` on the result). **Unverified** on real sessions; Devin's SQLite rows aren't read for this yet.
+
+Hook inputs that name the model, from each tool's docs (2026-12-15), for R40: Claude Code gives `model` on SessionStart (may be missing after `/clear`) and has `PreModelSwitch`/`PostModelSwitch` (v2.1.251+, `from_model`, `to_model`; PostModelSwitch output reaches the model with the next request). Codex gives `model` (the active slug) in every hook's input, UserPromptSubmit included, and its `PreModelRequest`/`PostModelRequest` hooks can't add context. Copilot CLI's sessionStart and userPromptSubmitted inputs have no model field. Devin not checked. Sources: code.claude.com/docs/en/hooks, Codex hooks docs, docs.github.com Copilot CLI hooks reference.
+
 ## Detecting which tool ran `friday`
 
 `src/source.ts`. Order: `--from` / `FRIDAY_SOURCE`, then the nearest ancestor process that is a known tool (`ps -A -o pid=,ppid=,args=`, one call; skipped on Windows, where a process query costs about a second), then env markers, then `cli`.

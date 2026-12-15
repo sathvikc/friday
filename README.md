@@ -42,6 +42,7 @@ What makes it one personal AI, and where each piece stands:
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
   inbox/agent.md              open work the background job found; the next session in that project starts with it
+  facts/<project>.md          what sessions in a project showed: learned (pending, used, dropped) and counted (`friday facts`)
   inbox/user.md               what the background job proposes for USER and RULES (`friday review`)
   inbox/digest.md             what programs found, newest day first; tick a line or `friday digest done`
   inbox/tools.md              tool ideas agents noted mid-task, drafted in the background (`friday tool queue`)
@@ -78,11 +79,11 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 
 ### What a session starts with
 
-1. **The instruction file** (above): soul, you, your rules, memory, the last few days of notes agents wrote on purpose, and the saved tools. Re-rendered after every `remember`, `teach` or edit.
-2. **The start hook** (`friday hook start`, once per session and again after a clear or compaction) adds: per-model instructions; up to 3 new digest lines; up to 3 things waiting for your OK (rules or facts the background job learned, ideas an agent suggested), each shown once a day; open work left in this project; and this project's notes, including what the background job distilled from earlier sessions.
+1. **The instruction file** (above): soul, you, your rules, memory, the last few days of notes agents wrote on purpose, and the saved tools. Re-rendered after every `remember`, `teach` or edit. Tools in `lean.harnesses` in `friday.json` (by default Claude Code and Codex, which mostly run frontier models) get the core guidance only, about a third shorter; Devin and Copilot also get the longer guidance. The `friday-*` skills carry the same detail for every tool.
+2. **The start hook** (`friday hook start`, once per session and again after a clear or compaction) adds: per-model instructions; up to 3 new digest lines; up to 3 things waiting for your OK (rules or facts the background job learned, ideas an agent suggested), each shown once a day; open work left in this project; and what earlier sessions in this project showed: facts that held up first (`facts/<project>.md`), then older notes agents wrote on purpose.
 3. **`recall`** for everything else, on demand: journal, topics, activity, every past session.
 
-The background job is what learns: after sessions end it distills them into notes (journal), open work (`inbox/agent.md`), proposed rules and facts about you (`inbox/user.md`, kept only through `friday review`) and, when work plainly repeats, an idea for a skill, tool or agent (`inbox/ideas.md`).
+The background job is what learns: after sessions end it distills them into notes (journal, and pending facts that 3 sessions must confirm before an agent sees them; one that a later session contradicts is dropped), counts commands run or failing again and again in a project (no model; a repeated query to a system becomes a tool idea), open work (`inbox/agent.md`), proposed rules and facts about you (`inbox/user.md`, kept only through `friday review`) and, when work plainly repeats, an idea for a skill, tool or agent (`inbox/ideas.md`).
 
 ### Skills, subagents, hooks and agents in each tool
 
@@ -180,6 +181,7 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday curator [status \| run \| restore <name> \| pin <name> \| unpin <name>]` | The weekly tidy of unused skills, tools and topics. `run` runs it now. |
 | `friday digest [--all] \| done <n,...>` | What agents found. `done` ticks items off. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
+| `friday facts [--all] \| facts scan` | What sessions in each project showed: learned facts (used once 3 sessions agree) and counted commands. `--all` adds pending and dropped ones; `scan` counts now. Edit `facts/<project>.md` freely. |
 | `friday suggest <skill\|tool\|agent\|subagent\|hook> <name> "<why>"` | Keep an idea for later (agents run this when you say "not now"). A tool idea goes to the tool queue. |
 | `friday ideas [--all] \| done <n,...> \| reject <n,...>` | Ideas waiting for your yes. A rejected idea is never suggested again. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
