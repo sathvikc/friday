@@ -9,12 +9,12 @@ import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { renderTemplate } from '../src/render.js';
 import { recall, routeTeaching } from '../src/memory.js';
 import { curatorDue, describeCurator, parseMerges, runCurator } from '../src/curator.js';
-import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src/source.js';
+import { detectSource, formatSource, projectInfo, remoteKey, toolFromCommand, toolFromEnv } from '../src/source.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
 import { turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
-import { runHook } from '../src/hooks.js';
+import { runHook, startContext } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
@@ -1345,7 +1345,7 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
   assert.match(lines.join('\n'), /No installed tool can run headless/);
 });
 
-test('job plan: live sessions first, busiest project next, batched per project, within budget, runners in order', async () => {
+test('job plan: live projects first, busiest next, each project oldest first, batched per project, within budget, runners in order', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--backfill', 'all');
@@ -1373,13 +1373,15 @@ test('job plan: live sessions first, busiest project next, batched per project, 
   };
   for (let d = 1; d <= 4; d++) session('billing', new Date(2026, 10, 20 + d, 10));
   session('docs', new Date(2026, 10, 1, 10));
-  session('billing', new Date(2025, 0, 5, 10)); // a year old: still read with "all", last in line
+  session('billing', new Date(2025, 0, 5, 10)); // a year old: still read with "all", first of its project
   session('scratch', new Date(2026, 10, 30, 10), ['hi']); // trivial
   session('api', new Date(2026, 11, 7, 8, 0)); // live: after liveFrom, idle long enough
 
   const p = plan(ctx, cfg);
   assert.equal(p.skipped, 1, 'one-line session skipped');
-  assert.deepEqual(p.queue.map((q) => q.project), ['api', 'billing', 'billing', 'billing', 'billing', 'docs', 'billing']);
+  assert.deepEqual(p.queue.map((q) => q.project), ['api', 'billing', 'billing', 'billing', 'billing', 'billing', 'docs']);
+  const billing = p.queue.filter((q) => q.project === 'billing').map((q) => q.source.mtime.getTime());
+  assert.deepEqual(billing, [...billing].sort((x, y) => x - y), 'older sessions show what happened, newer ones what holds now: oldest first');
   assert.deepEqual(p.projects[0], { name: 'billing', pending: 5, score: p.projects[0]!.score });
   const b = batches(p.queue, cfg.job.maxChars, 10);
   assert.deepEqual(b.map((x) => x.map((s) => s.project)), [['api'], ['billing', 'billing', 'billing', 'billing', 'billing'], ['docs']]);
@@ -2756,4 +2758,92 @@ test('repeats: a project name with spaces keeps its counted facts across scans',
   scanRepeats(ctx, cfg);
   scanRepeats(ctx, cfg);
   assert.deepEqual(readFacts(ctx, 'pay roll').counted, ['Run in 3 sessions here (last 2026-12-04): `make payroll-fixtures`']);
+});
+
+test('projects: one key per repo from its remote, shared by clones, worktrees and forks; no remote falls back to the main checkout', () => {
+  for (const url of ['git@github.com:Acme/Ledger-API.git', 'https://github.com/acme/ledger-api', 'https://x-access-token:ghp_secret@github.com/acme/ledger-api.git/', 'ssh://git@github.com:22/acme/ledger-api.git', 'git@github.example.com:acme/ledger-api.git']) {
+    assert.equal(remoteKey(url), 'acme/ledger-api', url);
+  }
+  assert.equal(remoteKey('https://dev.azure.com/acme/payments/_git/ledger'), 'acme/payments/ledger');
+  assert.equal(remoteKey('git@ssh.dev.azure.com:v3/acme/payments/ledger'), 'acme/payments/ledger');
+  for (const local of ['/srv/git/ledger.git', '../ledger', 'C:\\repos\\ledger', 'file:///srv/git/ledger.git']) assert.equal(remoteKey(local), undefined, local);
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-proj-'));
+  const repo = (dir: string, config: string) => {
+    fs.mkdirSync(path.join(home, dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(home, dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(home, dir, '.git', 'config'), config);
+    return path.join(home, dir);
+  };
+  const ssh = repo('work/ledger', '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/ledger-api.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n');
+  const https = repo('other/ledger-api-2', '[remote "origin"]\n\turl = https://github.com/Acme/ledger-api\n');
+  assert.deepEqual(projectInfo(path.join(ssh, 'src'), home), { name: 'acme/ledger-api', legacy: 'ledger' });
+  assert.equal(projectInfo(https, home)!.name, 'acme/ledger-api', 'a clone under another folder name shares the key');
+
+  const fork = repo('me/ledger', '[remote "origin"]\n\turl = git@github.com:sam/ledger-api.git\n[remote "upstream"]\n\turl = git@github.com:acme/ledger-api.git\n');
+  assert.equal(projectInfo(fork, home)!.name, 'acme/ledger-api', 'a fork works as the project it forks');
+
+  const sameFolder = repo('x/ledger', '[remote "origin"]\n\turl = git@github.com:other-team/ledger.git\n');
+  assert.equal(projectInfo(sameFolder, home)!.name, 'other-team/ledger', 'same folder name, different repo: kept apart');
+
+  const local = repo('code/notes', '[core]\n\tbare = false\n');
+  assert.deepEqual(projectInfo(local, home), { name: 'notes', legacy: 'notes' });
+  // A linked worktree: `.git` is a file pointing into the main checkout's .git/worktrees.
+  const wtGit = path.join(local, '.git', 'worktrees', 'notes-fix');
+  fs.mkdirSync(wtGit, { recursive: true });
+  fs.writeFileSync(path.join(wtGit, 'commondir'), '../..\n');
+  const wt = path.join(home, 'code', 'notes-fix');
+  fs.mkdirSync(wt);
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${wtGit}\n`);
+  assert.deepEqual(projectInfo(wt, home), { name: 'notes', legacy: 'notes-fix' }, 'a worktree shares its clone, no remote needed');
+  const wtRemote = path.join(ssh, '.git', 'worktrees', 'hotfix');
+  fs.mkdirSync(wtRemote, { recursive: true });
+  fs.writeFileSync(path.join(wtRemote, 'commondir'), '../..\n');
+  fs.mkdirSync(path.join(home, 'hotfix'));
+  fs.writeFileSync(path.join(home, 'hotfix', '.git'), 'gitdir: ../work/ledger/.git/worktrees/hotfix\n');
+  assert.equal(projectInfo(path.join(home, 'hotfix'), home)!.name, 'acme/ledger-api');
+  assert.equal(projectInfo(path.join(home, 'nowhere'), home), undefined);
+});
+
+test('projects: notes kept under the old folder name move to the repo key and still reach sessions', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  fs.mkdirSync(path.join(home, '.friday', 'facts'), { recursive: true });
+  for (const d of ['2026-12-01', '2026-12-02', '2026-12-03']) learnFacts(ctx, 3, 'ledger', { notes: ['ledger tests need `make db`'], confirms: [], contradicts: [], day: d });
+  fs.mkdirSync(path.join(home, '.friday', 'journal'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.friday', 'journal', '2026-11-01.md'), '# 2026-11-01\n\n- 09:00 [claude · ledger] staging deploys need the VPN\n');
+  fs.mkdirSync(path.join(home, '.friday', 'inbox'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.friday', 'inbox', 'agent.md'), '# Inbox for the agent\n\n- [ ] 2026-12-06 [ledger] load-test the ledger at 50 connections (claude)\n');
+
+  const start = startContext(ctx, cfg, { name: 'acme/ledger-api', legacy: 'ledger' });
+  assert.ok(!fs.existsSync(path.join(home, '.friday', 'facts', 'ledger.md')) && read('.friday/facts/acme-ledger-api.md')!.includes('ledger tests need `make db`'), 'facts moved, nothing lost');
+  assert.match(start, /open work in acme\/ledger-api[\s\S]*load-test the ledger/);
+  assert.match(start, /ledger tests need `make db`/);
+  assert.match(start, /staging deploys need the VPN/);
+
+  // Another repo that happened to live in a folder called ledger doesn't take the file once the key has its own.
+  fs.writeFileSync(path.join(home, '.friday', 'facts', 'ledger.md'), '# Facts: ledger\n');
+  startContext(ctx, cfg, { name: 'acme/ledger-api', legacy: 'ledger' });
+  assert.ok(fs.existsSync(path.join(home, '.friday', 'facts', 'ledger.md')));
+});
+
+test('facts: an older session read late never overrules a newer one', () => {
+  const { ctx } = sandbox();
+  const day = (d: string) => ({ notes: [] as string[], confirms: [] as number[], contradicts: [] as Contradiction[], day: d });
+  const pool = 'ledger pool size is 80';
+  for (const d of ['2026-12-01', '2026-12-02', '2026-12-03']) learnFacts(ctx, 3, 'ledger', { ...day(d), notes: [pool] });
+  // A wider backfill later reads a November session that still had the old size.
+  const r = learnFacts(ctx, 3, 'ledger', { ...day('2026-11-15'), contradicts: [{ n: 1, now: 'ledger pool size is 50', impact: 'major', why: 'older config' }] });
+  assert.deepEqual(r, { added: 0, confirmed: 0, fixed: 0, doubted: 0, dropped: 0 });
+  assert.equal(liveFacts(ctx, 'ledger')[0]!.text, pool);
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-11-20'), confirms: [1] });
+  assert.equal(liveFacts(ctx, 'ledger')[0]!.last, '2026-12-03', 'last seen never moves back');
+
+  // In doubt since a newer session: an older one agreeing doesn't settle it.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-05'), contradicts: [{ n: 1, impact: 'major', why: 'pool moved to env' }] });
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-04'), confirms: [1] });
+  assert.equal(liveFacts(ctx, 'ledger')[0]!.state, 'doubted');
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-06'), confirms: [1] });
+  assert.equal(liveFacts(ctx, 'ledger')[0]!.state, 'confirmed', 'a later session does');
 });

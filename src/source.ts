@@ -98,17 +98,109 @@ function modelFromEnv(tool: string, env: NodeJS.ProcessEnv): string | undefined 
   return byTool[tool]?.trim() || undefined;
 }
 
-/** Name of the git repo (or folder) the command ran in, so recall can say where a note came from. */
-export function projectName(cwd: string, home: string): string | undefined {
+export interface ProjectInfo {
+  /** The key memory is filed under: the repo's remote as `owner/repo` (path after the host), else the main checkout's folder name. */
+  name: string;
+  /** What Friday called it before remotes were used (the checkout's folder name), for notes written then. */
+  legacy?: string;
+}
+
+const isRemote = (url: string) => /^[a-z][\w+.-]*:\/\//i.test(url) ? !/^file:/i.test(url) : /^[^/\\]+:/.test(url) && !/^[a-z]:[\\/]/i.test(url);
+
+/**
+ * A remote URL as `path after the host`, lower case: `git@github.com:Acme/API.git`,
+ * `https://token@github.com/acme/api/` and `ssh://git@github.com:22/acme/api` all give `acme/api`.
+ * Credentials and ports are dropped. Azure DevOps' `_git` and `v3` segments are left out. A local path
+ * or `file:` remote is not a remote here.
+ */
+export function remoteKey(url: string): string | undefined {
+  const u = url.trim();
+  if (!u || !isRemote(u)) return undefined;
+  let p: string;
+  const scp = /^(?:[^@/]+@)?[^:/]+:(.+)$/.exec(u);
+  if (!/:\/\//.test(u) && scp) p = scp[1]!;
+  else {
+    try {
+      p = new URL(u).pathname;
+    } catch {
+      return undefined;
+    }
+  }
+  const parts = decodeURIComponent(p)
+    .replace(/\.git\/?$/i, '')
+    .split('/')
+    .filter((x) => x && x !== '_git')
+    .map((x) => x.toLowerCase());
+  if (parts[0] === 'v3' && parts.length > 3) parts.shift();
+  return parts.length ? parts.join('/') : undefined;
+}
+
+/** `[remote "x"] url = …` from a git config file. */
+function remotes(config: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let remote: string | undefined;
+  for (const raw of config.split(/\r?\n/)) {
+    const l = raw.trim();
+    const sec = /^\[\s*([^\]\s"]+)(?:\s+"([^"]*)")?\s*\]$/.exec(l);
+    if (sec) {
+      remote = sec[1]!.toLowerCase() === 'remote' ? sec[2] : undefined;
+      continue;
+    }
+    const kv = /^url\s*=\s*(.+)$/i.exec(l);
+    if (remote !== undefined && kv && !out.has(remote)) out.set(remote, kv[1]!.replace(/^"|"$/g, ''));
+  }
+  return out;
+}
+
+/**
+ * Which repo a directory belongs to, read from git's own files (no git process, so hooks stay fast).
+ * One repo gets one key however it is checked out: every clone, worktree and fork of it shares memory.
+ * - `upstream` remote first: a fork is worked on as the project it forks, so its facts, commands and
+ *   conventions are the upstream's.
+ * - then `origin`, then the only remote there is.
+ * - no remote: the main checkout's folder name, so a linked worktree shares its clone's notes.
+ */
+export function projectInfo(cwd: string, home: string): ProjectInfo | undefined {
   let dir = path.resolve(cwd);
   for (let i = 0; i < 40; i++) {
     if (dir === home) return undefined;
-    if (fs.existsSync(path.join(dir, '.git'))) return path.basename(dir);
+    const dotGit = path.join(dir, '.git');
+    if (fs.existsSync(dotGit)) {
+      const legacy = path.basename(dir);
+      let gitDir = dotGit;
+      let main = dir;
+      try {
+        if (fs.statSync(dotGit).isFile()) {
+          const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+          if (m) gitDir = path.resolve(dir, m[1]!.trim());
+        }
+        const common = fs.existsSync(path.join(gitDir, 'commondir')) ? path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()) : gitDir;
+        if (common !== dotGit && path.basename(common) === '.git') main = path.dirname(common);
+        const r = remotes(fs.existsSync(path.join(common, 'config')) ? fs.readFileSync(path.join(common, 'config'), 'utf8') : '');
+        const url = r.get('upstream') ?? r.get('origin') ?? (r.size === 1 ? [...r.values()][0] : undefined);
+        const key = url ? remoteKey(url) : undefined;
+        if (key) return { name: key, legacy };
+      } catch {
+        // Unreadable git files: fall back to the folder.
+      }
+      return { name: path.basename(main), legacy };
+    }
     const parent = path.dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
   }
   return undefined;
+}
+
+/** The key the directory's notes are filed under (see `projectInfo`). */
+export function projectName(cwd: string, home: string): string | undefined {
+  return projectInfo(cwd, home)?.name;
+}
+
+/** Every name a project's notes may carry: its key, then the folder name used before remotes were. */
+export function projectNames(info: ProjectInfo | undefined): string[] {
+  if (!info) return [];
+  return [...new Set([info.name, info.legacy].filter((x): x is string => !!x))];
 }
 
 export function detectSource(ctx: Ctx, explicit?: string): Source {

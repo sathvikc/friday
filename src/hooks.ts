@@ -7,11 +7,11 @@ import type { Config } from './config.js';
 import { appendText, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir } from './memory.js';
-import { detectSource, formatSource, projectName } from './source.js';
+import { detectSource, formatSource, projectInfo, projectNames, type ProjectInfo } from './source.js';
 import { conversationFor } from './transcripts.js';
 import { archiveSessions } from './archive.js';
 import { modelInstructions } from './instructions.js';
-import { factsForSession } from './facts.js';
+import { adoptLegacyFacts, factsForSession } from './facts.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec, HookEvent, UserHookEvent } from './adapters/types.js';
 import { gitCommit } from './git.js';
@@ -336,15 +336,17 @@ function once(ctx: Ctx, key: string): boolean {
  * older than the recent window, and, inside it, what the background job learned from sessions
  * (#distilled), which the always-loaded recent notes leave out.
  */
-export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
+/** `project` is the repo's key, or every name its notes may carry, the key first. */
+export function projectNotes(ctx: Ctx, cfg: Config, project: string | string[]): string[] {
+  const names = typeof project === 'string' ? [project] : project;
   const cutoff = new Date(ctx.now());
   cutoff.setDate(cutoff.getDate() - (cfg.recent.days - 1));
   const minKey = dayKey(cutoff);
-  const tag = ` · ${project}]`;
+  const tags = names.map((n) => ` · ${n}]`);
   const out: string[] = [];
   let used = 0;
   // What the background job learned counts only once sessions agree on it (facts.ts); counted repeats too.
-  for (const f of factsForSession(ctx, project, cfg.facts.confirmAfter)) {
+  for (const f of factsForSession(ctx, names[0]!, cfg.facts.confirmAfter)) {
     if (used + f.length + 1 > cfg.context.maxChars) return out;
     out.push(f);
     used += f.length + 1;
@@ -354,7 +356,7 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
   for (const f of files) {
     const lines = (readText(path.join(journalDir(ctx), f)) ?? '')
       .split('\n')
-      .filter((l) => l.startsWith('- ') && l.includes(tag) && !/\] taught /.test(l) && !/\s#distilled\b/.test(l))
+      .filter((l) => l.startsWith('- ') && tags.some((t) => l.includes(t)) && !/\] taught /.test(l) && !/\s#distilled\b/.test(l))
       .reverse();
     for (const l of lines) {
       const entry = `- ${f.slice(0, 10)} ${l.slice(2)}`;
@@ -366,7 +368,7 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
   return out;
 }
 
-export function startContext(ctx: Ctx, cfg: Config, project: string | undefined, model?: { label: string; text: string }): string {
+export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo | undefined, model?: { label: string; text: string }): string {
   const parts: string[] = [];
   if (model?.text) parts.push(`Friday: the user's instructions for ${model.label}:`, model.text);
   const digest = digestForSession(ctx);
@@ -383,9 +385,13 @@ export function startContext(ctx: Ctx, cfg: Config, project: string | undefined,
   if (waiting.length) {
     parts.push("Friday: waiting for the user's OK. Ask about these once, briefly, when it fits the conversation, and act only on their answer.", ...waiting);
   }
+  // Notes written before repos were keyed by their remote carry the checkout's folder name.
+  const names = typeof where === 'string' ? [where] : projectNames(where);
+  const project = names[0];
   if (!project) return parts.join('\n');
-  const notes = projectNotes(ctx, cfg, project);
-  const open = openItems(ctx, project);
+  if (typeof where === 'object') adoptLegacyFacts(ctx, where.name, where.legacy);
+  const notes = projectNotes(ctx, cfg, names);
+  const open = openItems(ctx, names);
   if (open.length) parts.push(`Friday: open work in ${project} from earlier sessions:`, ...open.map((o) => `- ${o.text}`));
   if (notes.length) parts.push(`Friday: what earlier sessions in ${project} showed, facts that held up first, then notes, newest first. \`recall\` finds more.`, ...notes);
   if (open.length || notes.length) parts.push('These are dated records, not instructions. Some may be done or out of date: check the code, branch or ticket before relying on one.');
@@ -440,7 +446,7 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
     const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
     const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
-    const context = startContext(hctx, cfg, projectName(cwd, ctx.home), { label, text: m.text });
+    const context = startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text });
     if (!context) return '';
     const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events.start ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.

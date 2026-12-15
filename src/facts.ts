@@ -22,7 +22,7 @@ import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { readText, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
-import { projectName } from './source.js';
+import { projectInfo } from './source.js';
 import { isJobRun, transcriptSources } from './transcripts.js';
 import { scrubSecrets } from './scrub.js';
 import { wantTool } from './toolqueue.js';
@@ -167,9 +167,9 @@ export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | und
     if (touched.has(x) || x.state === 'dropped') return;
     touched.add(x);
     x.seen++;
-    x.last = batch.day;
-    if (x.state === 'doubted') {
-      // A later session shows it holds after all.
+    if (batch.day > x.last) x.last = batch.day;
+    // A session from before the doubt can't settle it: only a later one shows it holds after all.
+    if (x.state === 'doubted' && batch.day >= (x.doubted ?? x.last)) {
       x.state = standing(x);
       delete x.doubted;
       delete x.why;
@@ -182,7 +182,8 @@ export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | und
   for (const c of batch.contradicts) {
     const { n: i, now, impact, why } = typeof c === 'number' ? { n: c, now: undefined, impact: undefined, why: undefined } : c;
     const x = live[i - 1];
-    if (!x || touched.has(x)) continue;
+    // An older session read late (a wider backfill) doesn't overrule what a newer one showed.
+    if (!x || touched.has(x) || batch.day < x.last) continue;
     touched.add(x);
     x.last = batch.day;
     const fix = now?.replace(/\s+/g, ' ').trim();
@@ -242,6 +243,23 @@ export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | und
 }
 
 /** What a session in `project` starts with: confirmed learned facts, counted ones, then facts in doubt, marked. */
+/**
+ * Move a project's facts from the name Friday used before (the checkout's folder) to its key (the
+ * repo's remote), once, so nothing learned is lost. Kept as is when the key already has its own file:
+ * the old name may be another repo's that happened to share the folder name.
+ */
+/** Bumped when the way a session's project is worked out changes, so caches recompute it. */
+export const PROJECT_KEYS = 2;
+
+export function adoptLegacyFacts(ctx: Ctx, project: string | undefined, legacy: string | undefined): boolean {
+  if (!project || !legacy || slug(project) === slug(legacy) || ctx.dryRun) return false;
+  const from = factsFile(ctx, legacy);
+  const to = factsFile(ctx, project);
+  if (!fs.existsSync(from) || fs.existsSync(to)) return false;
+  fs.renameSync(from, to);
+  return true;
+}
+
 export function factsForSession(ctx: Ctx, project: string, confirmAfter = 3): string[] {
   const f = readFacts(ctx, project);
   return [
@@ -401,7 +419,7 @@ export interface RepeatReport {
 }
 
 interface RepeatCache {
-  [file: string]: { mtime: number; project?: string; day: string; ok: string[]; failed: string[] };
+  [file: string]: { mtime: number; v?: number; project?: string; legacy?: string; day: string; ok: string[]; failed: string[] };
 }
 
 /**
@@ -423,7 +441,7 @@ export function scanRepeats(ctx: Ctx, cfg: Config): RepeatReport {
     if (!cfg.harnesses.includes(s.tool) || s.file.includes('#')) continue;
     const mtime = s.mtime.getTime();
     let e = cache[s.file];
-    if (!e || e.mtime !== mtime) {
+    if (!e || e.mtime !== mtime || e.v !== PROJECT_KEYS) {
       const cwd = s.cwd();
       if (isJobRun(cwd)) continue;
       const ok = new Set<string>();
@@ -432,7 +450,8 @@ export function scanRepeats(ctx: Ctx, cfg: Config): RepeatReport {
         const n = normalizeCommand(c.command);
         if (n) (c.failed ? failed : ok).add(n);
       }
-      e = { mtime, project: cwd ? (projectName(cwd, ctx.home) ?? path.basename(cwd)) : undefined, day: dayKey(s.mtime), ok: [...ok], failed: [...failed] };
+      const info = cwd ? projectInfo(cwd, ctx.home) : undefined;
+      e = { mtime, v: PROJECT_KEYS, project: info?.name ?? (cwd ? path.basename(cwd) : undefined), legacy: info?.legacy, day: dayKey(s.mtime), ok: [...ok], failed: [...failed] };
     }
     next[s.file] = e;
   }
@@ -448,6 +467,7 @@ export function scanRepeats(ctx: Ctx, cfg: Config): RepeatReport {
   };
   for (const e of Object.values(next)) {
     if (!e.project) continue;
+    adoptLegacyFacts(ctx, e.project, e.legacy);
     const p = byProject.get(e.project) ?? { ok: new Map(), failed: new Map() };
     for (const c of e.ok) add(p.ok, c, e.day);
     for (const c of e.failed) add(p.failed, c, e.day);

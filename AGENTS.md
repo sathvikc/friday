@@ -37,7 +37,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/search.ts` | BM25 ranking for `recall` and transcript search: stemming, synonyms, prefixes, recency weight. |
 | `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes at start, capture at end and before compaction; the user's own hooks (`hooks/<name>/HOOK.md`, events mapped by `AdapterSpec.hooks.names`, run by `friday hook run`). |
 | `src/import.ts` | `friday import`: copies each tool's own instructions and local memory into `imports/<tool>/` (`AdapterSpec.import`). |
-| `src/job.ts` | The background job: model-free survey and plan (live first, busiest projects, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`. |
+| `src/job.ts` | The background job: model-free survey and plan (live projects first, busiest next, each project oldest first, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`. |
 | `src/activity.ts` | The activity log: model-free polls of GitHub (`gh`), Jira and user commands into `activity/<day>.md`, each event once, snapshot in `.cache/activity.json`. |
 | `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `prep/`, and the digest lines the start hook shows. |
 | `src/tools.ts` | Saved tools (`tools/<name>/TOOL.md` + script): parse, run with the secret from `secretEnv`/`secretCommand` as `FRIDAY_SECRET`, cap output at `max`, exit 3 = expired sign-in, refuse secrets in files and background runs of writers and drafts; scaffold; the list agents see. |
@@ -59,7 +59,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/transcripts.ts` | Shape-based extraction of user/assistant turns from local transcripts; the `recall` fallback. |
 | `src/archive.ts` | `friday archive`: every tool's sessions as plain conversation in `~/.friday/sessions/`, incremental via `.index.json`; `recall` searches it. |
 | `src/scrub.ts` | Secret scrubbing for everything copied out of a conversation (archive, saved conversations), when the `scrub` setting is on (off by default). |
-| `src/source.ts` | Which tool, model and project wrote a note (process tree, then env markers). Agents never pass `--from`. |
+| `src/source.ts` | Which tool, model and project wrote a note (process tree, then env markers). Agents never pass `--from`. Which repo a directory is (`projectInfo`: the git remote, `upstream` before `origin`, read from git's files; else the main checkout's folder). |
 
 ## Rules for changes
 - **Zero runtime dependencies.** Enterprise reviewers read `package.json`. Dev deps only (`typescript`, `@types/node`).

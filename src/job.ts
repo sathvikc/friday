@@ -6,24 +6,25 @@ import { type Ctx, FridayError, pretty } from './context.js';
 import type { Config } from './config.js';
 import { appendText, findBin, readText, removePath, writeText } from './fsx.js';
 import { dayKey, journalDir, teach, timeKey } from './memory.js';
-import { projectName } from './source.js';
+import { projectInfo } from './source.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { gitCommit } from './git.js';
 import { suggest } from './ideas.js';
-import { learnFacts, liveFacts, readFacts, scanRepeats } from './facts.js';
+import { adoptLegacyFacts, learnFacts, liveFacts, PROJECT_KEYS, readFacts, scanRepeats } from './facts.js';
 
 /**
  * The background job. Each run is cheap planning plus a capped number of model calls:
  *
  * 1. Survey (no model): every session of an installed tool inside the window, with its project,
  *    size and how much the user typed, cached by file and mtime. Trivial sessions are skipped.
- * 2. Plan: sessions that finished after the job was set up come first, so live work is never
- *    starved by the backlog. The backlog goes by project activity times recency: the busiest
- *    projects, newest first; the long tail last.
- * 3. Batch: sessions of one project share a model call up to `maxChars`, so the model sees the
- *    thread across sessions and fewer calls are spent.
+ * 2. Plan: projects with sessions that finished after the job was set up come first, then the
+ *    busiest; the long tail last. Within a project, oldest first: older sessions show what
+ *    happened, newer ones what holds now (Sathvik, 2026-12-15), so a newer session always gets
+ *    the last word on a fact.
+ * 3. Batch: consecutive sessions of one project share a model call up to `maxChars`, so the
+ *    model sees the thread across sessions and fewer calls are spent.
  * 4. Budget: at most `callsPerRun` calls per run and `callsPerDay` per day, so a long backfill
  *    spreads over days instead of using up the user's quota at once.
  *
@@ -123,7 +124,11 @@ interface SurveyEntry {
   mtime: number;
   /** A session the job itself ran (Copilot and Devin save them). */
   internal?: boolean;
+  /** `PROJECT_KEYS` when the project was worked out. */
+  v?: number;
   project?: string;
+  /** The folder name the project went by before remotes were used. */
+  legacy?: string;
   userTurns: number;
   userChars: number;
   chars: number;
@@ -132,6 +137,8 @@ interface SurveyEntry {
 export interface Session {
   source: TranscriptSource;
   project?: string;
+  /** The folder name the project went by before remotes were used. */
+  legacy?: string;
   chars: number;
   fresh: boolean;
   priority: number;
@@ -167,14 +174,17 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
     const mtime = source.mtime.getTime();
     if (!cfg.harnesses.includes(source.tool) || mtime < since || mtime > idle) continue;
     let e = survey[source.file];
-    if (!e || e.mtime !== mtime) {
+    if (!e || e.mtime !== mtime || e.v !== PROJECT_KEYS) {
       const turns = source.turns({ dedupe: false });
       const user = turns.filter((t) => t.role === 'user');
       const cwd = source.cwd();
+      const info = cwd ? projectInfo(cwd, ctx.home) : undefined;
       e = {
         mtime,
+        v: PROJECT_KEYS,
         internal: isJobRun(cwd) || undefined,
-        project: cwd ? (projectName(cwd, ctx.home) ?? path.basename(cwd)) : undefined,
+        project: info?.name ?? (cwd ? path.basename(cwd) : undefined),
+        legacy: info?.legacy,
         userTurns: user.length,
         userChars: user.reduce((n, t) => n + t.text.length, 0),
         chars: turns.reduce((n, t) => n + t.text.length, 0),
@@ -188,7 +198,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
       skipped++;
       continue;
     }
-    sessions.push({ source, project: e.project, chars: e.chars, fresh: mtime >= liveFrom, priority: 0 });
+    sessions.push({ source, project: e.project, legacy: e.legacy, chars: e.chars, fresh: mtime >= liveFrom, priority: 0 });
   }
   writeText(ctx, cacheP, `${JSON.stringify(next)}\n`);
 
@@ -200,8 +210,19 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
     const k = e.project ?? '';
     score.set(k, (score.get(k) ?? 0) + recency(e.mtime) * Math.log(2 + e.userChars));
   }
-  for (const s of sessions) s.priority = (s.fresh ? 1e9 : 0) + (score.get(s.project ?? '') ?? 0) * recency(s.source.mtime.getTime());
-  sessions.sort((a, b) => b.priority - a.priority);
+  // Projects with live work first, then the busiest. Within a project, oldest first: earlier sessions
+  // show what happened, later ones what holds now, so a fact is learned before a newer session can
+  // confirm, fix or doubt it, and never the other way round.
+  const live = new Set(sessions.filter((s) => s.fresh).map((s) => s.project ?? ''));
+  for (const s of sessions) s.priority = (live.has(s.project ?? '') ? 1e9 : 0) + (score.get(s.project ?? '') ?? 0);
+  sessions.sort((a, b) => b.priority - a.priority || (a.project ?? '').localeCompare(b.project ?? '') || a.source.mtime.getTime() - b.source.mtime.getTime());
+  // Notes filed under a checkout's folder name move to the repo's key before anything new is learned.
+  const seenKeys = new Set<string>();
+  for (const e of Object.values(next)) {
+    if (!e.project || !e.legacy || seenKeys.has(`${e.project}\0${e.legacy}`)) continue;
+    seenKeys.add(`${e.project}\0${e.legacy}`);
+    adoptLegacyFacts(ctx, e.project, e.legacy);
+  }
 
   const pending = new Map<string, number>();
   for (const s of sessions) pending.set(s.project ?? '', (pending.get(s.project ?? '') ?? 0) + 1);
@@ -211,7 +232,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   return { queue: sessions, projects, skipped };
 }
 
-/** Group the queue into model calls: the top session plus more of its project, up to `maxChars`. */
+/** Group the queue into model calls: the next sessions of one project, in order, up to `maxChars`. */
 export function batches(queue: Session[], maxChars: number, max: number): Session[][] {
   const left = [...queue];
   const out: Session[][] = [];
@@ -219,15 +240,12 @@ export function batches(queue: Session[], maxChars: number, max: number): Sessio
     const head = left.shift()!;
     const batch = [head];
     let size = Math.min(head.chars, maxChars);
-    for (let i = 0; i < left.length && size < maxChars; ) {
-      const s = left[i]!;
-      if (s.project === head.project && s.fresh === head.fresh && size + s.chars <= maxChars) {
-        batch.push(s);
-        size += s.chars;
-        left.splice(i, 1);
-      } else i++;
+    // Only the sessions that come next: skipping one to fill the call would read a later session first.
+    while (left.length && left[0]!.project === head.project && size + left[0]!.chars <= maxChars) {
+      size += left[0]!.chars;
+      batch.push(left.shift()!);
     }
-    out.push(batch.sort((a, b) => a.source.mtime.getTime() - b.source.mtime.getTime()));
+    out.push(batch);
   }
   return out;
 }
@@ -253,19 +271,20 @@ export interface Known {
   dropped?: string[];
 }
 
-function knownFor(ctx: Ctx, project: string | undefined): Known {
-  const tag = project ? ` · ${project}]` : null;
+function knownFor(ctx: Ctx, project: string | undefined, legacy?: string): Known {
+  const names = project ? [...new Set([project, legacy].filter((x): x is string => !!x))] : [];
+  const tags = names.map((n) => ` · ${n}]`);
   const notes: string[] = [];
   const files = fs.existsSync(journalDir(ctx)) ? fs.readdirSync(journalDir(ctx)).sort().reverse() : [];
   for (const f of files) {
     for (const l of (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').reverse()) {
       // Distilled notes are listed as facts below, with numbers to confirm or drop them by.
-      if (l.startsWith('- ') && (!tag || l.includes(tag)) && !/\] (session|imported) /.test(l) && !/\s#distilled\b/.test(l)) notes.push(l.slice(2));
+      if (l.startsWith('- ') && (!tags.length || tags.some((t) => l.includes(t))) && !/\] (session|imported) /.test(l) && !/\s#distilled\b/.test(l)) notes.push(l.slice(2));
       if (notes.length >= 40) break;
     }
     if (notes.length >= 40) break;
   }
-  const open = openItems(ctx, project).map((i) => i.text);
+  const open = openItems(ctx, names.length ? names : undefined).map((i) => i.text);
   const facts = liveFacts(ctx, project).map((f) => ({ text: f.text, confirmed: f.state === 'confirmed', doubted: f.state === 'doubted' }));
   const dropped = readFacts(ctx, project).learned.filter((f) => f.state === 'dropped').slice(-10).map((f) => (f.why ? `${f.text} (${f.why})` : f.text));
   return { notes, open, facts, dropped };
@@ -398,11 +417,13 @@ export interface OpenItem {
 const OPEN_RE = /^- \[ \] (\d{4}-\d{2}-\d{2}) (?:\[([^\]]+)\] )?(.+?)(?: \(([\w-]+)\))?$/;
 
 /** Unchecked tasks in inbox/agent.md, for one project (or all when none given). */
-export function openItems(ctx: Ctx, project?: string): OpenItem[] {
+/** `project`: the repo's key, or every name its items may carry (see `projectNames`). */
+export function openItems(ctx: Ctx, project?: string | string[]): OpenItem[] {
+  const names = project === undefined ? undefined : typeof project === 'string' ? [project] : project;
   const out: OpenItem[] = [];
   (readText(inboxPath(ctx, 'agent')) ?? '').split('\n').forEach((l, i) => {
     const m = OPEN_RE.exec(l);
-    if (m && (!project || m[2] === project)) out.push({ line: i + 1, text: m[3]!, project: m[2] });
+    if (m && (!names || names.includes(m[2] ?? ''))) out.push({ line: i + 1, text: m[3]!, project: m[2] });
   });
   return out;
 }
@@ -458,7 +479,7 @@ function journalAt(ctx: Ctx, when: Date, entry: string): void {
 }
 
 /** Write a distillation of a batch: notes on their session's day, open work and proposals on the last. */
-export function applyDistilled(ctx: Ctx, d: Distilled, batch: TranscriptSource[], project: string | undefined, confirmAfter = 3): void {
+export function applyDistilled(ctx: Ctx, d: Distilled, batch: TranscriptSource[], project: string | undefined, confirmAfter = 3, legacy?: string): void {
   const last = batch[batch.length - 1]!;
   const tag = (s: TranscriptSource) => `[${s.tool}${project ? ` · ${project}` : ''}]`;
   for (const n of d.notes) {
@@ -477,7 +498,7 @@ export function applyDistilled(ctx: Ctx, d: Distilled, batch: TranscriptSource[]
   if (d.open.length || d.closed.length) {
     writeInbox(ctx, 'agent', 'Inbox for the agent', (lines) => {
       for (const c of d.closed) {
-        const i = lines.findIndex((l) => OPEN_RE.exec(l)?.[3] === c && (!project || OPEN_RE.exec(l)?.[2] === project));
+        const i = lines.findIndex((l) => OPEN_RE.exec(l)?.[3] === c && (!project || [project, legacy].includes(OPEN_RE.exec(l)?.[2])));
         if (i !== -1) lines[i] = lines[i]!.replace('- [ ]', '- [x]');
       }
       for (const o of d.open) {
@@ -597,7 +618,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       const project = batch[0]!.project;
       // A batch holds one oversized session (cut to maxChars) or several that fit together.
       const convs = batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, cfg.job.maxChars) }));
-      const prompt = distillPrompt(project, convs, knownFor(ctx, project));
+      const prompt = distillPrompt(project, convs, knownFor(ctx, project, batch[0]!.legacy));
       let result: Distilled | undefined;
       for (const r of runners) {
         try {
@@ -615,7 +636,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       state.calls = (state.calls ?? 0) + 1;
       // Every runner failed (quota, login, network): stop and leave the batch for the next run.
       if (!result) break;
-      applyDistilled(ctx, result, batch.map((b) => b.source), project, cfg.facts.confirmAfter);
+      applyDistilled(ctx, result, batch.map((b) => b.source), project, cfg.facts.confirmAfter, batch[0]!.legacy);
       for (const b of batch) done[b.source.file] = b.source.mtime.getTime();
       writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
       count += batch.length;
