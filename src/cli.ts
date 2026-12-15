@@ -14,6 +14,7 @@ import { detectSource } from './source.js';
 import { modelInstructions, renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { BASE_TEMPLATE } from './templates.js';
+import { listFacts, scanRepeats } from './facts.js';
 import { spawnSync } from 'node:child_process';
 import { CURATED, curatedPath } from './memory.js';
 import { isWriteDenied, readText, writeText } from './fsx.js';
@@ -79,6 +80,7 @@ Memory
   friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
   friday suggest <skill|tool|agent|subagent|hook> <name> "<why>"   Keep an idea for the user; session start asks
   friday ideas [list [--all] | done <n,...> | reject <n,...>]      Ideas waiting for the user's yes
+  friday facts [--all] | facts scan                               What sessions taught per project; scan counts repeated commands now
   friday server [list | add <name> [-- <command...>] | remove <name>]
                                                           MCP servers for every tool (preset: browser)
   friday curator [status | run | restore <name> | pin <name> | unpin <name>]
@@ -564,6 +566,28 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const hit = markIdeas(ctx, ns, sub === 'done' ? 'done' : 'declined');
       out(hit.length ? `${sub === 'done' ? 'Built' : 'Declined, not suggested again'}: ${hit.map((i) => `${i.kind} ${i.name}`).join(', ')}.` : 'No open idea has that number.');
       if (hit.length && cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: ideas ${sub}`);
+      return 0;
+    }
+
+    case 'fact':
+    case 'facts': {
+      const cfg = loadConfig(ctx);
+      if (args.pos[0] === 'scan') {
+        const r = scanRepeats(ctx, cfg);
+        out(`Counted ${r.facts} repeated command(s) in ${r.projects} project(s)${r.tools.length ? `; tool ideas: ${r.tools.join(', ')}` : ''}.`);
+        if ((r.facts || r.tools.length) && cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: count repeated commands');
+        return 0;
+      }
+      if (args.pos[0]) throw new FridayError('friday facts [--all] | facts scan');
+      const all = listFacts(ctx);
+      if (!all.length) out(`No facts yet. The background job learns them from finished sessions; one is used at session start once ${cfg.facts.confirmAfter} sessions show it.`);
+      for (const { project, facts } of all) {
+        const learned = facts.learned.filter((f) => args.flags.all || f.state !== 'dropped');
+        if (!learned.length && !facts.counted.length) continue;
+        out(`${project}:`);
+        for (const f of learned) out(`  ${f.state === 'confirmed' ? 'used   ' : f.state === 'dropped' ? 'dropped' : `${f.seen}/${cfg.facts.confirmAfter}    `} ${f.text}`);
+        for (const c of facts.counted) out(`  counted ${c}`);
+      }
       return 0;
     }
 

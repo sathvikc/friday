@@ -19,6 +19,7 @@ import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
 import { isLean, renderInstructions } from '../src/instructions.js';
+import { factsForSession, learnFacts, listFacts, normalizeCommand, readFacts, scanRepeats, toolCalls } from '../src/facts.js';
 import { scrubSecrets } from '../src/scrub.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 
@@ -1069,7 +1070,7 @@ test('hook start: adds older notes from this project only, once per session', as
   const out = runHook(ctx, cfg, 'start', 'claude', { session_id: 's1', cwd: repo, source: 'startup' });
   const context = JSON.parse(out).hookSpecificOutput;
   assert.equal(context.hookEventName, 'SessionStart');
-  assert.match(context.additionalContext, /notes from earlier sessions in ledger/);
+  assert.match(context.additionalContext, /what earlier sessions in ledger showed/);
   assert.match(context.additionalContext, /- 2026-11-20 10:00 \[codex · ledger\] pool size is 50/);
   assert.doesNotMatch(context.additionalContext, /billing|taught|already in the instructions/);
 
@@ -2385,7 +2386,7 @@ test('ideas: kept for the user, asked about at session start once a day, built o
   assert.match(lines.at(-1)!, /already exists/);
 });
 
-test('distill: ideas from repeated work become suggestions; learned notes from the last days reach the project at start', async () => {
+test('distill: ideas from repeated work become suggestions; distilled notes wait for confirmation before reaching the project at start', async () => {
   const d = parseDistilled('{"notes":[],"ideas":[{"kind":"skill","name":"release-notes","why":"wrote release notes by hand in three sessions"},{"kind":"agent","name":"x","why":"second one dropped"}]}');
   assert.deepEqual(d.ideas, [{ kind: 'skill', name: 'release-notes', why: 'wrote release notes by hand in three sessions' }]);
   assert.deepEqual(parseDistilled('{"ideas":[{"kind":"skill","name":"Bad Name","why":"long enough reason"}]}').ideas, []);
@@ -2399,9 +2400,193 @@ test('distill: ideas from repeated work become suggestions; learned notes from t
   );
   const repo = path.join(home, 'src/ledger');
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-  const context = JSON.parse(runHook(ctx, loadConfig(ctx), 'start', 'claude', { session_id: 'n1', cwd: repo })).hookSpecificOutput.additionalContext as string;
-  assert.match(context, /- 2026-12-06 10:00 \[codex · ledger\] pool size raised to 80 after timeouts #distilled/);
-  assert.doesNotMatch(context, /written on purpose|other project/);
+  const start = (id: string) => runHook(ctx, loadConfig(ctx), 'start', 'claude', { session_id: id, cwd: repo });
+  assert.equal(start('n1'), '', 'one session saw it: not yet a fact, and recent lines are in the instructions already');
+  for (const day of ['2026-12-05', '2026-12-06', '2026-12-07']) learnFacts(ctx, 3, 'ledger', { notes: ['pool size raised to 80 after timeouts'], confirms: [], contradicts: [], day });
+  const context = JSON.parse(start('n2')).hookSpecificOutput.additionalContext as string;
+  assert.match(context, /- pool size raised to 80 after timeouts/);
+  assert.doesNotMatch(context, /written on purpose|other project|#distilled/);
+});
+
+// ---------- facts: learned, confirmed, dropped; counted repeats; lean start ----------
+
+test('facts: a learned note is used only after three sessions show it; one that no longer holds is dropped and stays dropped', () => {
+  const { ctx, read } = sandbox();
+  const day = (d: string) => ({ notes: [] as string[], confirms: [] as number[], contradicts: [] as number[], day: d });
+  assert.deepEqual(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-01'), notes: ['ledger tests need `docker compose up db` first'] }), { added: 1, confirmed: 0, dropped: 0 });
+  assert.deepEqual(factsForSession(ctx, 'ledger'), [], 'pending facts stay out of sessions');
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-02'), confirms: [1] });
+  assert.equal(readFacts(ctx, 'ledger').learned[0]!.state, 'pending');
+  // Same text, different quotes and case: the model repeated it instead of confirming. Still counts.
+  const r = learnFacts(ctx, 3, 'ledger', { ...day('2026-12-03'), notes: ['Ledger tests need "docker compose up db" first.'] });
+  assert.equal(r.confirmed, 1);
+  assert.deepEqual(factsForSession(ctx, 'ledger'), ['- ledger tests need `docker compose up db` first']);
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [x] ledger tests need `docker compose up db` first (3 sessions, last 2026-12-03)'));
+
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-04'), notes: ['pool size is 50'] });
+  assert.equal(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-05'), contradicts: [1], confirms: [2] }).dropped, 1);
+  assert.deepEqual(factsForSession(ctx, 'ledger'), [], 'dropped, and the other still pending');
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [-] ledger tests need `docker compose up db` first (dropped 2026-12-05)'));
+  // An older batch saying it again doesn't bring it back; numbers now point at live facts only.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-06'), notes: ['ledger tests need docker compose up db first'], confirms: [1] });
+  const f = readFacts(ctx, 'ledger').learned;
+  assert.deepEqual(f.map((x) => x.state), ['dropped', 'confirmed']);
+  assert.equal(f[1]!.seen, 3);
+  // Hand edits survive a reread: the file is the store.
+  fs.writeFileSync(path.join(ctx.fridayHome, 'facts/ledger.md'), read('.friday/facts/ledger.md')!.replace('- [x] pool size is 50', '- [x] pool size is 80'));
+  assert.deepEqual(factsForSession(ctx, 'ledger'), ['- pool size is 80']);
+});
+
+test('facts: the distill prompt numbers what was learned, and answers confirm or drop by number', () => {
+  const p = distillPrompt('ledger', [{ tool: 'codex', date: '2026-12-07', text: 'User: hi' }], {
+    notes: [],
+    open: [],
+    facts: [{ text: 'pool size is 50', confirmed: true }, { text: 'deploys go through argo', confirmed: false }],
+    dropped: ['tests use sqlite'],
+  });
+  assert.ok(p.includes('Learned so far:\n1. pool size is 50\n2. deploys go through argo'), p);
+  assert.ok(p.includes("No longer true (don't learn again):\n- tests use sqlite"));
+  assert.match(p, /"confirms": \[\], "contradicts": \[\]/);
+  const d = parseDistilled('{"notes":[],"confirms":[1,1,"2",0,-3,2],"contradicts":[3]}');
+  assert.deepEqual([d.confirms, d.contradicts], [[1, 2], [3]]);
+  assert.deepEqual(parseDistilled('{"notes":[]}').confirms ?? [], []);
+});
+
+test('facts: the job learns from distilled notes and confirms them across runs; the start hook shows them once confirmed', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp', '--import');
+  const cfg = loadConfig(ctx);
+  cfg.job.minUserTurns = 1;
+  cfg.job.minUserChars = 0;
+  const repo = path.join(home, 'w/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const session = (id: string, day: number) => {
+    const t = path.join(home, `.claude/projects/-w-ledger/${id}.jsonl`);
+    fs.mkdirSync(path.dirname(t), { recursive: true });
+    fs.writeFileSync(t, JSON.stringify({ type: 'user', cwd: repo, message: { role: 'user', content: `run the ledger tests (${id})` } }) + '\n');
+    fs.utimesSync(t, new Date(2026, 11, day, 15, 0), new Date(2026, 11, day, 15, 0));
+  };
+  const prompts: string[] = [];
+  const answer = (a: string) => (_c: unknown, _a: unknown, prompt: string) => (prompts.push(prompt), a);
+  session('s1', 2);
+  runJob(ctx, cfg, { runner: answer('{"notes":["ledger tests need docker compose up db first"]}') });
+  session('s2', 3);
+  runJob(ctx, cfg, { runner: answer('{"notes":[],"confirms":[1]}') });
+  assert.ok(prompts[1]!.includes('Learned so far:\n1. ledger tests need docker compose up db first'), 'the second run is shown what the first learned');
+  assert.ok(!prompts[1]!.includes('#distilled'), 'distilled journal lines are listed as facts, not as known notes');
+  const hook = (id: string) => runHook(ctx, cfg, 'start', 'claude', { session_id: id, cwd: repo });
+  assert.ok(!hook('h1').includes('docker compose'), 'two sessions: not yet');
+  session('s3', 4);
+  runJob(ctx, cfg, { runner: answer('{"notes":[],"confirms":[1]}') });
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [x] ledger tests need docker compose up db first (3 sessions, last 2026-12-04)'));
+  const start = JSON.parse(hook('h2')).hookSpecificOutput.additionalContext as string;
+  assert.match(start, /facts that held up first[\s\S]*- ledger tests need docker compose up db first/);
+  session('s4', 5);
+  runJob(ctx, cfg, { runner: answer('{"notes":[],"contradicts":[1]}') });
+  assert.ok(!hook('h3').includes('docker compose'), 'contradicted: gone from sessions');
+  assert.ok(prompts[3]!.includes('Learned so far:\n1.'));
+  session('s5', 6);
+  runJob(ctx, cfg, { runner: answer('{"notes":[]}') });
+  assert.ok(prompts[4]!.includes("No longer true (don't learn again):\n- ledger tests need docker compose up db first"));
+});
+
+const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+
+test('repeats: shell calls are read from Claude, Codex and generic transcripts, with failures', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-calls-'));
+  const claude = path.join(dir, 'c.jsonl');
+  fs.writeFileSync(
+    claude,
+    jsonl([
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }, { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/x' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Exit code 1' }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't3', name: 'Bash', input: { command: 'npm run build' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't3', content: 'ok' }] } },
+    ]),
+  );
+  assert.deepEqual(toolCalls(claude), [{ command: 'npm test', failed: true }, { command: 'npm run build', failed: false }]);
+
+  const codex = path.join(dir, 'x.jsonl');
+  fs.writeFileSync(
+    codex,
+    jsonl([
+      { type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'a', arguments: JSON.stringify({ command: ['bash', '-lc', 'cargo test'] }) } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'a', output: JSON.stringify({ output: 'boom', metadata: { exit_code: 101 } }) } },
+      { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'b', arguments: JSON.stringify({ cmd: 'make lint' }) } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'b', output: 'Process exited\nExit code: 0\nOutput: fine' } },
+    ]),
+  );
+  assert.deepEqual(toolCalls(codex), [{ command: 'cargo test', failed: true }, { command: 'make lint', failed: false }]);
+
+  const generic = path.join(dir, 'g.jsonl');
+  fs.writeFileSync(generic, jsonl([{ type: 'tool.execution', data: { toolName: 'bash', toolCallId: 'q', arguments: { command: 'pnpm e2e' } } }, { type: 'tool.result', data: { toolCallId: 'q', success: false } }]));
+  assert.deepEqual(toolCalls(generic), [{ command: 'pnpm e2e', failed: true }]);
+});
+
+test('repeats: commands are normalized; looking around, git and secrets are left out', () => {
+  assert.equal(normalizeCommand('cd /w/ledger && NODE_ENV=test npm test 2>&1 | tail -20'), 'npm test');
+  assert.equal(normalizeCommand('ls -la'), undefined);
+  assert.equal(normalizeCommand('grep -rn pool src'), undefined);
+  assert.equal(normalizeCommand('git status'), undefined);
+  assert.equal(normalizeCommand('git bisect run npm test'), 'git bisect run npm test');
+  assert.equal(normalizeCommand('curl -H "Authorization: Bearer x" https://argo.acme.io/api/v1/applications/ledger'), 'curl -H <…> https://argo.acme.io/api/v1/applications/ledger');
+  assert.equal(normalizeCommand('psql -c "select 1" --run 4821 deadbeefcafe'), 'psql -c "select 1" --run <n> <id>');
+  assert.equal(normalizeCommand('export TOKEN=ghp_' + 'a'.repeat(36)), undefined);
+  assert.equal(normalizeCommand('deploy --token ghp_' + 'a'.repeat(36)), undefined, 'anything that looks like a secret is dropped');
+});
+
+test('repeats: commands run in several sessions become counted facts, failures a warning, queries a tool idea', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.harnesses = ['claude'];
+  cfg.git = false;
+  const repo = path.join(home, 'w/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const session = (id: string, day: number, cmds: Array<[string, boolean]>, cwd = repo) => {
+    const t = path.join(home, `.claude/projects/-w-ledger/${id}.jsonl`);
+    fs.mkdirSync(path.dirname(t), { recursive: true });
+    const rows: unknown[] = [{ type: 'user', cwd, message: { role: 'user', content: 'go' } }];
+    cmds.forEach(([c, failed], i) => {
+      rows.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `${id}-${i}`, name: 'Bash', input: { command: c } }] } });
+      rows.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `${id}-${i}`, is_error: failed, content: '' }] } });
+    });
+    fs.writeFileSync(t, jsonl(rows));
+    fs.utimesSync(t, new Date(2026, 11, day, 12), new Date(2026, 11, day, 12));
+  };
+  const argo = 'curl -s https://argo.acme.io/api/v1/applications/ledger';
+  session('a', 3, [['docker compose up -d db', false], ['npm test', false], [argo, false], ['npm run migrate', true]]);
+  session('b', 4, [['docker compose up -d db', false], ['npm test', false], ['npm test', false], [argo, false], ['npm run migrate', true]]);
+  session('c', 5, [['docker compose up -d db', false], ['npm test', true], ['npm test', false], [argo, false], ['ls', false]]);
+  session('d', 6, [['npm test', false]], path.join(home, 'w/other'));
+
+  const r = scanRepeats(ctx, cfg);
+  assert.deepEqual([r.projects, r.facts, r.tools], [1, 3, ['argo-applications']]);
+  // npm test failed in one session only, ls is looking around, the argo call is a tool idea, w/other is another project.
+  assert.deepEqual(readFacts(ctx, 'ledger').counted, [
+    'Run in 3 sessions here (last 2026-12-05): `docker compose up -d db`',
+    'Run in 3 sessions here (last 2026-12-05): `npm test`',
+    'Failed in 2 sessions here (last 2026-12-04): `npm run migrate`. Check why before running it again.',
+  ]);
+  assert.ok(read('.friday/inbox/tools.md')!.includes('argo-applications'), 'queued for background work to draft');
+  assert.deepEqual(factsForSession(ctx, 'ledger').length, 3, 'counted facts reach sessions without waiting');
+  assert.ok(read('.friday/.cache/repeats.json')!.includes('docker compose up -d db'));
+
+  // Cached: a second scan reads nothing new and changes nothing.
+  const before = read('.friday/facts/ledger.md');
+  assert.deepEqual(scanRepeats(ctx, cfg).facts, 3);
+  assert.equal(read('.friday/facts/ledger.md'), before);
+  cfg.harnesses = [];
+  scanRepeats(ctx, cfg);
+  assert.deepEqual(readFacts(ctx, 'ledger').counted, [], 'a tool the user dropped no longer counts');
+
+  cfg.harnesses = ['claude'];
+  scanRepeats(ctx, cfg);
+  lines.length = 0;
+  await cli(ctx, 'facts');
+  assert.ok(lines.some((l) => l.includes('ledger')) && lines.some((l) => l.includes('`docker compose up -d db`')), lines.join('\n'));
+  assert.deepEqual(listFacts(ctx).map((x) => x.project), ['ledger']);
 });
 
 test('lean harnesses: Claude Code and Codex get the core; Devin and Copilot the core and the longer guidance; the user picks', async () => {
@@ -2422,4 +2607,22 @@ test('lean harnesses: Claude Code and Codex get the core; Devin and Copilot the 
   const byId = (id: string) => builtinAdapters.find((a) => a.id === id)!;
   assert.ok(renderInstructions(ctx, mine, byId('claude')).includes('## More on memory'));
   assert.ok(!renderInstructions(ctx, mine, byId('copilot')).includes('## More on memory'));
+});
+
+test('repeats: a project name with spaces keeps its counted facts across scans', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.harnesses = ['claude'];
+  const repo = path.join(home, 'w/pay roll');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  for (const [i, id] of ['a', 'b', 'c'].entries()) {
+    const t = path.join(home, `.claude/projects/-w-pay-roll/${id}.jsonl`);
+    fs.mkdirSync(path.dirname(t), { recursive: true });
+    fs.writeFileSync(t, jsonl([{ type: 'user', cwd: repo, message: { content: 'go' } }, { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'make payroll-fixtures' } }] } }]));
+    fs.utimesSync(t, new Date(2026, 11, 2 + i, 12), new Date(2026, 11, 2 + i, 12));
+  }
+  scanRepeats(ctx, cfg);
+  scanRepeats(ctx, cfg);
+  assert.deepEqual(readFacts(ctx, 'pay roll').counted, ['Run in 3 sessions here (last 2026-12-04): `make payroll-fixtures`']);
 });

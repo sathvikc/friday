@@ -43,6 +43,8 @@ export interface Config {
   scrub: boolean;
   /** Characters of project notes the start hook adds to a session. */
   context: { maxChars: number };
+  /** Facts learned per project (facts.ts): sessions that must agree before one is used, and how often a command must repeat to be counted. */
+  facts: { confirmAfter: number; repeatSessions: number; failSessions: number };
   /** Tools (ids) whose instruction file holds only the core; the others also get the longer guidance. */
   lean: { harnesses: string[] };
   /** The background job that distills finished sessions into memory (see job.ts). */
@@ -139,6 +141,7 @@ export const DEFAULT_CONFIG: Config = {
   capture: 'full',
   scrub: false,
   context: { maxChars: 1500 },
+  facts: { confirmAfter: 3, repeatSessions: 3, failSessions: 2 },
   lean: { harnesses: ['claude', 'codex'] },
   job: {
     enabled: true,
@@ -177,6 +180,7 @@ export function loadConfig(ctx: Ctx): Config {
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
+    facts: { ...DEFAULT_CONFIG.facts, ...(parsed.facts ?? {}) },
     lean: { ...DEFAULT_CONFIG.lean, ...(parsed.lean ?? {}) },
     job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     activity: { ...DEFAULT_CONFIG.activity, ...(parsed.activity ?? {}) },
