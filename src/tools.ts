@@ -11,7 +11,7 @@ import { envValue } from './envfile.js';
  *
  * Friday doesn't ship connectors for GitHub, GitLab, Bitbucket, Jira, Rally or a company's internal
  * apps: every enterprise has its own mix, and some have no tokens at all. Instead an agent explores a
- * system once (skill `friday-make-tool`), then saves a script that returns only what's needed, so the
+ * system once (skill `friday-create-tool`), then saves a script that returns only what's needed, so the
  * next question costs one call and a few hundred characters instead of pages of raw API output.
  *
  * `TOOL.md` describes the tool in front matter:
@@ -87,7 +87,7 @@ export function loadTools(ctx: Ctx): Tool[] {
 export function getTool(ctx: Ctx, name: string): Tool {
   const dir = path.join(toolsDir(ctx), name);
   if (!NAME_RE.test(name) || !exists(path.join(dir, 'TOOL.md'))) {
-    throw new FridayError(`No tool "${name}". \`friday tool list\` shows them; skill friday-make-tool makes one.`);
+    throw new FridayError(`No tool "${name}". \`friday tool list\` shows them; skill friday-create-tool makes one.`);
   }
   return parseTool(name, dir, readText(path.join(dir, 'TOOL.md')) ?? '');
 }

@@ -47,6 +47,66 @@ function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; li
 
 const cli = (ctx: Ctx, ...argv: string[]) => run(argv, { ...ctx, dryRun: false });
 
+/** The programs Friday used to ship, now examples a user's agent would write (skill friday-create-agent). */
+const EXAMPLE_PROGRAMS: Record<string, string> = {
+  'programs/stale-prs.md': `---
+enabled: true
+every: 4h
+hours: 9-18
+days: mon-fri
+check: stale-prs
+stale: 2
+ignore: 60
+then: digest
+remind: 24
+---
+<!-- Your open PRs that nobody touched for \`stale\` days, most recent first. PRs idle for \`ignore\` days or
+     more count as left on purpose (0 keeps them all). Add \`drafts: true\` to include drafts. -->
+`,
+
+  'programs/review-requests.md': `---
+enabled: true
+every: 2h
+hours: 9-18
+days: mon-fri
+check: review-requests
+wait: 4
+ignore: 60
+then: digest
+remind: 24
+---
+<!-- Open PRs waiting on your review for \`wait\` hours; requests idle for \`ignore\` days or more are skipped. -->
+`,
+
+  'programs/sprint-start.md': `---
+enabled: false
+every: 1h
+hours: 8-18
+days: mon-fri
+check: new-tickets
+then: prepare
+max: 3
+remind: 72
+---
+<!-- Tickets assigned to you that nobody started (needs a tracker in activity.sources: items with kind "ticket",
+     phase "new" and a ref like ABC-12). Turning this on spends
+     model calls from the job's daily budget: one per ticket. A ticket you move or open a PR for resolves. -->
+For each ticket, write:
+1. What it asks for, in two or three sentences, and the acceptance criteria if it has them.
+2. Questions to settle before starting, if any (vague requirements, missing designs, dependencies).
+3. A plan: the likely repo and area, the steps, the tests to add, and a branch name in the repo's convention if the ticket shows one.
+4. Risks and what to check first.
+End with: "Reply proceed, open a PR, or ask for approval."
+`,
+
+};
+function writeExamplePrograms(home: string): void {
+  for (const [rel, body] of Object.entries(EXAMPLE_PROGRAMS)) {
+    fs.mkdirSync(path.dirname(path.join(home, '.friday', rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, '.friday', rel), body);
+  }
+}
+
 test('managed block: prepend, replace in place, remove cleanly', () => {
   const user = '# Mine\n- keep me\n';
   const once = upsertBlock(user, 'v1');
@@ -119,7 +179,7 @@ test('install → every tool gets instructions and skills; user files preserved 
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
-    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-make-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-create-agent', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
   }
   assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
 
@@ -921,6 +981,24 @@ test('mcp registration: through each tool\'s CLI, once, removed on uninstall', {
   await cli(c, 'uninstall', 'codex');
   assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp remove friday$/m);
   assert.deepEqual(Object.keys(JSON.parse(read('.friday/friday.json')!).mcp), ['devin']);
+
+  // Abilities for every tool: browser use from the preset, any other server by its command.
+  fs.writeFileSync(log, '');
+  await cli(c, 'server', 'add', 'browser');
+  await cli(c, 'server', 'add', 'desk', '--', 'node', '/opt/desk/mcp.js', '--stdio');
+  let log2 = fs.readFileSync(log, 'utf8');
+  assert.match(log2, /^devin mcp add -s user browser -- npx -y @playwright\/mcp@latest$/m);
+  assert.match(log2, /^devin mcp add -s user desk -- node \/opt\/desk\/mcp.js --stdio$/m);
+  assert.deepEqual(JSON.parse(read('.friday/friday.json')!).servers.desk, ['node', '/opt/desk/mcp.js', '--stdio']);
+  fs.writeFileSync(log, '');
+  await cli(c, 'sync');
+  assert.equal(fs.readFileSync(log, 'utf8'), '', 'servers already registered: no CLI calls');
+  await cli(c, 'server', 'remove', 'desk');
+  log2 = fs.readFileSync(log, 'utf8');
+  assert.match(log2, /^devin mcp remove -s user desk$/m);
+  assert.ok(!log2.includes('remove -s user browser') && !log2.includes('remove -s user friday'));
+  await assert.rejects(cli(c, 'server', 'add', 'friday'), /not "friday"/);
+  await assert.rejects(cli(c, 'server', 'add', 'nopreset'), /Give the command/);
 });
 
 test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
@@ -1579,7 +1657,7 @@ test('recall: long lines are clipped, with the file and line to read the rest', 
 // ---------- what goes where, activity log, programs ----------
 
 import { adfText, eventsOf, githubItem, jiraItem, jiraRequest, jiraToken, parseItems, pollActivity, type Item } from '../src/activity.js';
-import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, digestLines, loadPrograms } from '../src/programs.js';
+import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, describePrograms, digestLines, loadPrograms } from '../src/programs.js';
 import { TOOLS } from '../src/mcp.js';
 
 test('routing guide: every tool is told which kind of fact goes to which file', async () => {
@@ -1704,6 +1782,8 @@ test('programs: stale PRs are raised once, reminded, resolved when they move, an
   const cfg = loadConfig(ctx);
   cfg.git = false;
   cfg.activity.github = true;
+  assert.deepEqual(loadPrograms(ctx), [], 'no agents ship with Friday');
+  writeExamplePrograms(ctx.home);
   assert.deepEqual(loadPrograms(ctx).map((p) => [p.name, p.enabled]), [['review-requests', true], ['sprint-start', false], ['stale-prs', true]]);
   const prog = loadPrograms(ctx).find((p) => p.name === 'stale-prs')!;
   let gh: Item[] = [pr(), pr({ key: 'github:acme/ledger#13', ref: '#13', updated: '2026-12-07T08:00:00Z' })];
@@ -1743,6 +1823,7 @@ test('programs: stale PRs are raised once, reminded, resolved when they move, an
 test('programs: sprint start prepares a plan per new ticket, within budget, and yields when the user starts it', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
+  writeExamplePrograms(ctx.home);
   const cfg = loadConfig(ctx);
   cfg.git = false;
   cfg.activity.github = true;
@@ -1795,6 +1876,7 @@ test('programs: sprint start prepares a plan per new ticket, within budget, and 
 test('programs: the start hook shows new digest items once a day, and the CLI lists programs', async () => {
   const { ctx, lines } = sandbox();
   await cli(ctx, 'init');
+  writeExamplePrograms(ctx.home);
   const cfg = loadConfig(ctx);
   cfg.git = false;
   cfg.activity.github = true;
@@ -2118,4 +2200,28 @@ test('curator: waits a week and for idle, archives unused agent-made things (nev
   lines.length = 0;
   assert.equal(await cli(ctx, 'job', 'run'), 0);
   assert.deepEqual(lines, ['Another background run is still going; this one stops.']);
+});
+
+test('agents: none ship; one with no check runs once in the background, or every time it is due', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.git = false;
+  cfg.harnesses = ['claude'];
+  assert.deepEqual(loadPrograms(ctx), []);
+  assert.ok(read('.friday/skills/friday-create-agent/SKILL.md')!.includes('every: once'));
+  const put = (name: string, front: string) => fs.writeFileSync(path.join(home, '.friday/programs', `${name}.md`), `---\n${front}---\nSummarize this week's incidents.\n`);
+  put('weekly-incidents', 'enabled: true\nevery: once\ntitle: Summarize incidents\nthen: prepare\n');
+  put('standup-nudge', 'enabled: true\nevery: 1d\ncheck: none\n');
+  const prompts: string[] = [];
+  const runner = (_c: unknown, _a: unknown, p: string) => (prompts.push(p), 'Plan: read the incident channel, list three themes.');
+  const first = runPrograms(ctx, cfg, { runner });
+  assert.deepEqual(first.map((r) => [r.name, r.ran, r.raised.length, r.prepared]), [['standup-nudge', true, 1, 0], ['weekly-incidents', true, 1, 1]]);
+  assert.equal(prompts.length, 1);
+  assert.ok(prompts[0]!.includes("Summarize this week's incidents."));
+  assert.ok(read('.friday/inbox/digest.md')!.includes('Summarize incidents'));
+  const later: Ctx = { ...ctx, now: () => new Date(2026, 11, 20, 9, 30) };
+  const again = runPrograms(later, cfg, { runner });
+  assert.deepEqual(again.map((r) => [r.name, r.ran]), [['standup-nudge', true], ['weekly-incidents', false]], 'once means once');
+  assert.ok(describePrograms(ctx).some((l) => l.includes('weekly-incidents') && l.includes('once')));
 });

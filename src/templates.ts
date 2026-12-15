@@ -68,14 +68,16 @@ export const HOME_FILES: Record<string, string> = {
 `,
 
   'programs/README.md': `# Programs
-<!-- Standing orders the background job runs on a schedule. One file each: settings between the --- lines,
-     and below them what to prepare (only read when \`then: prepare\`).
+<!-- Agents the background job runs for you, around the clock or once. None ship with Friday: ask any of your
+     AI tools for one (skill friday-create-agent). One file each: settings between the --- lines, and below them
+     what to prepare (only read when \`then: prepare\`).
 
      enabled: true | false        off until you turn it on (\`friday program on <name>\`)
-     every: 4h                    how often to check (90m, 4h, 1d)
+     every: 4h                    how often to check (90m, 4h, 1d), or once
      hours: 9-18                  only in these local hours (optional)
      days: mon-fri                only on these days (optional)
-     check: stale-prs             a built-in check (stale-prs, review-requests, new-tickets), or
+     check: stale-prs             a built-in check (stale-prs, review-requests, new-tickets), none (the
+                                  program itself is the item), or
      tool: gitlab-stale-mrs       a saved tool as the check (tools/), with args: ["group/project"]; or
      command: ["~/bin/check.sh"]  your own check: one item per line (text, or {"key","text","url"} JSON);
                                   no output, or {"wakeAgent": false} as the last line, means nothing to do.
@@ -98,62 +100,12 @@ export const HOME_FILES: Record<string, string> = {
      Agents note ideas while they work (\`friday tool want\`, kept in inbox/tools.md); background work drafts
      them with your own tool, its tools off. A draft doesn't run in the background or show up in agents'
      instructions until you try it (\`friday tool run <name>\`) and keep it (\`friday tool approve <name>\`).
-     Ask any agent to make or fix one: skill friday-make-tool.
+     Ask any agent to make or fix one: skill friday-create-tool. Agents that run on their own: skill friday-create-agent.
 
      Secrets never go in these files: TOOL.md names them (secretEnv: VAR, set in ~/.friday/.env, or secretCommand: a keychain
      lookup) and Friday passes them to the script as FRIDAY_SECRET. A tool that looks like it holds one won't run.
      Tools that feed the activity log print JSON lines: key, title, state, kind, ref, phase, url, created,
-     updated, closed, roles (see skill friday-make-tool). -->
-`,
-
-  'programs/stale-prs.md': `---
-enabled: true
-every: 4h
-hours: 9-18
-days: mon-fri
-check: stale-prs
-stale: 2
-ignore: 60
-then: digest
-remind: 24
----
-<!-- Your open PRs that nobody touched for \`stale\` days, most recent first. PRs idle for \`ignore\` days or
-     more count as left on purpose (0 keeps them all). Add \`drafts: true\` to include drafts. -->
-`,
-
-  'programs/review-requests.md': `---
-enabled: true
-every: 2h
-hours: 9-18
-days: mon-fri
-check: review-requests
-wait: 4
-ignore: 60
-then: digest
-remind: 24
----
-<!-- Open PRs waiting on your review for \`wait\` hours; requests idle for \`ignore\` days or more are skipped. -->
-`,
-
-  'programs/sprint-start.md': `---
-enabled: false
-every: 1h
-hours: 8-18
-days: mon-fri
-check: new-tickets
-then: prepare
-max: 3
-remind: 72
----
-<!-- Tickets assigned to you that nobody started (needs a tracker in activity.sources: items with kind "ticket",
-     phase "new" and a ref like ABC-12). Turning this on spends
-     model calls from the job's daily budget: one per ticket. A ticket you move or open a PR for resolves. -->
-For each ticket, write:
-1. What it asks for, in two or three sentences, and the acceptance criteria if it has them.
-2. Questions to settle before starting, if any (vague requirements, missing designs, dependencies).
-3. A plan: the likely repo and area, the steps, the tests to add, and a branch name in the repo's convention if the ticket shows one.
-4. Risks and what to check first.
-End with: "Reply proceed, open a PR, or ask for approval."
+     updated, closed, roles (see skill friday-create-tool). -->
 `,
 
   'adapters/README.md': `# Custom adapters
@@ -246,7 +198,7 @@ Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-sav
 Saved tools return only what a question needs, with sign-in handled by Friday. Use one before calling the system's API or CLI by hand: \`{{cmd}} tool run <name> <args>\`.
 {{tools}}
 {{/if}}
-When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: \`{{cmd}} tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"\`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks{{#if caps.skills}} (skill \`friday-make-tool\`){{/if}}.
+When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: \`{{cmd}} tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"\`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks{{#if caps.skills}} (skill \`friday-create-tool\`){{/if}}. When the user wants something done without them, on a schedule or later in the background, set up an agent{{#if caps.skills}} with skill \`friday-create-agent\`{{else}}: a file in \`~/.friday/programs/\` the background job runs (\`programs/README.md\` there explains it){{/if}}.
 
 ## When rules overlap
 A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and \`remember\` what you find. Ask the user only when neither settles it.
@@ -309,11 +261,11 @@ Never write to SOUL.md or IDENTITY.md (who the AI is): the user writes those. A 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently. Tell the user it's saved only after Friday printed that it was.
 `,
 
-  'friday-make-tool': `---
-name: friday-make-tool
+  'friday-create-tool': `---
+name: friday-create-tool
 description: Build or fix a small saved tool that answers a question about one of the user's systems (code host, tracker, CI, deploys, an internal web app) in one call, returning only the fields needed. Use when the user asks for a tool or script for a system, or to finish a draft Friday made in the background.
 ---
-# Make a Friday tool
+# Create a Friday tool
 
 A tool is a short script in \`~/.friday/tools/<name>/\` that every AI tool the user works with can run with \`{{cmd}} tool run <name> <args>\`. It replaces walking an API by hand: one call, a few hundred characters out, instead of pages of raw JSON.
 
@@ -330,10 +282,41 @@ If you're in the middle of other work, don't build it now: \`{{cmd}} tool want <
 6. **Read only.** GET requests and read commands. A tool that changes something (posts, approves, merges, deploys) gets \`writes: true\`; it never runs in the background, and you run it only when the user asks, each time.
 7. **Handle an expired sign-in.** On 401, 403 or a redirect to a sign-in page, print why to stderr and exit 3; Friday tells the user to refresh the token or cookie.
 8. **Try it** with \`{{cmd}} tool run <name> <args>\` and fix it until the output is right and small. Write in the notes under TOOL.md's front matter the endpoints it calls, what each field means and a sample line, so the next agent can fix it without exploring again.
-9. **Feeding the activity log or a program:** print items as JSON lines with \`key\` (stable id), \`title\`, \`state\`, \`kind\` (pr, issue, ticket, deploy…), \`ref\` (#12, ABC-12), \`phase\` (new, active, done), \`url\`, \`created\`, \`updated\`, \`closed\` (ISO times) and \`roles\` (author, review-requested, reviewer, assignee). The built-in programs read these: stale-prs wants kind pr with role author, sprint-start wants kind ticket with phase new. Then the user adds \`{"id": "<name>", "tool": "<name>"}\` to \`activity.sources\` in friday.json, or \`tool: <name>\` to a program.
-10. **Finishing a draft:** read its note and script, fix it against the real system, run it, and tell the user to keep it with \`{{cmd}} tool approve <name>\`. Approving is the user's step.
+9. **Feeding the activity log or a program:** print items as JSON lines with \`key\` (stable id), \`title\`, \`state\`, \`kind\` (pr, issue, ticket, deploy…), \`ref\` (#12, ABC-12), \`phase\` (new, active, done), \`url\`, \`created\`, \`updated\`, \`closed\` (ISO times) and \`roles\` (author, review-requested, reviewer, assignee). The built-in checks agents use read these: stale-prs wants kind pr with role author, new-tickets wants kind ticket with phase new. Then the user adds \`{"id": "<name>", "tool": "<name>"}\` to \`activity.sources\` in friday.json, or \`tool: <name>\` to a program.
+10. **Registering:** none. A folder in \`~/.friday/tools/\` with a TOOL.md is a tool; every agent sees it once the user keeps it. For something a script can't do (a browser, the desktop, a company MCP server), \`{{cmd}} server add <name> -- <command>\` gives every tool that MCP server (\`{{cmd}} server add browser\` for browser use).
+11. **Finishing a draft:** read its note and script, fix it against the real system, run it, and tell the user to keep it with \`{{cmd}} tool approve <name>\`. Approving is the user's step.
 `,
 
+  'friday-create-agent': `---
+name: friday-create-agent
+description: Set up an agent Friday runs without the user, around the clock on a schedule or once in the background. Use when the user asks Friday to watch, check, remind or prepare something on its own ("every morning list my PRs nobody reviewed", "when a ticket is assigned to me, draft a plan", "tonight, summarize this week's incidents").
+---
+# Create a Friday agent
+
+An agent is one file, \`~/.friday/programs/<name>.md\`: settings between \`---\` lines, and below them what to prepare. Friday's background job (\`{{cmd}} job status\`) picks it up on its next run; there is nothing to register or start.
+
+1. **When it runs.** Around the clock: \`every: 1h\` (90m, 4h, 1d), optionally \`hours: 9-18\` and \`days: mon-fri\`. Once, in the background: \`every: once\`.
+2. **What it looks at**, cheapest first. Checks run without a model, and when they find nothing, nothing else happens.
+   - A saved tool: \`tool: <name>\` and \`args: ["..."]\`. No tool for that system yet? Make one first (skill friday-create-tool).
+   - A command: \`command: ["node", "/path/check.mjs"]\`, printing one item per line (text, or JSON with key, text, url). No output: nothing to do.
+   - A built-in check on the activity log: \`check: stale-prs\`, \`review-requests\` or \`new-tickets\`.
+   - Nothing: the agent's job is the item itself, raised each time it runs.
+3. **What it does with each item.** \`then: digest\` adds a line to \`~/.friday/inbox/digest.md\`, which every session shows at start (no model). \`then: prepare\` also has the user's own AI tool, headless with its tools off, write a plan per item into \`~/.friday/prep/\` from the steps under the front matter (one model call per item, from the daily budget). An agent never pushes, posts, merges or sends: the user acts on what it found, in their own session.
+4. **Write it off**, try it, then turn it on when the user agrees:
+   \`\`\`
+   ---
+   enabled: false
+   every: 1d
+   hours: 8-10
+   tool: gitlab-my-mrs
+   then: prepare
+   max: 3
+   ---
+   For each merge request: what's blocking it, and the next step.
+   \`\`\`
+   \`{{cmd}} program run <name> --force\`, then \`{{cmd}} digest\`; \`{{cmd}} program on <name>\` to start it. \`remind: 24\` (hours before an open item is raised again) and \`max: 5\` (items per run) are the other settings.
+5. **Abilities the agent's tools need:** \`{{cmd}} server add browser\` gives every AI tool browser use; \`{{cmd}} server add <name> -- <command>\` adds any MCP server (computer use, a company server) to all of them.
+`,
   'friday-save-conversation': `---
 name: friday-save-conversation
 description: Save this session's conversation word for word (the user's messages and your replies, without tool calls) to the user's Friday memory, so their other AI tools can find it later. Use when the user says "save this conversation", "log this chat" or "keep a transcript", or wants a session kept before it ends.

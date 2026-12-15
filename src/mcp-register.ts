@@ -10,6 +10,7 @@ export const MCP_NAME = 'friday';
 
 export interface McpReport {
   id: string;
+  name: string;
   status: 'registered' | 'current' | 'removed' | 'no-cli' | 'failed' | 'dry-run';
   /** The command to run by hand when Friday couldn't. */
   manual?: string;
@@ -27,8 +28,8 @@ export function serverCommand(ctx: Ctx): string[] {
   return argv;
 }
 
-function expand(template: string[], command: string[]): string[] {
-  return template.flatMap((t) => (t === '{command}' ? command : [t.replace('{name}', MCP_NAME)]));
+function expand(template: string[], command: string[], name = MCP_NAME): string[] {
+  return template.flatMap((t) => (t === '{command}' ? command : [t.replace('{name}', name)]));
 }
 
 const shellQuote = (a: string) => (/^[\w./:=@-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`);
@@ -46,48 +47,86 @@ function exec(ctx: Ctx, argv: string[]): { ok: boolean; output: string } {
 
 const display = (argv: string[]) => argv.map(shellQuote).join(' ');
 
-/** Register (or re-register, if the command changed) Friday's MCP server with one tool. */
-export function registerMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport | undefined {
-  if (!adapter.mcp || !adapter.capabilities.mcp) return undefined;
-  const command = serverCommand(ctx);
-  const add = expand(adapter.mcp.add, command);
-  const recorded = cfg.mcp?.[adapter.id];
-  if (recorded && recorded.join('\0') === command.join('\0')) return { id: adapter.id, status: 'current' };
-  if (ctx.dryRun) return { id: adapter.id, status: 'dry-run', manual: display(add) };
-  if (!findBin(add[0]!, ctx)) return { id: adapter.id, status: 'no-cli', manual: display(add) };
-  exec(ctx, expand(adapter.mcp.remove, command)); // replace any stale entry; fails harmlessly when none
+/**
+ * Known servers `friday server add <name>` can add without a command. Browser use is Microsoft's Playwright
+ * MCP (npm @playwright/mcp): it drives a real browser through the accessibility tree, in every tool alike.
+ */
+export const SERVER_PRESETS: Record<string, { command: string[]; about: string }> = {
+  browser: { command: ['npx', '-y', '@playwright/mcp@latest'], about: "browser use (Microsoft's Playwright MCP)" },
+};
+
+const recordKey = (adapter: AdapterSpec, name: string) => (name === MCP_NAME ? adapter.id : `${adapter.id}/${name}`);
+
+/** Register (or re-register, if the command changed) one server with one tool. */
+function registerOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string, command: string[]): McpReport {
+  const add = expand(adapter.mcp!.add, command, name);
+  const k = recordKey(adapter, name);
+  const recorded = cfg.mcp?.[k];
+  if (recorded && recorded.join('\0') === command.join('\0')) return { id: adapter.id, name, status: 'current' };
+  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(add) };
+  if (!findBin(add[0]!, ctx)) return { id: adapter.id, name, status: 'no-cli', manual: display(add) };
+  exec(ctx, expand(adapter.mcp!.remove, command, name)); // replace any stale entry; fails harmlessly when none
   const r = exec(ctx, add);
-  if (!r.ok) return { id: adapter.id, status: 'failed', manual: display(add), detail: r.output.split('\n').slice(-3).join(' ') };
-  cfg.mcp = { ...(cfg.mcp ?? {}), [adapter.id]: command };
+  if (!r.ok) return { id: adapter.id, name, status: 'failed', manual: display(add), detail: r.output.split('\n').slice(-3).join(' ') };
+  cfg.mcp = { ...(cfg.mcp ?? {}), [k]: command };
   saveConfig(ctx, cfg);
-  return { id: adapter.id, status: 'registered' };
+  return { id: adapter.id, name, status: 'registered' };
 }
 
-export function unregisterMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport | undefined {
-  if (!adapter.mcp || !cfg.mcp?.[adapter.id]) return undefined;
-  const remove = expand(adapter.mcp.remove, serverCommand(ctx));
-  if (ctx.dryRun) return { id: adapter.id, status: 'dry-run', manual: display(remove) };
+function unregisterOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string): McpReport | undefined {
+  const k = recordKey(adapter, name);
+  if (!cfg.mcp?.[k]) return undefined;
+  const remove = expand(adapter.mcp!.remove, cfg.mcp[k]!, name);
+  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(remove) };
   const r = exec(ctx, remove);
-  const { [adapter.id]: _gone, ...rest } = cfg.mcp;
+  const { [k]: _gone, ...rest } = cfg.mcp;
   cfg.mcp = rest;
   saveConfig(ctx, cfg);
-  return r.ok ? { id: adapter.id, status: 'removed' } : { id: adapter.id, status: 'failed', manual: display(remove), detail: r.output.split('\n').slice(-3).join(' ') };
+  return r.ok ? { id: adapter.id, name, status: 'removed' } : { id: adapter.id, name, status: 'failed', manual: display(remove), detail: r.output.split('\n').slice(-3).join(' ') };
 }
 
-export function describeMcp(r: McpReport | undefined): string[] {
-  if (!r) return [];
-  switch (r.status) {
-    case 'registered':
-      return ['  mcp        registered "friday" (tools: recall, remember, teach, save_conversation)'];
-    case 'removed':
-      return ['  mcp        removed "friday"'];
-    case 'current':
-      return [];
-    case 'dry-run':
-      return [`  [dry-run] ${r.manual}`];
-    case 'no-cli':
-      return [`  mcp        skipped: its CLI isn't on PATH. To add Friday's MCP server later, run: ${r.manual}`];
-    case 'failed':
-      return [`  ! mcp      ${r.detail || 'failed'}. Run by hand: ${r.manual}`];
+/**
+ * Register Friday's own server and every server in `servers` (friday.json) with one tool, so each tool has
+ * the same abilities (browser use, computer use, the company's own MCPs). Servers taken out of `servers`
+ * are removed from the tool again; servers the user added to a tool by hand are never touched.
+ */
+export function registerMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport[] {
+  if (!adapter.mcp || !adapter.capabilities.mcp) return [];
+  const out = [registerOne(ctx, cfg, adapter, MCP_NAME, serverCommand(ctx))];
+  for (const [name, command] of Object.entries(cfg.servers ?? {})) out.push(registerOne(ctx, cfg, adapter, name, command));
+  for (const k of Object.keys(cfg.mcp ?? {})) {
+    const [id, name] = k.split('/');
+    if (id === adapter.id && name && !(name in (cfg.servers ?? {}))) {
+      const r = unregisterOne(ctx, cfg, adapter, name);
+      if (r) out.push(r);
+    }
   }
+  return out;
+}
+
+export function unregisterMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport[] {
+  if (!adapter.mcp) return [];
+  return Object.keys(cfg.mcp ?? {})
+    .filter((k) => k === adapter.id || k.startsWith(`${adapter.id}/`))
+    .flatMap((k) => unregisterOne(ctx, cfg, adapter, k.split('/')[1] ?? MCP_NAME) ?? []);
+}
+
+export function describeMcp(reports: McpReport[]): string[] {
+  return reports.flatMap((r) => {
+    const what = r.name === MCP_NAME ? '"friday" (tools: recall, remember, teach, save_conversation, run_tool, want_tool)' : `"${r.name}"`;
+    switch (r.status) {
+      case 'registered':
+        return [`  mcp        registered ${what}`];
+      case 'removed':
+        return [`  mcp        removed "${r.name}"`];
+      case 'current':
+        return [];
+      case 'dry-run':
+        return [`  [dry-run] ${r.manual}`];
+      case 'no-cli':
+        return [`  mcp        skipped "${r.name}": its CLI isn't on PATH. Run later: ${r.manual}`];
+      case 'failed':
+        return [`  ! mcp      "${r.name}": ${r.detail || 'failed'}. Run by hand: ${r.manual}`];
+    }
+  });
 }

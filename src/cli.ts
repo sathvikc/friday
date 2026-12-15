@@ -20,7 +20,7 @@ import { isWriteDenied, readText, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
-import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
+import { describeMcp, registerMcp, SERVER_PRESETS, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
 import { type ImportReport, importFrom } from './import.js';
 import { describeJob, type JobRunner, jobRunners, proposals, releaseLock, review, runJob, takeLock } from './job.js';
@@ -75,6 +75,8 @@ Memory
                                                           Saved tools: one call that returns only what's needed
   friday tool want <name> "<system, calls made, fields needed>"   Note a tool idea; background work drafts it
   friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
+  friday server [list | add <name> [-- <command...>] | remove <name>]
+                                                          MCP servers for every tool (preset: browser)
   friday curator [status | run | restore <name> | pin <name> | unpin <name>]
                                                           Weekly tidy: unused skills, tools, topics archived, never deleted
   friday history [-n 20]                                  Recent memory changes
@@ -313,7 +315,11 @@ async function selectAdapters(ctx: Ctx, args: Args, cfg: Config, mode: 'install'
 export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<number> {
   // `tool run <name> ...`: everything after the name belongs to the tool, flags included.
   let toolArgs: string[] = [];
-  if (argv[0] === 'tool' && argv[1] === 'run' && argv.length > 3) {
+  // `server add <name> -- <command...>`: the server's command is taken whole.
+  if (argv[0] === 'server' && argv[1] === 'add' && argv.indexOf('--') > 2) {
+    toolArgs = argv.slice(argv.indexOf('--') + 1);
+    argv = argv.slice(0, argv.indexOf('--'));
+  } else if (argv[0] === 'tool' && argv[1] === 'run' && argv.length > 3) {
     toolArgs = argv.slice(3);
     if (toolArgs[0] === '--') toolArgs = toolArgs.slice(1);
     argv = argv.slice(0, 3);
@@ -351,7 +357,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const a of adapters) {
           out(`${a.name}`);
           // MCP first, so the rendered instructions already point at the MCP tools.
-          const mcp = args.flags['no-mcp'] ? undefined : registerMcp(ctx, cfg, a);
+          const mcp = args.flags['no-mcp'] ? [] : registerMcp(ctx, cfg, a);
           for (const l of describeReport(ctx, installAdapter(ctx, cfg, a))) out(l);
           for (const l of describeMcp(mcp)) out(l);
           if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
@@ -580,6 +586,35 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         return 0;
       }
       throw new FridayError('friday tool [list | run <name> [args...] | new <name> | want <name> "<note>" | queue | approve <name> | reject <name>]');
+    }
+
+    case 'server':
+    case 'servers': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      const name = args.pos[1];
+      if (sub === 'list') {
+        const servers = Object.entries(cfg.servers ?? {});
+        out(servers.length ? 'MCP servers Friday adds to every tool (besides its own):' : 'Only Friday\'s own MCP server so far.');
+        for (const [n, c] of servers) out(`  ${n.padEnd(14)} ${c.join(' ')}`);
+        out(`Add one: friday server add <name> -- <command...>, or a preset: ${Object.entries(SERVER_PRESETS).map(([n, p]) => `${n} (${p.about})`).join(', ')}.`);
+        return 0;
+      }
+      if (!name || !/^[a-z0-9][a-z0-9_-]{0,40}$/.test(name) || name === 'friday') throw new FridayError('friday server [list | add <name> [-- <command...>] | remove <name>] (lowercase name, not "friday")');
+      if (sub === 'add') {
+        const command = toolArgs.length ? toolArgs : SERVER_PRESETS[name]?.command;
+        if (!command) throw new FridayError(`Give the command: friday server add ${name} -- <command...>. Presets: ${Object.keys(SERVER_PRESETS).join(', ')}.`);
+        cfg.servers = { ...(cfg.servers ?? {}), [name]: command };
+      } else if (sub === 'remove') {
+        if (!cfg.servers?.[name]) throw new FridayError(`No server "${name}" in friday.json.`);
+        const { [name]: _gone, ...rest } = cfg.servers;
+        cfg.servers = rest;
+      } else throw new FridayError('friday server [list | add <name> [-- <command...>] | remove <name>]');
+      saveConfig(ctx, cfg);
+      for (const id of cfg.harnesses) for (const l of describeMcp(registerMcp(ctx, cfg, getAdapter(ctx, id)))) out(`${id}: ${l.trim()}`);
+      if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: server ${sub} ${name}`);
+      out(sub === 'add' ? `Every installed tool now starts "${name}": ${cfg.servers![name]!.join(" ")}. Restart open sessions to pick it up.` : `Removed "${name}" from every installed tool.`);
+      return 0;
     }
 
     case 'curator': {

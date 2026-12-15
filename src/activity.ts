@@ -419,7 +419,7 @@ export function describeActivity(ctx: Ctx, cfg: Config): string[] {
   ];
   for (const [src, err] of Object.entries(s.errors)) lines.push(`  ! ${src}: ${err}`);
   if (!sources.length) {
-    lines.push('  Add a source: ask an agent to make a tool for your tracker or code host (skill friday-make-tool), then list it in activity.sources in friday.json.');
+    lines.push('  Add a source: ask an agent to make a tool for your tracker or code host (skill friday-create-tool), then list it in activity.sources in friday.json.');
   }
   return lines;
 }

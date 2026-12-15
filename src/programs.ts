@@ -135,8 +135,9 @@ export function parseDays(v: string): number[] | undefined {
   return [...out].sort();
 }
 
-/** `every: 4h`, `90m`, `1d`, or minutes. */
+/** `every: 4h`, `90m`, `1d`, or minutes; `once` runs at the next background run and never again. */
 export function parseEvery(v: string): number {
+  if (/^once$/i.test(v.trim())) return Number.POSITIVE_INFINITY;
   const m = /^(\d+(?:\.\d+)?)\s*(m|min|h|d)?$/i.exec(v.trim());
   if (!m) throw new FridayError(`every: "${v}" isn't a duration (90m, 4h, 1d)`);
   const n = Number(m[1]);
@@ -159,7 +160,7 @@ export function parseProgram(name: string, file: string, raw: string): Program {
     every: opts.every ? parseEvery(opts.every) : 240,
     ...(hours ? { hours: [Number(hours[1]), Number(hours[2])] as [number, number] } : {}),
     ...(opts.days ? { days: parseDays(opts.days) } : {}),
-    check: opts.check ?? (opts.tool ? 'tool' : command ? 'command' : ''),
+    check: opts.check && opts.check !== 'none' ? opts.check : opts.tool ? 'tool' : command ? 'command' : '',
     ...(command ? { command } : {}),
     ...(opts.tool ? { tool: opts.tool } : {}),
     ...(opts.args ? { args: parseCommand(opts.args) } : {}),
@@ -294,6 +295,8 @@ export function runCheck(ctx: Ctx, p: Program, now: Date): CheckResult {
     if (r.status !== 0) throw new FridayError(`${p.name}: command exited ${r.status ?? r.signal}`);
     return parseCheckOutput(r.stdout ?? '');
   }
+  // No check: the program is one standing job, raised whenever it's due (with `every: once`, a one-off).
+  if (!p.check) return { items: [{ key: `${p.name}:${dayKey(now)}T${now.toTimeString().slice(0, 5)}`, text: p.options.title || p.name }], silent: false };
   const check = CHECKS[p.check];
   if (!check) throw new FridayError(`${p.name}: no check "${p.check}" (built in: ${Object.keys(CHECKS).join(', ')}, or tool, or command)`);
   return { items: check(Object.values(activityState(ctx).items), p, now), silent: false };
@@ -552,7 +555,7 @@ export function describePrograms(ctx: Ctx): string[] {
   for (const p of progs) {
     const s = state[p.name];
     const open = Object.values(s?.items ?? {}).filter((i) => i.status === 'open').length;
-    const when = [`every ${p.every >= 60 && p.every % 60 === 0 ? `${p.every / 60}h` : `${p.every}m`}`, p.hours ? `${p.hours[0]}-${p.hours[1]}h` : '', p.days ? p.days.map((d) => DAYS[d]).join(',') : ''].filter(Boolean).join(' ');
+    const when = [!Number.isFinite(p.every) ? 'once' : `every ${p.every >= 60 && p.every % 60 === 0 ? `${p.every / 60}h` : `${p.every}m`}`, p.hours ? `${p.hours[0]}-${p.hours[1]}h` : '', p.days ? p.days.map((d) => DAYS[d]).join(',') : ''].filter(Boolean).join(' ');
     lines.push(`  ${p.enabled ? 'on ' : 'off'} ${p.name.padEnd(18)} ${p.check}${p.then === 'prepare' ? ' → prepare' : ''}, ${when}; last ${s?.lastRun ?? 'never'}; ${open} open${s?.lastError ? `  ! ${s.lastError}` : ''}`);
   }
   return lines;
