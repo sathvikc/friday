@@ -93,6 +93,11 @@ Throwaway HOME, real CLIs: `devin` 3000.16.16, `copilot` 1.0.121, `codex` 0.174.
 
 Not verified yet: whether each tool runs MCP servers outside the agent's command sandbox (the reason MCP matters for writes), and that a logged-in model actually calls the tools.
 
+## Extra MCP servers and browser use (2026-12-15)
+- `servers` in `friday.json` are registered with the same per-tool commands as Friday's own server (above), under their own name, and recorded in `friday.json` `mcp` as `<tool>/<name>`, so `sync` skips unchanged ones and only Friday's records are ever removed.
+- Browser preset: npm `@playwright/mcp` (Microsoft), checked 2026-12-15 with `npm view @playwright/mcp version bin`: version 0.0.87, bin `playwright-mcp`. Started as `npx -y @playwright/mcp@latest` (its README's form). Not yet run inside each tool on a real machine (docs/local-testing.md 10.4); GUI apps need `npx` on the PATH they start with.
+- Computer use: no server verified yet (R34).
+
 ## Detecting which tool ran `friday`
 
 `src/source.ts`. Order: `--from` / `FRIDAY_SOURCE`, then the nearest ancestor process that is a known tool (`ps -A -o pid=,ppid=,args=`, one call; skipped on Windows, where a process query costs about a second), then env markers, then `cli`.

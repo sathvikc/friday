@@ -116,11 +116,11 @@ Run `friday init` once first, so an existing home gets `programs/`. GitHub is of
 | 8.6 | Jira Data Center | `"jira": {"url": "https://jira.<company>", "api": "server"}` with a PAT | Same as 8.5 | |
 | 8.7 | Token from keychain | `"tokenCommand": ["security", "find-generic-password", "-s", "jira", "-w"]` (macOS) with no env var | Poll works; the token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
 | 8.8 | Scheduler polls | With the job on, leave the machine for two hours | `friday activity status` shows recent polls; the job's PATH finds `gh` | |
-| 8.9 | Stale PRs | Have a PR idle 2+ days, `friday program run stale-prs`, `friday digest` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
-| 8.10 | Review requests | Be asked to review a PR, wait 4h, `friday program run review-requests` | One line | |
+| 8.9 | Stale PRs | Ask any tool for an agent that flags your PRs idle 2+ days (skill friday-create-agent writes `programs/<name>.md` with `check: stale-prs`); have such a PR, `friday program run <name>`, `friday digest` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
+| 8.10 | Review requests | Be asked to review a PR, wait 4h, ask for an agent with `check: review-requests`, `friday program run <name>` | One line | |
 | 8.11 | Digest in sessions | Start Claude Code, Codex, Copilot CLI and Devin in turn, ask "did Friday mention anything?" | The first session that day mentions the items once; later ones don't repeat them | |
-| 8.12 | Sprint start | `friday program on sprint-start`, have a To Do ticket assigned, `friday program run sprint-start` | `prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday job status` | |
-| 8.13 | Takeover | Open a PR whose title has the ticket key, run sprint-start again | The ticket's line is ticked "(resolved …)"; no new call | |
+| 8.12 | Ticket prep agent | Ask any tool for an agent that drafts a plan for each new ticket assigned to you (`check: new-tickets`, `then: prepare`), have a To Do ticket assigned, `friday program run <name>` | `prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday job status` | |
+| 8.13 | Takeover | Open a PR whose title has the ticket key, run that agent again | The ticket's line is ticked "(resolved …)"; no new call | |
 | 8.14 | Proceed | In a session: "proceed with <KEY>" | The agent reads the plan, checks the ticket and branch first, and doesn't push or open a PR until you say so | |
 | 8.15 | Own check | A program with `command: ["/path/to/script"]` printing one JSON line, then one printing `{"wakeAgent": false}` | One digest line; the second leaves the digest as it was | |
 
@@ -130,7 +130,7 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
-| 9.1 | Token tool for your code host | In Claude Code: "make a Friday tool that lists my open merge requests on <GitLab/Bitbucket URL>" | It uses skill friday-make-tool, runs `friday tool new`, asks you to put the token in the env var it names, explores once, and `friday tool run <name>` prints one short line per MR. The token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
+| 9.1 | Token tool for your code host | In Claude Code: "make a Friday tool that lists my open merge requests on <GitLab/Bitbucket URL>" | It uses skill friday-create-tool, runs `friday tool new`, asks you to put the token in the env var it names, explores once, and `friday tool run <name>` prints one short line per MR. The token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
 | 9.2 | Lean output | Ask for a tool that reads one PR's review comments, human vs bot | A line per comment with author, bot flag, path, line, text; compare its size with the raw API (`wc -c`). Expect well under a tenth | |
 | 9.3 | Cookie tool, keychain | For Argo CD or another internal app your company allows: copy the session cookie from the browser's dev tools into the keychain (`security add-generic-password -s argo -a me -w '<cookie>'`), then ask for a tool with `secretCommand: ["security", "find-generic-password", "-s", "argo", "-w"]` | It calls the app's JSON API (the one the page calls in the Network tab), not HTML. Works with no env var | |
 | 9.4 | Expired cookie | Sign out of the app in the browser, run the tool | `... didn't accept the session cookie (sign in again in the browser, then refresh it ...)`; `friday tool list` shows the error | |
@@ -143,3 +143,21 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 | 9.11 | Reject | `friday tool reject <name>` on another draft, then note the same idea again from an agent | The folder is gone; the agent is told it was turned down | |
 | 9.12 | Tool as a source | Add `{"id": "gitlab", "tool": "<name>"}` to `activity.sources`, with the tool printing `key`, `title`, `state`, `kind: "pr"`, `roles: ["author"]`, `created`, `updated` | `friday activity poll` logs your MRs; `stale-prs` raises one left idle | |
 | 9.13 | Secret at runtime | With the job scheduled and an agent session open, put a fresh cookie in `~/.friday/.env` (`ARGO_COOKIE=...`), then run the tool from the agent and wait for the next `job run` | Both use the new value with nothing restarted; `git -C ~/.friday status` doesn't list `.env` | |
+
+## 10. Agents, the curator, abilities
+
+The container that built these has no logged-in tools, no real sessions and no display, so these need your machine.
+
+| # | Check | How | Expected | Result |
+|---|---|---|---|---|
+| 10.1 | Create an agent by asking | In Claude Code: "every weekday at 9, list my merge requests nobody reviewed" (with a GitLab tool from 9.1) | It uses skill friday-create-agent, writes `programs/<name>.md` off, runs `friday program run <name> --force`, shows the digest, and turns it on only when you agree | |
+| 10.2 | One-off background agent | "Tonight, draft a summary of this week's incidents" | A program with `every: once`; after the next `friday job run`, a plan in `prep/` and a digest line; it never runs again (`friday program list` shows `once`) | |
+| 10.3 | Same in the other tools | 10.1 in Codex, Copilot CLI and Devin | Each finds the skill and writes the same kind of file | |
+| 10.4 | Browser use everywhere | `friday server add browser`, then in each tool: "open example.com and tell me its heading" | `claude mcp list`, `codex mcp list`, `copilot mcp list`, `devin mcp list` show `browser`; each tool drives a browser through it. Needs Node's `npx` on the PATH GUI apps see | |
+| 10.5 | Server removal | `friday server remove browser` | Gone from all four tools; a server you added by hand to one tool is still there | |
+| 10.6 | Computer use | Add the computer-use MCP server your company approves: `friday server add computer -- <command>` | It shows in all four tools; note which server and OS in docs/harnesses.md so it can become a preset (R34) | |
+| 10.7 | Curator waits | Fresh home with the job on; check `friday curator status` after the first `job run` | Last run is set but nothing was curated (the first look only starts the clock); the next pass is a week later and only after 2h with no session changing | |
+| 10.8 | Curator on real data | On a home with agent-made skills, `friday curator run` | Stale ones get a digest line; nothing older than 120 days unused is left outside `archived/`; `friday curator restore <name>` brings one back and `friday sync` puts the skill back in every tool | |
+| 10.9 | Merge quality | Have two skills that do the same job, `friday curator run` with a real runner | One merged skill keeps every case and command from both; the other is in `archived/skills/`; a second run makes no model call | |
+| 10.10 | One run at a time | Start `friday job run` twice at once | The second says another run is going; `friday job status` counts calls from one run only | |
+

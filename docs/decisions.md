@@ -82,3 +82,12 @@ Why Friday is shaped the way it is. Newest first within each section. Add an ent
 ## Roadmap
 
 Moved to [roadmap.md](roadmap.md), one checklist with stable IDs (R1, R2, …).
+
+## 2026-12-15: four pieces, no shipped agents, the curator
+
+- **The core is four pieces: memory, 24/7, browser use, computer use** (Sathvik's words). The roadmap opens with them; everything else serves one.
+- **No predefined agents.** `stale-prs`, `review-requests` and `sprint-start` no longer ship in `programs/`: they were agents the user hadn't asked for. The user asks any tool and it writes one with skill `friday-create-agent`, kept bare: where the file goes, when it runs (`every`, or `every: once` for a one-off), what it checks (tool, command, built-in check, or none), what it does (`digest` or `prepare`). The built-in checks stay as building blocks. Skill `friday-make-tool` became `friday-create-tool` to match.
+- **Curator (R28), modelled on Hermes' `agent/curator.py`.** Inactivity-gated (7 days, 2 idle hours, first look seeds the clock), archives and never deletes, skips pinned items, one cheap model call for merges only when skills changed. Differences from Hermes: it also covers tools and topic notes, usage comes from files Friday already has (recall hits, tool runs, the session archive) instead of a counter every agent must bump, and archived topics stay searchable. Proposals don't go through `friday review` as first planned: an archive is reversible with one command, and asking would make the user curate by hand.
+- **One background run at a time.** A `run` lock covers the whole `job run` (and manual `program run` / `curator run`), so two model calls never overlap; every call counts against `job.callsPerDay`. Hermes runs its cron jobs in parallel by default; Friday spends the user's company quota, so it doesn't.
+- **Abilities are MCP servers Friday registers everywhere.** `servers` in `friday.json` go into every installed tool through the tool's own MCP CLI, like Friday's server, so browser and computer use are one config line for all four tools. Friday only touches the entries it recorded; servers the user added by hand stay. Browser use is a preset (Playwright MCP, Microsoft, one package via npx). Computer use has no preset until one is verified on macOS and Windows.
+

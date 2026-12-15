@@ -14,6 +14,15 @@ friday teach "always open PRs as drafts"
 
 Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules and what happened recently, and can save new memories back for the others.
 
+What makes it one personal AI, and where each piece stands:
+
+| | |
+|---|---|
+| **Memory** | Done. One memory every tool reads and writes; sessions are archived and distilled in the background; `recall` searches all of it. |
+| **24/7** | Done. A background job runs every 15 minutes. Agents you ask for run there on a schedule or once (`programs/`); a weekly curator tidies what agents made. None ship: ask any tool for one (skill `friday-create-agent`). |
+| **Browser use** | Done. `friday server add browser` gives every tool Microsoft's Playwright MCP. |
+| **Computer use** | Plumbing done, no preset. `friday server add computer -- <command>` gives every tool the computer-use MCP server your company approves. |
+
 ## How it works
 
 ```
@@ -24,8 +33,9 @@ Open Devin, Copilot or Codex: each one knows who it is, who you are, your rules 
   HEARTBEAT.md                kept for OpenClaw/Hermes compatibility; scheduled checks are programs
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
   activity/YYYY-MM-DD.md      what happened in your trackers and code hosts, logged by code, no model (`friday activity`)
-  programs/*.md               scheduled checks: stale PRs, review requests, sprint start (`friday program`)
-  prep/*.md                   plans a program prepared for you to review; nothing is started
+  programs/*.md               agents you asked for, run by the background job on a schedule or once (`friday program`)
+  prep/*.md                   plans an agent prepared for you to review; nothing is started
+  archived/                   skills, tools and topics the curator archived for disuse (`friday curator restore`)
   tools/<name>/               small scripts agents wrote for your systems (TOOL.md + script; `friday tool`)
   conversations/YYYY-MM-DD/   verbatim conversations an agent saved (`friday-save-conversation`)
   topics/*.md                 long-term memory loaded on demand (`friday recall`)
@@ -101,13 +111,19 @@ Install asks who does background work. By default every installed tool is tried 
 
 **Tools for your systems.** Friday doesn't assume GitHub or Jira: companies run GitLab, Bitbucket, Rally, Monday and their own internal apps. Instead, agents build small tools. A tool is a folder in `tools/` with a `TOOL.md` (what it returns, how it signs in) and a zero-dependency script that makes the calls once and prints only the fields that answer the question, so the next time costs one call and a few hundred characters (a test against this repo's GitHub API: 24 KB of raw JSON became 1.2 KB). Sign-in is, in order: the system's official API with a narrow token; a CLI you're already signed in to (`gh`, `glab`, `az`); or, for an internal app where your company allows it, your browser session's cookie sent to the same JSON API the web page calls, never scraped HTML. Tokens and cookies never go in the tool's folder or in `friday.json`: `secretEnv` names one, and you set it in `~/.friday/.env` (`GITLAB_TOKEN=...`). That file is read on every run, so a new or refreshed cookie works at once with nothing to restart, and it's in `.gitignore`. An environment variable works too, and `secretCommand` can read a keychain instead. The script gets the value as `FRIDAY_SECRET`. A tool whose files look like they hold a secret doesn't run. An expired sign-in exits 3, and Friday tells you which variable to refresh. Every agent sees the tools you kept in its rules and runs them through `friday tool run` or the MCP tool `run_tool`.
 
-An agent doesn't stop a task to build one. When it notices a tool would help, it notes the idea in one line (`friday tool want <name> "<system, calls, fields>"`, MCP `want_tool`) and carries on. The next job run drafts it with your own tool, headless with its tools off, and the digest tells you it's ready. A draft doesn't run in the background or reach any agent's rules until you try it (`friday tool run`) and keep it (`friday tool approve`). `friday tool reject` drops it for good. Ask an agent to build one now and it uses skill `friday-make-tool`.
+An agent doesn't stop a task to build one. When it notices a tool would help, it notes the idea in one line (`friday tool want <name> "<system, calls, fields>"`, MCP `want_tool`) and carries on. The next job run drafts it with your own tool, headless with its tools off, and the digest tells you it's ready. A draft doesn't run in the background or reach any agent's rules until you try it (`friday tool run`) and keep it (`friday tool approve`). `friday tool reject` drops it for good. Ask an agent to build one now and it uses skill `friday-create-tool`.
 
 **Activity log and programs.** Each job run first polls what you did, with code and no model, from the sources in `activity.sources`: each a saved tool (`{"id": "gitlab", "tool": "gl-my-mrs"}`) or a command that prints JSON lines (`key`, `title`, `state`, `kind`, `ref`, `url`, `created`, `updated`, `closed`, `roles`). GitHub through `gh` (`activity.github: true`, Enterprise with `activity.github.host`) and Jira (`activity.jira`) are built in as shortcuts, off until you turn them on. Each event (opened, merged, reviewed, moved to In Progress) is written once to `activity/<day>.md`, dated when it happened, so `recall` answers "what did I do last week" without a model. A source that fails keeps its last known state, so nothing reads as closed because the network was down. Jira's token never goes in `friday.json`: put `JIRA_API_TOKEN` (or your `tokenEnv`) in `~/.friday/.env` or the environment, or give `tokenCommand`, such as a keychain lookup.
 
-Programs then read that log. Each one is a file in `programs/` with a schedule (`every`, `hours`, `days`), a check, and what to do with what it finds. Three ship: `stale-prs` and `review-requests` (on, no model) and `sprint-start` (off, because it spends model calls: for each new ticket assigned to you, it drafts a plan in `prep/` with a tool you already have, run headless with tools off). A check can also be a saved tool (`tool: <name>`, `args: ...`) or your own command (`command: ["..."]`), one item per line; empty output or a last line of `{"wakeAgent": false}` means nothing to do. What programs find lands in `inbox/digest.md`. Before raising anything, a program checks the current state: a PR you already updated, or a ticket you already opened a PR for, is marked resolved, not nagged about. An item comes back only after `remind` hours, and a line you tick stays done until the item changes. The next session in any tool mentions up to three new items once a day. Nothing is pushed, posted or opened: when you say proceed, open a PR or ask for approval, the agent checks the ticket and branch first and does only that.
+**Agents.** Friday ships none. Ask any of your tools for one ("every morning, list my merge requests nobody reviewed"; "tonight, summarize this week's incidents") and it writes a file in `programs/` with skill `friday-create-agent`; there is nothing to register or start. An agent has a schedule (`every: 1h`, optionally `hours` and `days`, or `every: once` for a one-off in the background), a check, and what to do with what it finds. The check is a saved tool (`tool: <name>`, `args: ...`), your own command (`command: ["..."]`, one item per line; empty output or a last line of `{"wakeAgent": false}` means nothing to do), a built-in check on the activity log (`stale-prs`, `review-requests`, `new-tickets`), or none, when the agent's job is the item itself. Checks run without a model. `then: digest` writes a line; `then: prepare` also has a tool you already have, run headless with its tools off, draft a plan per item in `prep/`, one model call each from the daily budget. What programs find lands in `inbox/digest.md`. Before raising anything, a program checks the current state: a PR you already updated, or a ticket you already opened a PR for, is marked resolved, not nagged about. An item comes back only after `remind` hours, and a line you tick stays done until the item changes. The next session in any tool mentions up to three new items once a day. Nothing is pushed, posted or opened: when you say proceed, open a PR or ask for approval, the agent checks the ticket and branch first and does only that.
 
-`stale-prs` and `review-requests` read whatever source reports `kind: pr` items with your `roles`, so they work for GitLab or Bitbucket once a tool reports them. Homes made before this release get the program and tool files with `friday init`.
+The built-in checks read whatever source reports `kind: pr` or `kind: ticket` items with your `roles`, so they work for GitLab or Bitbucket once a tool reports them.
+
+**One run at a time.** Every background run holds one lock, so two model calls never overlap, and every call comes out of `job.callsPerDay`. Order: the activity poll, agents, tool drafts, distilling sessions, then the curator.
+
+**Curator.** Agents keep making skills, tools and topic notes. Once a week, and only after two hours with no session changing (the first look only starts the clock), the curator marks those unused for 60 days as stale in the digest and moves those unused for 120 to `archived/`. It never deletes: `friday curator restore <name>` brings one back, git keeps the history, and archived topics are still found by `recall`. Use means a recall hit, a tool run, or a session or saved conversation that names the skill. When the skills changed since its last look, one model call finds skills that teach the same procedure and merges each group into one, archiving the rest. Pinned items (`pinned: true` in front matter, or `friday curator pin <name>`) and Friday's own skills are left alone. Settings are under `curator` in `friday.json`, including `runners` for a cheaper model than the job's.
+
+**Abilities for every tool.** `friday server add <name> -- <command...>` registers an MCP server in every installed tool through its own CLI, and `friday sync` keeps it there; `friday server remove <name>` takes it out of all of them. Servers you added to a tool by hand are never touched. `friday server add browser` is a preset for browser use (`npx -y @playwright/mcp@latest`). Computer use has no preset yet: add the server your company approves under any name.
 
 ## Commands
 
@@ -134,8 +150,10 @@ Programs then read that log. Each one is a file in `programs/` with a schedule (
 | `friday models [tool...] [--refresh] [--json]` | Models each tool takes: context, effort levels, routing tiers, price. |
 | `friday activity [log [--days n] \| poll \| status]` | What happened in your sources, logged without a model. `poll` refreshes now. |
 | `friday tool [list \| queue \| run <name> [args…] \| new <name> \| want <name> "<note>" \| approve <name> \| reject <name>]` | Tools agents made for your systems, and ideas waiting to be drafted. `new` scaffolds one (`--auth token\|cookie\|cli\|none`, `--system`, `--description`). |
-| `friday program [list \| run <name> \| on <name> \| off <name>]` | Scheduled checks. `run` runs one now, whatever its schedule. |
-| `friday digest [--all] \| done <n,...>` | What programs found. `done` ticks items off. |
+| `friday program [list \| run <name> \| on <name> \| off <name>]` | Agents in `programs/`. `run` runs one now, whatever its schedule. |
+| `friday server [list \| add <name> [-- <command…>] \| remove <name>]` | MCP servers added to every tool. Preset: `browser`. |
+| `friday curator [status \| run \| restore <name> \| pin <name> \| unpin <name>]` | The weekly tidy of unused skills, tools and topics. `run` runs it now. |
+| `friday digest [--all] \| done <n,...>` | What agents found. `done` ticks items off. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
@@ -169,8 +187,9 @@ Next steps live in [docs/roadmap.md](docs/roadmap.md) as one checklist. Shipped 
 3. ✅ MCP server (`friday mcp`), registered through each tool's own CLI
 4. ✅ Session hooks: project notes at start, capture at end and before compaction; BM25 recall
 5. ✅ Import at install, background job that distills sessions into memory, `friday review`
-6. ✅ Which fact goes in which file, in every tool's rules; activity log (GitHub, Jira, own commands); programs with a daily digest and sprint-start prep
+6. ✅ Which fact goes in which file, in every tool's rules; activity log (GitHub, Jira, own commands); programs with a daily digest
 7. ✅ No built-in tracker or code host: saved tools for any system (token, signed-in CLI, or an allowed session cookie), token-lean output, ideas noted mid-task and drafted in the background for you to keep
+8. ✅ No built-in agents: skills `friday-create-agent` and `friday-create-tool`, agents that run once or on a schedule, the curator, MCP servers (browser use) in every tool, one background run at a time
 
 Design decisions and their reasons are in [docs/decisions.md](docs/decisions.md). The verified per-tool facts behind all of this (paths, hook events, MCP formats, transcript locations, headless flags) are in [docs/harnesses.md](docs/harnesses.md).
 

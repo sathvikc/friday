@@ -38,15 +38,17 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/import.ts` | `friday import`: copies each tool's own instructions and local memory into `imports/<tool>/` (`AdapterSpec.import`). |
 | `src/job.ts` | The background job: model-free survey and plan (live first, busiest projects, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`. |
 | `src/activity.ts` | The activity log: model-free polls of GitHub (`gh`), Jira and user commands into `activity/<day>.md`, each event once, snapshot in `.cache/activity.json`. |
-| `src/programs.ts` | Programs (`programs/*.md`): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `prep/`, and the digest lines the start hook shows. |
+| `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `prep/`, and the digest lines the start hook shows. |
 | `src/tools.ts` | Saved tools (`tools/<name>/TOOL.md` + script): parse, run with the secret from `secretEnv`/`secretCommand` as `FRIDAY_SECRET`, cap output at `max`, exit 3 = expired sign-in, refuse secrets in files and background runs of writers and drafts; scaffold; the list agents see. |
 | `src/toolqueue.ts` | Tool ideas in `inbox/tools.md`: `want` (agents, mid-task), drafting in the job with tools off, `approve`/`reject`. |
+| `src/curator.ts` | The curator: weekly when idle, stale and archived marks for agent-made skills, tools and topics (never deletes), one model call to merge overlapping skills, `friday curator`. |
+| `src/usage.ts` | When each skill, tool and topic was last used (`.cache/usage.json`), for the curator. |
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |
 | `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday job use`. |
 | `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler. |
 | `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
 | `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |
-| `src/mcp-register.ts` | Registers/removes the server via each tool's CLI (`AdapterSpec.mcp`), records it in `friday.json`. |
+| `src/mcp-register.ts` | Registers/removes Friday's server and every server in `servers` (browser preset) via each tool's CLI (`AdapterSpec.mcp`), records them in `friday.json`. |
 | `src/backup.ts` | Backup sets around install/uninstall/sync/restore: snapshot, drop if unchanged, keep last N, restore. |
 | `src/git.ts` | Auto-commit `~/.friday`, history, undo. |
 | `src/codex-sandbox.ts` | Adds/removes `~/.friday` in Codex's `[sandbox_workspace_write].writable_roots`; snippet for permission profiles. |
