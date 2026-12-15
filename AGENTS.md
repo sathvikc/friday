@@ -27,6 +27,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude). |
 | `src/adapters/types.ts` | `AdapterSpec`, the contract for built-in and user JSON adapters. |
 | `src/adapters/registry.ts` | Loads built-ins + `~/.friday/adapters/*.json`, detection. |
+| `src/adapters/check.ts` | Onboarding a tool: `friday adapter new` (a skeleton, or a built-in's shape with paths moved), `friday adapter check` (each part on this machine, paths another tool owns refused). Skill `friday-add-harness` drives it. |
 | `src/instructions.ts` | Renders what a tool receives: template + memory files + overlay, inline or `@import`. |
 | `src/templates.ts` | `BASE_TEMPLATE` (the core) and `DETAIL_TEMPLATE` (longer guidance, left out for tools in `lean.harnesses`), files created by `init`, built-in skills. |
 | `src/install.ts` | Writes instructions (managed block or own file), backups, skills, uninstall, sync. |
@@ -45,7 +46,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/subagents.ts` | Subagents: `~/.friday/agents/<name>.md` rendered as `friday-<name>` into each tool's agents folder (`AdapterSpec.agents`, Markdown or Codex TOML), `<tool>.<field>` pass-through, `only`, never overwriting a file without the marker. |
 | `src/curator.ts` | The curator: weekly when idle, stale and archived marks for agent-made skills, tools and topics (never deletes), one model call to merge overlapping skills, `friday curator`. |
 | `src/usage.ts` | When each skill, tool and topic was last used (`.cache/usage.json`), for the curator. |
-| `src/facts.ts` | Facts per project (`facts/<project>.md`): learned ones pending until `facts.confirmAfter` sessions confirm them, dropped on contradiction; counted ones from shell calls in transcripts (`toolCalls`, `normalizeCommand`, `scanRepeats`, cached in `.cache/repeats.json`), repeated queries sent to the tool queue. |
+| `src/facts.ts` | Facts per project (`facts/<project>.md`): learned ones pending until `facts.confirmAfter` sessions confirm them, on contradiction fixed in place, dropped when removing it affects little, or kept in doubt (`factReferences` checks what in ~/.friday relies on it); counted ones from shell calls in transcripts (`toolCalls`, `normalizeCommand`, `scanRepeats`, cached in `.cache/repeats.json`), repeated queries sent to the tool queue. |
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |
 | `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday job use`. |
 | `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler. |

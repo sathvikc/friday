@@ -83,7 +83,7 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 2. **The start hook** (`friday hook start`, once per session and again after a clear or compaction) adds: per-model instructions; up to 3 new digest lines; up to 3 things waiting for your OK (rules or facts the background job learned, ideas an agent suggested), each shown once a day; open work left in this project; and what earlier sessions in this project showed: facts that held up first (`facts/<project>.md`), then older notes agents wrote on purpose.
 3. **`recall`** for everything else, on demand: journal, topics, activity, every past session.
 
-The background job is what learns: after sessions end it distills them into notes (journal, and pending facts that 3 sessions must confirm before an agent sees them; one that a later session contradicts is dropped), counts commands run or failing again and again in a project (no model; a repeated query to a system becomes a tool idea), open work (`inbox/agent.md`), proposed rules and facts about you (`inbox/user.md`, kept only through `friday review`) and, when work plainly repeats, an idea for a skill, tool or agent (`inbox/ideas.md`).
+The background job is what learns: after sessions end it distills them into notes (journal, and pending facts that 3 sessions must confirm before an agent sees them; one that a later session contradicts is fixed when that session shows what holds now, dropped only when removing it affects little, and otherwise kept in doubt, marked), counts commands run or failing again and again in a project (no model; a repeated query to a system becomes a tool idea), open work (`inbox/agent.md`), proposed rules and facts about you (`inbox/user.md`, kept only through `friday review`) and, when work plainly repeats, an idea for a skill, tool or agent (`inbox/ideas.md`).
 
 ### Skills, subagents, hooks and agents in each tool
 
@@ -184,12 +184,21 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday facts [--all] \| facts scan` | What sessions in each project showed: learned facts (used once 3 sessions agree) and counted commands. `--all` adds pending and dropped ones; `scan` counts now. Edit `facts/<project>.md` freely. |
 | `friday suggest <skill\|tool\|agent\|subagent\|hook> <name> "<why>"` | Keep an idea for later (agents run this when you say "not now"). A tool idea goes to the tool queue. |
 | `friday ideas [--all] \| done <n,...> \| reject <n,...>` | Ideas waiting for your yes. A rejected idea is never suggested again. |
+| `friday adapter new <id> [--like <tool>]`, `friday adapter check <id>` | Add a tool Friday doesn't ship (see Adding a tool). |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 
 `--dry-run` works everywhere.
 
 ## Adding a tool
+
+Ask any of your tools to add one ("add Gemini CLI to Friday"): skill `friday-add-harness` has it read the new tool's help and docs, write the adapter, check it and install it. By hand:
+
+```
+friday adapter new acme --like claude   # start from the built-in it most resembles; paths move under ~/.acme
+friday adapter check acme               # what each part would do here; refuses another tool's files
+friday install acme --dry-run
+```
 
 Adapters are plain data. Drop `~/.friday/adapters/<id>.json` with the same shape as the built-ins (`friday adapters --json`), and `friday install <id>` works. A custom adapter with a built-in id replaces the built-in. That's the escape hatch when a tool moves its config before Friday catches up.
 

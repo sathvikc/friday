@@ -1,0 +1,208 @@
+/**
+ * Onboarding a tool Friday doesn't ship: `friday adapter new` writes a JSON adapter to start from,
+ * `friday adapter check` says what each part of it would do on this machine, before `install` writes
+ * anything. The `friday-add-harness` skill walks an agent through filling it in from the tool's docs.
+ */
+import path from 'node:path';
+import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../context.js';
+import type { Config } from '../config.js';
+import { exists, findBin, readText, writeText } from '../fsx.js';
+import { renderInstructions } from '../instructions.js';
+import { adapterSources } from '../transcripts.js';
+import { BUILTIN_ADAPTERS } from './builtin.js';
+import { customAdapterDir, loadAdapters, validateAdapter } from './registry.js';
+import type { AdapterSpec } from './types.js';
+
+const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The starting point for a new tool: every part Friday can use, pointing under `~/.<id>`, all off. */
+function skeleton(id: string, name: string): AdapterSpec & { _todo: string[] } {
+  const home = `~/.${id}`;
+  return {
+    id,
+    name,
+    detect: { paths: [home], bins: [id] },
+    instructions: { mode: 'file', path: `${home}/rules/friday.md` },
+    skills: { dir: '~/.agents/skills' },
+    capabilities: { mcp: false, hooks: false, skills: false, headless: false, transcripts: false },
+    sources: [],
+    notes: [],
+    _todo: [
+      'Replace every path with the one the tool documents for user-level (global) config, never a project file.',
+      'instructions: "file" when the tool reads every .md in a folder, else "block" in its one global file.',
+      'Add skills, agents, hooks, mcp, transcripts and headless only once verified; set the matching capability true.',
+      'List the docs pages and CLI versions you checked in sources. Delete _todo when done.',
+    ],
+  };
+}
+
+/** A built-in's spec as a starting point: its shape, with every path moved under `~/.<id>` so nothing points at the other tool. */
+function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec & { _todo: string[] } {
+  // A path is moved from the segment that names the other tool (`.codex`, `devin`, `.claude.json`) on.
+  const names = new Set([like.id, ...(like.detect.bins ?? [])]);
+  const one = (raw: string) => {
+    const parts = raw.replace(/^\$\{[A-Za-z0-9_]+:-([^}]*)\}/, '$1').split('/');
+    const i = parts.findIndex((seg) => names.has(seg.replace(/^\./, '').replace(/\.json$/, '')));
+    if (i === -1) return raw;
+    if (i === parts.length - 1 && parts[i]!.endsWith('.json')) return `~/.${id}.json`;
+    return [`~/.${id}`, ...parts.slice(i + 1)].join('/');
+  };
+  const move = (p: PathSpec): PathSpec => one(typeof p === 'string' ? p : p.default);
+  const bin = like.detect.bins?.[0];
+  const argv = (a: string[]) => a.map((x, i) => (i === 0 && x === bin ? id : x));
+  const spec: AdapterSpec = {
+    id,
+    name,
+    detect: { paths: [`~/.${id}`], bins: [id] },
+    instructions: { ...like.instructions, path: move(like.instructions.path), ...(like.instructions.preferExisting ? { preferExisting: like.instructions.preferExisting.map(move) } : {}) },
+    ...(like.skills ? { skills: { dir: move(like.skills.dir) } } : {}),
+    ...(like.agents ? { agents: { ...like.agents, dir: move(like.agents.dir) } } : {}),
+    ...(like.hooks ? { hooks: { ...like.hooks, file: move(like.hooks.file), notice: undefined } } : {}),
+    ...(like.mcp ? { mcp: { add: argv(like.mcp.add), remove: argv(like.mcp.remove), config: move(like.mcp.config) } } : {}),
+    ...(like.transcripts ? { transcripts: { ...like.transcripts, dir: move(like.transcripts.dir) } } : {}),
+    ...(like.headless ? { headless: { argv: argv(like.headless.argv), ...(like.headless.model ? { model: like.headless.model } : {}) } } : {}),
+    capabilities: { ...like.capabilities },
+    sources: [],
+    notes: [`Started from ${like.name}'s adapter; every part is unverified for ${name} until checked.`],
+  };
+  return JSON.parse(JSON.stringify({ ...spec, _todo: [`Copied from ${like.id}: check each path, event name, flag and format against ${name}'s own docs or CLI help, and delete what it doesn't have.`, ...skeleton(id, name)._todo.slice(1)] }));
+}
+
+export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: string } = {}): string {
+  if (!ID_RE.test(id)) throw new FridayError('The id is lowercase letters, digits and dashes, like "acme-agent".');
+  const file = path.join(customAdapterDir(ctx), `${id}.json`);
+  if (exists(file)) throw new FridayError(`${pretty(file, ctx)} already exists. Edit it, then \`friday adapter check ${id}\`.`);
+  const name = opts.name ?? id.replace(/(^|-)(\w)/g, (_m, s: string, c: string) => `${s ? ' ' : ''}${c.toUpperCase()}`);
+  let spec: object;
+  if (opts.like) {
+    const like = BUILTIN_ADAPTERS.find((a) => a.id === opts.like);
+    if (!like) throw new FridayError(`--like takes a built-in tool: ${BUILTIN_ADAPTERS.map((a) => a.id).join(', ')}`);
+    if (like.id === id) throw new FridayError(`To change ${like.name}'s own adapter, copy it: friday adapters --json`);
+    spec = likeBuiltin(id, name, like);
+  } else spec = skeleton(id, name);
+  writeText(ctx, file, JSON.stringify(spec, null, 2) + '\n');
+  return file;
+}
+
+export interface AdapterCheck {
+  id?: string;
+  lines: string[];
+  problems: number;
+  warnings: number;
+}
+
+/** What each part of an adapter would do here: paths, programs, collisions with other tools, the rendered size. */
+export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCheck {
+  const lines: string[] = [];
+  let problems = 0;
+  let warnings = 0;
+  const problem = (s: string) => (problems++, lines.push(`  problem  ${s}`));
+  const warn = (s: string) => (warnings++, lines.push(`  check    ${s}`));
+  const ok = (s: string) => lines.push(`  ok       ${s}`);
+
+  const asFile = idOrFile.endsWith('.json') ? path.resolve(ctx.cwd, idOrFile) : path.join(customAdapterDir(ctx), `${idOrFile}.json`);
+  let spec: AdapterSpec & { _todo?: unknown };
+  let source: string;
+  const text = readText(asFile);
+  if (text !== null) {
+    source = pretty(asFile, ctx);
+    try {
+      spec = JSON.parse(text);
+    } catch (e) {
+      return { lines: [`${source}`, `  problem  not valid JSON: ${(e as Error).message}`], problems: 1, warnings: 0 };
+    }
+    try {
+      validateAdapter(spec, source);
+    } catch (e) {
+      for (const p of (e as Error).message.replace(/^Invalid adapter [^:]+: /, '').split('; ')) problem(p);
+      return { lines: [source, ...lines], problems, warnings };
+    }
+    spec = { ...spec, detect: spec.detect ?? {} };
+  } else {
+    const builtin = BUILTIN_ADAPTERS.find((a) => a.id === idOrFile);
+    if (!builtin) throw new FridayError(`No adapter "${idOrFile}": make one with \`friday adapter new ${idOrFile}\`.`);
+    spec = builtin;
+    source = 'built-in';
+  }
+  lines.unshift(`${spec.id}  ${spec.name}  (${source})`);
+  const where = (p: PathSpec) => resolvePath(p, ctx);
+  const shown = (p: string) => pretty(p, ctx);
+  if (spec._todo) warn('_todo is still in the file: finish those steps, then delete it');
+
+  // Paths another tool already uses: installing would write into that tool's files.
+  const others = loadAdapters(ctx).filter((a) => a.id !== spec.id);
+  const owner = (p: string, pick: (a: AdapterSpec) => PathSpec | undefined) => others.find((a) => {
+    const q = pick(a);
+    return q && where(q) === p;
+  });
+
+  const det = [...(spec.detect.paths ?? []).map((p) => where(p)).filter(exists).map(shown), ...(spec.detect.bins ?? []).map((b) => findBin(b, ctx)).filter((b): b is string => !!b)];
+  if (det.length) ok(`detect        found ${det[0]}`);
+  else warn(`detect        nothing found on this machine (${[...(spec.detect.paths ?? []).map((p) => shown(where(p))), ...(spec.detect.bins ?? [])].join(', ') || 'no paths or bins'}); install needs the id named`);
+
+  const instr = where(spec.instructions.path);
+  const taken = owner(instr, (a) => a.instructions.path);
+  const folder = exists(path.dirname(instr));
+  if (taken) problem(`instructions  ${shown(instr)} is ${taken.name}'s file; give this tool its own`);
+  else if (spec.instructions.mode === 'file' && exists(instr) && !(readText(instr) ?? '').includes('friday:start')) problem(`instructions  ${shown(instr)} exists and isn't Friday's: use mode "block" for a file the user also writes`);
+  else (folder ? ok : warn)(`instructions  ${shown(instr)}  [${spec.instructions.mode === 'block' ? 'managed block' : 'own file'}]${folder ? '' : '  (its folder doesn\'t exist yet: is this where the tool looks?)'}`);
+  try {
+    const words = renderInstructions(ctx, cfg, spec).split(/\s+/).filter(Boolean).length;
+    ok(`render        ${words} words${cfg.lean.harnesses.includes(spec.id) ? ' (lean core)' : ''}`);
+    if (spec.instructions.maxBytes && Buffer.byteLength(renderInstructions(ctx, cfg, spec)) > spec.instructions.maxBytes) warn(`render        over maxBytes (${spec.instructions.maxBytes})`);
+  } catch (e) {
+    problem(`render        ${(e as Error).message}`);
+  }
+
+  if (spec.skills) {
+    const d = where(spec.skills.dir);
+    const shared = others.filter((a) => a.skills && where(a.skills.dir) === d).map((a) => a.name);
+    if (!spec.capabilities.skills) warn('skills        a folder is set but capabilities.skills is false');
+    else ok(`skills        ${shown(d)}${shared.length ? `  (shared with ${shared.join(', ')}: fine when the tool reads it)` : ''}`);
+  } else if (spec.capabilities.skills) problem('skills        capabilities.skills is true but there is no skills.dir');
+
+  if (spec.agents) {
+    const d = where(spec.agents.dir);
+    const t = owner(d, (a) => a.agents?.dir);
+    if (t) problem(`agents        ${shown(d)} is ${t.name}'s folder`);
+    else ok(`agents        ${shown(d)}  [${spec.agents.format}, *${spec.agents.ext}]`);
+  }
+
+  if (spec.hooks) {
+    const f = where(spec.hooks.file);
+    const t = owner(f, (a) => a.hooks?.file);
+    const events = Object.entries(spec.hooks.events).map(([k, v]) => `${k}=${v}`).join(', ');
+    if (t) problem(`hooks         ${shown(f)} is ${t.name}'s file: its hooks would run twice`);
+    else if (!spec.capabilities.hooks) warn('hooks         hooks are set but capabilities.hooks is false');
+    else if (!events) warn('hooks         no events mapped: nothing would be installed');
+    else ok(`hooks         ${shown(f)}  [${spec.hooks.format}: ${events}]`);
+  } else if (spec.capabilities.hooks) problem('hooks         capabilities.hooks is true but there are no hooks');
+
+  if (spec.mcp) {
+    const add = spec.mcp.add.join(' ');
+    if (!add.includes('{name}') || !add.includes('{command}')) problem('mcp           add must contain {name} and {command}');
+    else if (!spec.mcp.remove.join(' ').includes('{name}')) problem('mcp           remove must contain {name}');
+    else if (!findBin(spec.mcp.add[0]!, ctx)) warn(`mcp           ${spec.mcp.add[0]} isn't on PATH here; registration will be skipped`);
+    else ok(`mcp           ${add}`);
+    const t = owner(where(spec.mcp.config), (a) => a.mcp?.config);
+    if (t) problem(`mcp           ${shown(where(spec.mcp.config))} is ${t.name}'s config`);
+  } else if (spec.capabilities.mcp) problem('mcp           capabilities.mcp is true but there is no mcp');
+
+  if (spec.transcripts) {
+    const d = where(spec.transcripts.dir);
+    if (!exists(d)) warn(`transcripts   ${shown(d)} doesn't exist here`);
+    else {
+      const n = adapterSources(ctx, spec).length;
+      (n ? ok : warn)(`transcripts   ${n} session file${n === 1 ? '' : 's'} in ${shown(d)}${n ? '' : ' match transcripts.match'}`);
+    }
+  }
+
+  if (spec.headless) {
+    const bin = spec.headless.argv[0];
+    if (!spec.capabilities.headless) warn('headless      set but capabilities.headless is false');
+    else if (!bin || !findBin(bin, ctx)) warn(`headless      ${bin ?? '(empty argv)'} isn't on PATH here`);
+    else ok(`headless      ${spec.headless.argv.join(' ')}`);
+  }
+  if (!(spec.sources ?? []).length) warn('sources       none listed: add the docs pages or CLI version each path came from');
+  return { id: spec.id, lines, problems, warnings };
+}

@@ -8,7 +8,7 @@ export function customAdapterDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'adapters');
 }
 
-function validate(spec: AdapterSpec, source: string): AdapterSpec {
+export function validateAdapter(spec: AdapterSpec, source: string): AdapterSpec {
   const problems: string[] = [];
   if (!spec || typeof spec !== 'object') throw new FridayError(`${source}: not an object`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.id ?? '')) problems.push('id must be lowercase letters, digits and dashes');
@@ -16,6 +16,9 @@ function validate(spec: AdapterSpec, source: string): AdapterSpec {
   if (!spec.instructions || !['block', 'file'].includes(spec.instructions.mode)) problems.push('instructions.mode must be "block" or "file"');
   if (!spec.instructions?.path) problems.push('instructions.path is required');
   if (!spec.capabilities) problems.push('capabilities is required');
+  if (spec.hooks && !['claude', 'copilot'].includes(spec.hooks.format)) problems.push('hooks.format must be "claude" or "copilot" (leave hooks out for any other shape)');
+  if (spec.agents && !['markdown', 'toml'].includes(spec.agents.format)) problems.push('agents.format must be "markdown" or "toml"');
+  if (spec.transcripts?.format && !['jsonl', 'devin-sqlite'].includes(spec.transcripts.format)) problems.push('transcripts.format must be "jsonl" or "devin-sqlite"');
   for (const key of ['match', 'exclude', 'key'] as const) {
     const re = spec.transcripts?.[key];
     if (re === undefined) continue;
@@ -43,7 +46,7 @@ export function loadAdapters(ctx: Ctx): AdapterSpec[] {
     } catch (e) {
       throw new FridayError(`Could not parse adapter ${full}: ${(e as Error).message}`);
     }
-    const v = validate(spec, full);
+    const v = validateAdapter(spec, full);
     byId.set(v.id, v);
   }
   return [...byId.values()].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100));

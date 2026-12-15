@@ -449,6 +449,31 @@ Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs 
 
 4. Edit the source in \`~/.friday/agents\`, never the copies: sync overwrites them. Deleting the source removes the copies.
 `,
+  'friday-add-harness': `---
+name: friday-add-harness
+description: Add an AI tool Friday doesn't support yet (a new coding agent, CLI or IDE assistant) so it gets the same memory, rules, skills and hooks as the user's other tools. Use when the user asks to add, onboard or connect a tool to Friday, or when the tool you are running in isn't in \`{{cmd}} adapters\`.
+---
+# Add a tool to Friday
+
+Friday reaches a tool through an adapter: one JSON file in \`~/.friday/adapters/<id>.json\` that says where the tool reads its global instructions, skills, subagents, hooks, MCP servers and sessions. No code. A wrong path writes into the wrong place, so every value comes from the tool's own docs or CLI, never a guess.
+
+1. **Is it already there?** \`{{cmd}} adapters\`. If the tool is listed but a path moved, copy its entry from \`{{cmd}} adapters --json\` into \`~/.friday/adapters/<id>.json\` with the same id and fix that path.
+2. **Start the file.** \`{{cmd}} adapter new <id> --like <closest>\` copies the shape of the built-in it most resembles (\`claude\` for Claude-style settings hooks, \`copilot\` for a hook file of its own, \`codex\` for TOML agents and AGENTS.md, \`devin\` for a config.json); without \`--like\` you get a bare skeleton. Paths start under \`~/.<id>\`.
+3. **Find each part**, user-level (global) only, never a project file such as a repo's AGENTS.md. Use, in this order: the tool's help (\`<tool> --help\`, \`<tool> help config\`, \`<tool> mcp --help\`), its official docs, its changelog. If you are running inside that tool, also look at what it gave you: the instruction files named in your context and \`env\` (session id variables).
+   - **instructions:** the one global file it always loads. \`"mode": "file"\` when it loads every .md in a folder (Friday owns its own file there), \`"block"\` when there is one file the user also writes in. \`imports\` only if the tool documents \`@file\` style imports.
+   - **skills:** the folder it reads SKILL.md folders from. Many read \`~/.agents/skills\`; prefer that when documented, so skills aren't listed twice.
+   - **agents:** the folder for the user's own subagents, Markdown with front matter or TOML.
+   - **hooks:** only when its settings take the same shape as Claude Code's (\`claude\`) or Copilot's own hook file (\`copilot\`); map Friday's events (start, end, compact; and \`names\` for prompt, pre-tool, post-tool, stop) to its event names. Any other shape: leave hooks out and say so in \`notes\`.
+   - **mcp:** the CLI command that adds and removes a user-level stdio server, with \`{name}\` and \`{command}\`, and the config file it writes.
+   - **transcripts:** where it keeps local sessions as JSONL, and a regex for the file names. Only when you saw such a file.
+   - **headless:** how it runs one prompt non-interactively with tools off and without saving a session.
+   Set each \`capabilities\` flag true only for a part you found. Delete what the tool doesn't have. Put every page and CLI version you used in \`sources\`, anything unverified in \`notes\`, and delete \`_todo\`.
+4. **Check it.** \`{{cmd}} adapter check <id>\` until it reports no problems. It refuses a path another tool owns, and says which folders don't exist, which programs aren't on PATH and how many sessions it can read.
+5. **Install.** \`{{cmd}} install <id> --dry-run\` to show the user the files it will write, then on their yes \`{{cmd}} install <id>\`.
+6. **Prove it loaded.** In the new tool, start a session and ask what it knows about the user, or use its own listing (\`instruction list\`, \`rules list\`, \`skills list\` or the like). If Friday's rules don't show, the instructions path is wrong; fix it, \`{{cmd}} sync\`.
+7. **Tell the user** what works now (memory, skills, hooks, MCP, sessions), what you left out and why, and that the adapter is theirs to share: the JSON file is all another person needs.
+`,
+
   'friday-save-conversation': `---
 name: friday-save-conversation
 description: Save this session's conversation word for word (the user's messages and your replies, without tool calls) to the user's Friday memory, so their other AI tools can find it later. Use when the user says "save this conversation", "log this chat" or "keep a transcript", or wants a session kept before it ends.

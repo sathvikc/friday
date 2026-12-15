@@ -180,7 +180,7 @@ test('install → every tool gets instructions and skills; user files preserved 
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
-    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-create-agent', 'friday-create-hook', 'friday-create-skill', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-add-harness', 'friday-create-agent', 'friday-create-hook', 'friday-create-skill', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
   }
   assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
 
@@ -377,6 +377,78 @@ test('custom adapters from ~/.friday/adapters/*.json', async () => {
   assert.ok(text.includes(' remember "'));
   assert.ok(text.includes('## In Acme Internal Agent'));
   assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
+});
+
+test('adapter new and check: a tool Friday does not ship, started from a built-in, checked before install', async () => {
+  const { ctx, read, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'adapter', 'new', 'acme', '--like', 'codex', '--name', 'Acme Agent');
+  const spec = JSON.parse(read('.friday/adapters/acme.json')!);
+  assert.equal(spec.name, 'Acme Agent');
+  assert.equal(spec.instructions.path, '~/.acme/AGENTS.md', "every path moves off Codex's own files");
+  assert.deepEqual([spec.agents.dir, spec.hooks.file, spec.mcp.config, spec.transcripts.dir], ['~/.acme/agents', '~/.acme/hooks.json', '~/.acme/config.toml', '~/.acme/sessions']);
+  assert.equal(spec.skills.dir, '~/.agents/skills', 'a shared folder stays shared');
+  assert.deepEqual([spec.mcp.add[0], spec.headless.argv[0]], ['acme', 'acme']);
+  assert.equal(spec.sandbox, undefined, "Codex's sandbox setting isn't copied");
+  assert.ok(spec._todo.length);
+  await assert.rejects(cli(ctx, 'adapter', 'new', 'acme'), /already exists/);
+  await assert.rejects(cli(ctx, 'adapter', 'new', 'Acme!'), /lowercase/);
+
+  const lines: string[] = [];
+  const check = (id: string) => (lines.length = 0, run(['adapter', 'check', id], { ...ctx, out: (l) => lines.push(l) }));
+  assert.equal(await check('acme'), 0);
+  const text = lines.join('\n');
+  assert.match(text, /check +_todo is still in the file/);
+  assert.match(text, /instructions +~\/\.acme\/AGENTS\.md +\[managed block\] +\(its folder doesn't exist yet/);
+  assert.match(text, /skills +~\/\.agents\/skills +\(shared with Devin, GitHub Copilot, Codex/);
+  assert.match(text, /Ready: friday install acme --dry-run/);
+
+  // Pointing at another tool's files is refused; so are capabilities with nothing behind them and bad shapes.
+  spec.hooks.file = '~/.claude/settings.json';
+  spec.instructions.path = '${CODEX_HOME:-~/.codex}/AGENTS.md';
+  spec.mcp.add = ['acme', 'mcp', 'add', 'friday'];
+  delete spec.agents;
+  delete spec.skills;
+  fs.writeFileSync(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(spec));
+  assert.equal(await check('acme'), 1);
+  const bad = lines.join('\n');
+  assert.match(bad, /problem +instructions +~\/\.codex\/AGENTS\.md is Codex's file/);
+  assert.match(bad, /problem +hooks +~\/\.claude\/settings\.json is Claude Code's file: its hooks would run twice/);
+  assert.match(bad, /problem +mcp +add must contain \{name\} and \{command\}/);
+  assert.match(bad, /problem +skills +capabilities\.skills is true but there is no skills\.dir/);
+  assert.match(bad, /4 problems to fix before install/);
+  spec.hooks.format = 'gemini';
+  fs.writeFileSync(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(spec));
+  assert.equal(await check('acme'), 1);
+  assert.match(lines.join('\n'), /problem +hooks\.format must be "claude" or "copilot"/, 'reported, not thrown');
+
+  // A finished one, on a machine that has the tool: found, sessions counted, installed where it says.
+  fs.mkdirSync(path.join(home, '.acme/sessions'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.acme/sessions/rollout-1.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
+  const done = { ...spec, hooks: { ...spec.hooks, format: 'claude', file: '~/.acme/hooks.json' }, instructions: { mode: 'block', path: '~/.acme/AGENTS.md' }, mcp: undefined, capabilities: { ...spec.capabilities, mcp: false, skills: false }, sources: ['acme --help (1.2.0)'] };
+  delete done._todo;
+  fs.writeFileSync(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(done));
+  assert.equal(await check('acme'), 0);
+  const good = lines.join('\n');
+  assert.ok(!good.includes('problem'), good);
+  assert.match(good, /ok +detect +found ~\/\.acme/);
+  assert.match(good, /ok +transcripts +1 session file in ~\/\.acme\/sessions/);
+  assert.match(good, /ok +hooks +~\/\.acme\/hooks\.json +\[claude: start=SessionStart/);
+  await cli(ctx, 'install', 'acme', '--no-mcp');
+  assert.match(read('.acme/AGENTS.md')!, /friday:start/);
+  assert.ok(read('.acme/hooks.json')!.includes('hook start --tool acme'));
+  // A built-in checks too: what Friday would touch for it on this machine.
+  assert.equal(await check('claude'), 0);
+  assert.match(lines[0]!, /^claude +Claude Code +\(built-in\)/);
+});
+
+test('friday-add-harness: the skill walks an agent from docs to a checked, installed adapter', async () => {
+  const { ctx, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', '--no-mcp');
+  const skill = read('.claude/skills/friday-add-harness/SKILL.md')!;
+  assert.match(skill, /^---\nname: friday-add-harness\ndescription: .*isn't in `[^`]*adapters`/);
+  for (const step of ['adapter new <id> --like <closest>', 'adapter check <id>', 'install <id> --dry-run', 'never a project file', 'Prove it loaded']) assert.ok(skill.includes(step), step);
 });
 
 test('per-tool overlay files render only for that tool', async () => {

@@ -6,6 +6,7 @@ import { type Ctx, createCtx, FridayError, pretty, resolvePath } from './context
 import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
+import { checkAdapter, newAdapter } from './adapters/check.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
@@ -48,6 +49,8 @@ Setup
   friday sync                          Re-render every installed tool after editing ~/.friday
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
+  friday adapter new <id> [--like <tool>] [--name N]   Start an adapter for a tool Friday doesn't ship
+  friday adapter check <id | file.json>   What each part of an adapter would do on this machine
   friday render <tool> [--model <id>]  Print exactly what a tool receives (and what a model adds at start)
   friday edit <soul|user|rules|...>    Open a memory file in your editor, then sync every tool
   friday template [--eject]            Print the instruction template (--eject: copy it to edit)
@@ -832,6 +835,22 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const n of a.notes ?? []) out(`  note          ${n}`);
       }
       return 0;
+    }
+
+    case 'adapter': {
+      const [sub, id] = args.pos;
+      if (sub === 'new' && id) {
+        const file = newAdapter(ctx, id, { name: str(args, 'name'), like: str(args, 'like') });
+        out(`Wrote ${pretty(file, ctx)}. Fill it in from the tool's docs (skill friday-add-harness), then: friday adapter check ${id}`);
+        return 0;
+      }
+      if (sub === 'check' && id) {
+        const r = checkAdapter(ctx, loadConfig(ctx), id);
+        for (const l of r.lines) out(l);
+        out(r.problems ? `${r.problems} problem${r.problems === 1 ? '' : 's'} to fix before install.` : `Ready: friday install ${r.id} --dry-run, then without --dry-run.${r.warnings ? ` ${r.warnings} thing${r.warnings === 1 ? '' : 's'} to check first.` : ''}`);
+        return r.problems ? 1 : 0;
+      }
+      throw new FridayError('Usage: friday adapter new <id> [--like <tool>] [--name N] | friday adapter check <id | file.json>');
     }
 
     case 'render': {

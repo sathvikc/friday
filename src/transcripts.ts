@@ -374,7 +374,7 @@ export function transcriptCwd(file: string): string | undefined {
 }
 
 /** One adapter's transcripts, subagent threads left out. */
-function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
+export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   const t = a.transcripts;
   if (!t) return [];
   const exclude = t.exclude ? new RegExp(t.exclude) : null;

@@ -40,6 +40,8 @@ The GitHub Copilot app (macOS, Windows, Linux) "is built on GitHub Copilot CLI":
 
 Source: `copilot help config`, `copilot help hooks`, `copilot help environment`, `copilot skill --help`, `copilot instruction list` (Copilot CLI 1.0.121), and microsoft/vscode-docs `docs/agents/reference/*` (approved 2026-12-02). VS Code's "Copilot" harness is the same runtime as the CLI and reads the same `~/.copilot`.
 
+Re-checked 2026-12-15 with Copilot CLI 1.0.126 against a throwaway home, no login: after `friday install copilot`, `copilot instruction list` shows `~/.copilot/instructions/friday.instructions.md` under Personal instructions and `copilot skill list` shows all nine `friday-*` skills under Personal skills. `gh copilot` (gh 2.89.0) runs this same Copilot CLI (from PATH, or downloaded to gh's data folder), so it reads the same `~/.copilot`; it isn't a separate tool for Friday.
+
 | | |
 |---|---|
 | Personal instructions | `~/.copilot/copilot-instructions.md` and `~/.copilot/instructions/**/*.instructions.md` (`$COPILOT_HOME` moves both). Verified: `copilot instruction list` shows Friday's file under "Personal instructions". |
