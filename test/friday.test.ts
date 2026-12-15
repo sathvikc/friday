@@ -19,7 +19,7 @@ import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
 import { isLean, renderInstructions } from '../src/instructions.js';
-import { factsForSession, learnFacts, listFacts, normalizeCommand, readFacts, scanRepeats, toolCalls } from '../src/facts.js';
+import { type Contradiction, factReferences, factsForSession, learnFacts, liveFacts, listFacts, normalizeCommand, readFacts, scanRepeats, toolCalls } from '../src/facts.js';
 import { scrubSecrets } from '../src/scrub.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 
@@ -2410,10 +2410,10 @@ test('distill: ideas from repeated work become suggestions; distilled notes wait
 
 // ---------- facts: learned, confirmed, dropped; counted repeats; lean start ----------
 
-test('facts: a learned note is used only after three sessions show it; one that no longer holds is dropped and stays dropped', () => {
+test('facts: a learned note is used only after three sessions show it; one that no longer holds and matters little is dropped and stays dropped', () => {
   const { ctx, read } = sandbox();
   const day = (d: string) => ({ notes: [] as string[], confirms: [] as number[], contradicts: [] as number[], day: d });
-  assert.deepEqual(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-01'), notes: ['ledger tests need `docker compose up db` first'] }), { added: 1, confirmed: 0, dropped: 0 });
+  assert.deepEqual(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-01'), notes: ['ledger tests need `docker compose up db` first'] }), { added: 1, confirmed: 0, fixed: 0, doubted: 0, dropped: 0 });
   assert.deepEqual(factsForSession(ctx, 'ledger'), [], 'pending facts stay out of sessions');
   learnFacts(ctx, 3, 'ledger', { ...day('2026-12-02'), confirms: [1] });
   assert.equal(readFacts(ctx, 'ledger').learned[0]!.state, 'pending');
@@ -2424,9 +2424,9 @@ test('facts: a learned note is used only after three sessions show it; one that 
   assert.ok(read('.friday/facts/ledger.md')!.includes('- [x] ledger tests need `docker compose up db` first (3 sessions, last 2026-12-03)'));
 
   learnFacts(ctx, 3, 'ledger', { ...day('2026-12-04'), notes: ['pool size is 50'] });
-  assert.equal(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-05'), contradicts: [1], confirms: [2] }).dropped, 1);
+  assert.equal(learnFacts(ctx, 3, 'ledger', { ...day('2026-12-05'), contradicts: [{ n: 1, impact: 'minor', why: 'tests use testcontainers now' }], confirms: [2] }).dropped, 1);
   assert.deepEqual(factsForSession(ctx, 'ledger'), [], 'dropped, and the other still pending');
-  assert.ok(read('.friday/facts/ledger.md')!.includes('- [-] ledger tests need `docker compose up db` first (dropped 2026-12-05)'));
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [-] ledger tests need `docker compose up db` first (dropped 2026-12-05, why: tests use testcontainers now)'));
   // An older batch saying it again doesn't bring it back; numbers now point at live facts only.
   learnFacts(ctx, 3, 'ledger', { ...day('2026-12-06'), notes: ['ledger tests need docker compose up db first'], confirms: [1] });
   const f = readFacts(ctx, 'ledger').learned;
@@ -2447,8 +2447,10 @@ test('facts: the distill prompt numbers what was learned, and answers confirm or
   assert.ok(p.includes('Learned so far:\n1. pool size is 50\n2. deploys go through argo'), p);
   assert.ok(p.includes("No longer true (don't learn again):\n- tests use sqlite"));
   assert.match(p, /"confirms": \[\], "contradicts": \[\]/);
-  const d = parseDistilled('{"notes":[],"confirms":[1,1,"2",0,-3,2],"contradicts":[3]}');
-  assert.deepEqual([d.confirms, d.contradicts], [[1, 2], [3]]);
+  assert.match(p, /\{"n": <number>, "now": "<the fact as it holds now>", "impact": "none" \| "minor" \| "major", "why": "<what changed, a few words>"\}/);
+  assert.match(p, /Each fact was learned for a reason, so fix it when you can/);
+  const d = parseDistilled('{"notes":[],"confirms":[1,1,"2",0,-3,2],"contradicts":[3,{"n":4,"now":"  pool size is 80 "},{"n":3,"now":"dup"},{"n":5,"impact":"major","why":"argo now"},{"n":6,"impact":"huge"},{"n":0}]}');
+  assert.deepEqual([d.confirms, d.contradicts], [[1, 2], [{ n: 3 }, { n: 4, now: 'pool size is 80' }, { n: 5, impact: 'major', why: 'argo now' }, { n: 6 }]]);
   assert.deepEqual(parseDistilled('{"notes":[]}').confirms ?? [], []);
 });
 
@@ -2483,12 +2485,69 @@ test('facts: the job learns from distilled notes and confirms them across runs; 
   const start = JSON.parse(hook('h2')).hookSpecificOutput.additionalContext as string;
   assert.match(start, /facts that held up first[\s\S]*- ledger tests need docker compose up db first/);
   session('s4', 5);
-  runJob(ctx, cfg, { runner: answer('{"notes":[],"contradicts":[1]}') });
+  runJob(ctx, cfg, { runner: answer('{"notes":[],"contradicts":[{"n":1,"impact":"none","why":"tests use testcontainers"}]}') });
   assert.ok(!hook('h3').includes('docker compose'), 'contradicted: gone from sessions');
   assert.ok(prompts[3]!.includes('Learned so far:\n1.'));
   session('s5', 6);
   runJob(ctx, cfg, { runner: answer('{"notes":[]}') });
-  assert.ok(prompts[4]!.includes("No longer true (don't learn again):\n- ledger tests need docker compose up db first"));
+  assert.ok(prompts[4]!.includes("No longer true (don't learn again):\n- ledger tests need docker compose up db first (tests use testcontainers)"));
+});
+
+test('facts: a contradiction fixes the fact when it can, drops it only when removing it affects little, and otherwise keeps it in doubt', () => {
+  const { ctx, home, read } = sandbox();
+  const day = (d: string) => ({ notes: [] as string[], confirms: [] as number[], contradicts: [] as Contradiction[], day: d });
+  const at = (text: string) => liveFacts(ctx, 'ledger').findIndex((x) => x.text === text) + 1;
+  const pool = 'ledger pool size is 50 in `config/db.yml`';
+  const deploy = 'deploys run `make release`';
+  const seed = '`scripts/seed.sh` loads the test data';
+  for (const d of ['2026-12-01', '2026-12-02', '2026-12-03']) learnFacts(ctx, 3, 'ledger', { ...day(d), notes: [pool, deploy, seed] });
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-03'), notes: ['staging is on node 18'] });
+  assert.equal(factsForSession(ctx, 'ledger').length, 3);
+
+  // 1. Fixed: the session shows what holds now. The fact keeps its place and stays in use, with what it said.
+  const fixed = learnFacts(ctx, 3, 'ledger', { ...day('2026-12-04'), contradicts: [{ n: at(pool), now: 'ledger pool size is 80 in `config/db.yml`' }] });
+  assert.deepEqual([fixed.fixed, fixed.dropped, fixed.doubted], [1, 0, 0]);
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [x] ledger pool size is 80 in `config/db.yml` (3 sessions, last 2026-12-04, was: ledger pool size is 50 in `config/db.yml`)'));
+  assert.ok(factsForSession(ctx, 'ledger').includes('- ledger pool size is 80 in `config/db.yml` (changed 2026-12-04; was: ledger pool size is 50 in `config/db.yml`)'));
+
+  // 2-4. Not fixable and removing it would matter: kept, in doubt, still shown at start, marked.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-05'), contradicts: [{ n: at(deploy), impact: 'major', why: 'a session deployed through argo' }] });
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [?] deploys run `make release` (3 sessions, last 2026-12-05, doubted: 2026-12-05, why: a session deployed through argo)'));
+  assert.ok(factsForSession(ctx, 'ledger').includes('- In doubt since 2026-12-05 (a session deployed through argo), check before relying on it: deploys run `make release`'));
+  assert.ok(distillPrompt('ledger', [{ tool: 'codex', date: '2026-12-06', text: 'User: hi' }], { notes: [], open: [], facts: liveFacts(ctx, 'ledger').map((f) => ({ text: f.text, confirmed: f.state === 'confirmed', doubted: f.state === 'doubted' })) }).includes('deploys run `make release` (in doubt: a session said it changed)'));
+  // A later session showing it holds after all puts it back in use.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-06'), confirms: [at(deploy)] });
+  let f = readFacts(ctx, 'ledger').learned.find((x) => x.text === deploy)!;
+  assert.deepEqual([f.state, f.seen, f.doubted, f.why], ['confirmed', 4, undefined, undefined]);
+  // A bare number (no impact given) is the cautious case: doubt, not drop.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-07'), contradicts: [at(deploy)] });
+  assert.equal(readFacts(ctx, 'ledger').learned.find((x) => x.text === deploy)!.state, 'doubted');
+  // Contradicted again, and removing it now affects little: dropped.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-08'), contradicts: [{ n: at(deploy), impact: 'minor', why: 'make release was removed' }] });
+  assert.ok(read('.friday/facts/ledger.md')!.includes('- [-] deploys run `make release` (dropped 2026-12-08, why: make release was removed)'));
+
+  // Something in ~/.friday relies on it: the model's "minor" isn't enough, it stays in doubt and says what relies on it.
+  fs.mkdirSync(path.join(home, '.friday/skills/seed-db'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.friday/skills/seed-db/SKILL.md'), '---\nname: seed-db\n---\nRun `scripts/seed.sh` after migrations.\n');
+  assert.deepEqual(factReferences(ctx, seed), ['skills/seed-db/SKILL.md']);
+  assert.deepEqual(factReferences(ctx, 'tests are slow on mondays'), [], 'plain prose never matches');
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-08'), contradicts: [{ n: at(seed), impact: 'minor' }] });
+  f = readFacts(ctx, 'ledger').learned.find((x) => x.text === seed)!;
+  assert.deepEqual([f.state, f.why], ['doubted', 'skills/seed-db/SKILL.md relies on it']);
+
+  // A pending fact never reached a session, so dropping it affects nothing.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-08'), contradicts: [at('staging is on node 18')] });
+  assert.equal(readFacts(ctx, 'ledger').learned.find((x) => x.text === 'staging is on node 18')!.state, 'dropped');
+  // A fix that is already its own fact: that one carries on, the contradicted one goes.
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-09'), notes: ['seed data comes from `make seed`'] });
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-10'), contradicts: [{ n: at(seed), now: 'Seed data comes from `make seed`.' }] });
+  const all = readFacts(ctx, 'ledger').learned;
+  assert.equal(all.find((x) => x.text === seed)!.state, 'dropped');
+  assert.equal(all.find((x) => x.text === 'seed data comes from `make seed`')!.seen, 2);
+  // The file reads back exactly as written.
+  const file = read('.friday/facts/ledger.md')!;
+  learnFacts(ctx, 3, 'ledger', { ...day('2026-12-10'), confirms: [] , notes: ['ledger pool size is 80 in `config/db.yml`'] });
+  assert.equal(read('.friday/facts/ledger.md')!.replace('(4 sessions, last 2026-12-10', '(3 sessions, last 2026-12-04'), file);
 });
 
 const jsonl = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';

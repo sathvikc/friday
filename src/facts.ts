@@ -4,8 +4,11 @@
  * Two kinds, in `facts/<project>.md`:
  * - Learned: what the background job distilled. A note starts pending; each later batch of sessions
  *   that shows it again confirms it; at `facts.confirmAfter` sessions it is used at session start.
- *   A batch that shows it no longer holds drops it. Dropped facts are kept, marked, so they aren't
- *   learned again from an old session.
+ *   When a later batch shows it no longer holds, a fact is not simply removed, because it was learned
+ *   for a reason (`learnFacts` has the order): fixed in place when the batch shows what holds now;
+ *   otherwise dropped only if removing it affects nothing or little; otherwise kept, in doubt, and
+ *   shown as such until a later session fixes, confirms or settles it. Dropped facts are kept,
+ *   marked, so they aren't learned again from an old session.
  * - Counted: commands run in several sessions of the project, and commands that failed in several,
  *   found without a model by reading the sessions' tool calls (`scanRepeats`). Counting is the
  *   confirmation, so these are used as soon as they're found. Repeated queries to a system become
@@ -26,11 +29,23 @@ import { wantTool } from './toolqueue.js';
 
 export interface Fact {
   text: string;
-  state: 'pending' | 'confirmed' | 'dropped';
+  state: 'pending' | 'confirmed' | 'doubted' | 'dropped';
   /** Sessions (batches) that showed it. */
   seen: number;
   last: string;
+  /** What it said before a later session fixed it. */
+  was?: string;
+  /** Since when it is in doubt. */
+  doubted?: string;
+  /** Why it was put in doubt or dropped, in the distilling model's words. */
+  why?: string;
 }
+
+/**
+ * A later session's word that a live fact no longer holds: its number, what holds now when the
+ * session shows it, and what removing the fact would affect (`none`, `minor`, `major`) when it doesn't.
+ */
+export type Contradiction = number | { n: number; now?: string; impact?: 'none' | 'minor' | 'major'; why?: string };
 
 export interface ProjectFacts {
   learned: Fact[];
@@ -42,7 +57,18 @@ const slug = (project: string | undefined) => (project ? project.replace(/[^\w.-
 export const factsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'facts');
 const factsFile = (ctx: Ctx, project: string | undefined) => path.join(factsDir(ctx), `${slug(project)}.md`);
 
-const LEARNED_RE = /^- \[( |x|-)\] (.+) \((?:(\d+) sessions?, last|dropped) (\d{4}-\d{2}-\d{2})\)$/;
+const LEARNED_RE = /^- \[( |x|\?|-)\] (.+) \((?:(\d+) sessions?, last|dropped) (\d{4}-\d{2}-\d{2})((?:, (?:was|doubted|why): .+?)*)\)$/;
+const STATE: Record<string, Fact['state']> = { ' ': 'pending', x: 'confirmed', '?': 'doubted', '-': 'dropped' };
+const MARK: Record<Fact['state'], string> = { pending: ' ', confirmed: 'x', doubted: '?', dropped: '-' };
+
+function extras(tail: string): Pick<Fact, 'was' | 'doubted' | 'why'> {
+  const out: Pick<Fact, 'was' | 'doubted' | 'why'> = {};
+  for (const part of tail.split(/, (?=(?:was|doubted|why): )/)) {
+    const m = /^(?:, )?(was|doubted|why): (.+)$/.exec(part);
+    if (m) out[m[1] as 'was' | 'doubted' | 'why'] = m[2]!;
+  }
+  return out;
+}
 const squash = (s: string) => s.toLowerCase().replace(/[`"'.]/g, '').replace(/\s+/g, ' ').trim();
 
 export function readFacts(ctx: Ctx, project: string | undefined): ProjectFacts {
@@ -52,22 +78,22 @@ export function readFacts(ctx: Ctx, project: string | undefined): ProjectFacts {
     if (l.startsWith('## ')) section = l.slice(3).toLowerCase();
     else if (section.startsWith('learned')) {
       const m = LEARNED_RE.exec(l);
-      if (m) out.learned.push({ text: m[2]!, state: m[1] === 'x' ? 'confirmed' : m[1] === '-' ? 'dropped' : 'pending', seen: Number(m[3] ?? 0), last: m[4]! });
+      if (m) out.learned.push({ text: m[2]!, state: STATE[m[1]!]!, seen: Number(m[3] ?? 0), last: m[4]!, ...extras(m[5] ?? '') });
     } else if (section.startsWith('counted') && l.startsWith('- ')) out.counted.push(l.slice(2));
   }
   return out;
 }
 
 function writeFacts(ctx: Ctx, project: string | undefined, f: ProjectFacts, confirmAfter: number): void {
-  const mark = (x: Fact) => (x.state === 'confirmed' ? 'x' : x.state === 'dropped' ? '-' : ' ');
-  const tail = (x: Fact) => (x.state === 'dropped' ? `(dropped ${x.last})` : `(${x.seen} session${x.seen === 1 ? '' : 's'}, last ${x.last})`);
+  const more = (x: Fact) => [x.was && `was: ${x.was}`, x.state === 'doubted' && x.doubted && `doubted: ${x.doubted}`, (x.state === 'doubted' || x.state === 'dropped') && x.why && `why: ${x.why}`].filter(Boolean).map((e) => `, ${e}`).join('');
+  const tail = (x: Fact) => (x.state === 'dropped' ? `(dropped ${x.last}${more(x)})` : `(${x.seen} session${x.seen === 1 ? '' : 's'}, last ${x.last}${more(x)})`);
   const body = [
     `# Facts: ${project ?? '(no project)'}`,
     '',
-    `Learned from your sessions. A learned fact is used at session start once ${confirmAfter} sessions show it ([x]); a session that shows it no longer holds drops it ([-]). Counted facts come from commands run in several sessions. Edit or delete lines freely.`,
+    `Learned from your sessions. A learned fact is used at session start once ${confirmAfter} sessions show it ([x]); when a later session shows it no longer holds, it is fixed in place (was: …) if that session shows what holds now, dropped ([-]) if removing it affects little, and otherwise kept in doubt ([?]) until a session settles it. Counted facts come from commands run in several sessions. Edit or delete lines freely.`,
     '',
     '## Learned',
-    ...f.learned.map((x) => `- [${mark(x)}] ${x.text} ${tail(x)}`),
+    ...f.learned.map((x) => `- [${MARK[x.state]}] ${x.text} ${tail(x)}`),
     '',
     '## Counted',
     ...f.counted.map((c) => `- ${c}`),
@@ -76,64 +102,153 @@ function writeFacts(ctx: Ctx, project: string | undefined, f: ProjectFacts, conf
   writeText(ctx, factsFile(ctx, project), body.join('\n'));
 }
 
-/** Pending and confirmed learned facts, numbered from 1, as the distill prompt shows them. */
+/** Pending, confirmed and doubted learned facts, numbered from 1, as the distill prompt shows them. */
 export function liveFacts(ctx: Ctx, project: string | undefined): Fact[] {
   return readFacts(ctx, project).learned.filter((x) => x.state !== 'dropped');
 }
 
 /**
- * Apply one batch: new notes become pending facts (or confirm one with the same text), `confirms`
- * and `contradicts` are 1-based numbers into `liveFacts` as the prompt showed them.
+ * Where else in ~/.friday a fact is relied on: a skill, tool, program, rule or memory file that names
+ * the same command, path or term. Matching is by its distinctive tokens (backticked spans, paths,
+ * commands with flags), so plain prose in a fact never matches by accident.
  */
-export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | undefined, batch: { notes: string[]; confirms: number[]; contradicts: number[]; day: string }): { added: number; confirmed: number; dropped: number } {
+export function factReferences(ctx: Ctx, text: string): string[] {
+  const tokens = new Set<string>();
+  for (const m of text.matchAll(/`([^`]{3,})`/g)) tokens.add(m[1]!.trim());
+  for (const m of text.matchAll(/(?:^|\s)((?:~|\.{0,2}\/)?[\w.-]+(?:\/[\w.-]+)+|--?[a-z][\w-]{2,}|[\w-]+\.(?:json|ya?ml|toml|md|sh|ts|js|py|env))(?=[\s,.;:)]|$)/g)) tokens.add(m[1]!);
+  if (!tokens.size) return [];
+  const files: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory() && depth > 0) walk(full, depth - 1);
+      else if (e.isFile() && e.name.endsWith('.md')) files.push(full);
+    }
+  };
+  for (const d of ['skills', 'tools', 'programs', 'topics', 'agents', 'hooks']) walk(path.join(ctx.fridayHome, d), 2);
+  for (const f of ['RULES.md', 'MEMORY.md', 'USER.md']) files.push(path.join(ctx.fridayHome, f));
+  const hits: string[] = [];
+  for (const f of files) {
+    const body = readText(f);
+    if (body && [...tokens].some((t) => body.includes(t))) hits.push(path.relative(ctx.fridayHome, f).split(path.sep).join('/'));
+  }
+  return hits;
+}
+
+/**
+ * Apply one batch: new notes become pending facts (or confirm one with the same text); `confirms`
+ * and `contradicts` are 1-based numbers into `liveFacts` as the prompt showed them.
+ *
+ * A fact was learned for a reason, so a contradiction doesn't simply remove it:
+ * 1. Fix: when the batch shows what holds now, the fact is changed in place and keeps its standing
+ *    (a confirmed fact stays in use, with what it said before), because the reason it was learned
+ *    still holds; only the detail moved.
+ * 2. Assess: otherwise, what would removing it affect? A pending fact never reached a session, so
+ *    nothing. For a confirmed one, the model's `impact` and whether a skill, tool, program, rule or
+ *    memory file in ~/.friday relies on it (`factReferences`).
+ * 3. Drop when that is none or minor and nothing in ~/.friday relies on it.
+ * 4. Otherwise keep it in doubt: still shown at session start, marked, so the agent checks it before
+ *    relying on it, until a later session fixes it, confirms it (back in use), or contradicts it with
+ *    little impact (dropped). Something in ~/.friday that relies on it keeps it in doubt for the user.
+ */
+export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | undefined, batch: { notes: string[]; confirms: number[]; contradicts: Contradiction[]; day: string }): { added: number; confirmed: number; fixed: number; doubted: number; dropped: number } {
   const f = readFacts(ctx, project);
   const live = f.learned.filter((x) => x.state !== 'dropped');
   const touched = new Set<Fact>();
-  let confirmed = 0;
-  let dropped = 0;
-  let added = 0;
+  const n = { added: 0, confirmed: 0, fixed: 0, doubted: 0, dropped: 0 };
+  const standing = (x: Fact): Fact['state'] => (x.seen >= confirmAfter ? 'confirmed' : 'pending');
   const bump = (x: Fact) => {
     if (touched.has(x) || x.state === 'dropped') return;
     touched.add(x);
     x.seen++;
     x.last = batch.day;
-    if (x.state === 'pending' && x.seen >= confirmAfter) {
+    if (x.state === 'doubted') {
+      // A later session shows it holds after all.
+      x.state = standing(x);
+      delete x.doubted;
+      delete x.why;
+      if (x.state === 'confirmed') n.confirmed++;
+    } else if (x.state === 'pending' && x.seen >= confirmAfter) {
       x.state = 'confirmed';
-      confirmed++;
+      n.confirmed++;
     }
   };
-  for (const n of batch.contradicts) {
-    const x = live[n - 1];
-    if (x && !touched.has(x)) {
+  for (const c of batch.contradicts) {
+    const { n: i, now, impact, why } = typeof c === 'number' ? { n: c, now: undefined, impact: undefined, why: undefined } : c;
+    const x = live[i - 1];
+    if (!x || touched.has(x)) continue;
+    touched.add(x);
+    x.last = batch.day;
+    const fix = now?.replace(/\s+/g, ' ').trim();
+    if (fix && squash(fix) !== squash(x.text)) {
+      const other = f.learned.find((y) => y !== x && y.state !== 'dropped' && squash(y.text) === squash(fix));
+      if (other) {
+        // Already learned as its own fact: that one carries on, this one goes.
+        x.state = 'dropped';
+        x.why = `same as "${other.text}"`;
+        delete x.doubted;
+        n.dropped++;
+        touched.delete(other);
+        bump(other);
+        continue;
+      }
+      x.was = x.text;
+      x.text = fix;
+      if (x.state === 'doubted') x.state = standing(x);
+      delete x.doubted;
+      delete x.why;
+      n.fixed++;
+      continue;
+    }
+    const reason = why?.replace(/\s+/g, ' ').trim().slice(0, 200) || undefined;
+    const refs = factReferences(ctx, x.text);
+    const little = x.state === 'pending' || impact === 'none' || impact === 'minor';
+    if (little && !refs.length) {
       x.state = 'dropped';
-      x.last = batch.day;
-      touched.add(x);
-      dropped++;
+      x.why = reason;
+      delete x.doubted;
+      n.dropped++;
+    } else {
+      x.state = 'doubted';
+      x.doubted = x.doubted ?? batch.day;
+      x.why = [reason, refs.length ? `${refs.join(', ')} rel${refs.length === 1 ? 'ies' : 'y'} on it` : ''].filter(Boolean).join('; ') || undefined;
+      n.doubted++;
     }
   }
-  for (const n of batch.confirms) {
-    const x = live[n - 1];
+  for (const i of batch.confirms) {
+    const x = live[i - 1];
     if (x) bump(x);
   }
   for (const text of batch.notes) {
-    const same = f.learned.find((x) => squash(x.text) === squash(text));
+    const clean = text.replace(/\s+/g, ' ').trim();
+    const same = f.learned.find((x) => squash(x.text) === squash(clean));
     if (same) {
       bump(same); // a dropped fact seen again stays dropped: the old session can't outvote the newer one
       continue;
     }
-    const x: Fact = { text: text.replace(/\s+/g, ' ').trim(), state: confirmAfter <= 1 ? 'confirmed' : 'pending', seen: 1, last: batch.day };
+    const x: Fact = { text: clean, state: confirmAfter <= 1 ? 'confirmed' : 'pending', seen: 1, last: batch.day };
     f.learned.push(x);
     touched.add(x);
-    added++;
+    n.added++;
   }
-  if (added || confirmed || dropped || touched.size) writeFacts(ctx, project, f, confirmAfter);
-  return { added, confirmed, dropped };
+  if (touched.size) writeFacts(ctx, project, f, confirmAfter);
+  return n;
 }
 
-/** What a session in `project` starts with: confirmed learned facts and counted ones. */
-export function factsForSession(ctx: Ctx, project: string): string[] {
+/** What a session in `project` starts with: confirmed learned facts, counted ones, then facts in doubt, marked. */
+export function factsForSession(ctx: Ctx, project: string, confirmAfter = 3): string[] {
   const f = readFacts(ctx, project);
-  return [...f.learned.filter((x) => x.state === 'confirmed').map((x) => `- ${x.text}`), ...f.counted.map((c) => `- ${c}`)];
+  return [
+    ...f.learned.filter((x) => x.state === 'confirmed').map((x) => `- ${x.text}${x.was ? ` (changed ${x.last}; was: ${x.was})` : ''}`),
+    ...f.counted.map((c) => `- ${c}`),
+    ...f.learned.filter((x) => x.state === 'doubted' && x.seen >= confirmAfter).map((x) => `- In doubt since ${x.doubted ?? x.last}${x.why ? ` (${x.why})` : ''}, check before relying on it: ${x.text}`),
+  ];
 }
 
 export function listFacts(ctx: Ctx): Array<{ project: string; facts: ProjectFacts }> {

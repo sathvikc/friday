@@ -249,7 +249,7 @@ export interface Known {
   notes: string[];
   open: string[];
   /** Learned facts for the project, numbered from 1 in the prompt; `confirms`/`contradicts` refer to these. */
-  facts?: Array<{ text: string; confirmed: boolean }>;
+  facts?: Array<{ text: string; confirmed: boolean; doubted?: boolean }>;
   dropped?: string[];
 }
 
@@ -266,8 +266,8 @@ function knownFor(ctx: Ctx, project: string | undefined): Known {
     if (notes.length >= 40) break;
   }
   const open = openItems(ctx, project).map((i) => i.text);
-  const facts = liveFacts(ctx, project).map((f) => ({ text: f.text, confirmed: f.state === 'confirmed' }));
-  const dropped = readFacts(ctx, project).learned.filter((f) => f.state === 'dropped').slice(-10).map((f) => f.text);
+  const facts = liveFacts(ctx, project).map((f) => ({ text: f.text, confirmed: f.state === 'confirmed', doubted: f.state === 'doubted' }));
+  const dropped = readFacts(ctx, project).learned.filter((f) => f.state === 'dropped').slice(-10).map((f) => (f.why ? `${f.text} (${f.why})` : f.text));
   return { notes, open, facts, dropped };
 }
 
@@ -287,7 +287,7 @@ Answer with JSON only, no prose and no code fence:
 
 - notes: decisions, facts about systems, fixes and their causes, things learned. One specific line each (names, numbers, paths), written as a dated fact, not an order${many ? ', as {"session": <number>, "text": "..."}' : ''}. At most ${many ? 4 + 2 * sessions.length : 6}.
 - confirms: numbers of "Learned so far" facts that ${many ? 'these conversations show' : 'this conversation shows'} again (the same command, path, cause or decision still holds). A note that repeats a learned fact goes here, not under notes.
-- contradicts: numbers of "Learned so far" facts that ${many ? 'these conversations show' : 'this conversation shows'} are no longer true (a command changed, a decision was reversed). Only when ${many ? 'they show' : 'it shows'} it plainly.
+- contradicts: "Learned so far" facts that ${many ? 'these conversations show' : 'this conversation shows'} are no longer true (a command changed, a decision was reversed), as {"n": <number>, "now": "<the fact as it holds now>", "impact": "none" | "minor" | "major", "why": "<what changed, a few words>"}. Each fact was learned for a reason, so fix it when you can: give "now" whenever ${many ? 'they show' : 'it shows'} what holds instead, and don't repeat it under notes. Without "now", "impact" is what removing the fact would affect: "none" or "minor" when nothing still depends on it, "major" when work, a command or a decision would go wrong without it. Only when ${many ? 'they show' : 'it shows'} it plainly.
 - open: work left unfinished or promised for later, as a short task. Only what is still open at the end. At most 3.
 - closed: tasks from "Open tasks" below that ${many ? 'these conversations' : 'this conversation'} finished, copied exactly.
 - conventions: how this repo wants work done, when the conversation shows it (commit message style, branch names, PR template, test or release steps). At most 2.
@@ -303,7 +303,7 @@ Known:
 ${known.notes.map((n) => `- ${n}`).join('\n') || '(nothing yet)'}
 
 Learned so far:
-${facts.map((f, i) => `${i + 1}. ${f.text}`).join('\n') || '(nothing yet)'}
+${facts.map((f, i) => `${i + 1}. ${f.text}${f.doubted ? ' (in doubt: a session said it changed)' : ''}`).join('\n') || '(nothing yet)'}
 ${known.dropped?.length ? `\nNo longer true (don't learn again):\n${known.dropped.map((d) => `- ${d}`).join('\n')}\n` : ''}
 Open tasks:
 ${known.open.map((n) => `- ${n}`).join('\n') || '(none)'}
@@ -317,7 +317,7 @@ export interface Distilled {
   notes: Array<{ session: number; text: string }>;
   /** 1-based numbers into the "Learned so far" facts the prompt showed. */
   confirms?: number[];
-  contradicts?: number[];
+  contradicts?: Array<{ n: number; now?: string; impact?: 'none' | 'minor' | 'major'; why?: string }>;
   open: string[];
   closed: string[];
   conventions: string[];
@@ -360,7 +360,15 @@ export function parseDistilled(answer: string): Distilled {
     .filter((x) => ['skill', 'tool', 'agent'].includes(x.kind) && /^[a-z0-9][a-z0-9-]{0,60}$/.test(x.name) && x.why.length >= 10)
     .slice(0, 1);
   const nums = (k: string) => [...new Set((Array.isArray(raw[k]) ? (raw[k] as unknown[]) : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
-  return { notes, confirms: nums('confirms'), contradicts: nums('contradicts'), open: list('open', 3), closed: list('closed', 10), conventions: list('conventions', 2), user: claims('user'), rules: claims('rules'), ideas };
+  const seenN = new Set<number>();
+  const clip = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const contradicts = (Array.isArray(raw.contradicts) ? (raw.contradicts as unknown[]) : [])
+    .map((c) => (c && typeof c === 'object' ? (c as Record<string, unknown>) : { n: c }))
+    .map((c) => ({ n: Number(c.n), now: clip(c.now, 300), impact: ['none', 'minor', 'major'].includes(String(c.impact)) ? (String(c.impact) as 'none' | 'minor' | 'major') : undefined, why: clip(c.why, 200) }))
+    .filter((c) => Number.isInteger(c.n) && c.n > 0 && !seenN.has(c.n) && !!seenN.add(c.n))
+    .map((c) => ({ n: c.n, ...(c.now ? { now: c.now } : {}), ...(c.impact ? { impact: c.impact } : {}), ...(c.why ? { why: c.why } : {}) }))
+    .slice(0, 20);
+  return { notes, confirms: nums('confirms'), contradicts, open: list('open', 3), closed: list('closed', 10), conventions: list('conventions', 2), user: claims('user'), rules: claims('rules'), ideas };
 }
 
 /**

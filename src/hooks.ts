@@ -344,7 +344,7 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
   const out: string[] = [];
   let used = 0;
   // What the background job learned counts only once sessions agree on it (facts.ts); counted repeats too.
-  for (const f of factsForSession(ctx, project)) {
+  for (const f of factsForSession(ctx, project, cfg.facts.confirmAfter)) {
     if (used + f.length + 1 > cfg.context.maxChars) return out;
     out.push(f);
     used += f.length + 1;
