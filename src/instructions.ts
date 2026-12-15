@@ -6,7 +6,7 @@ import type { Config } from './config.js';
 import { exists, findBin, listDir, readText } from './fsx.js';
 import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
-import { BASE_TEMPLATE } from './templates.js';
+import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { wrapBlock } from './block.js';
 
@@ -25,7 +25,19 @@ export function homeLabel(ctx: Ctx): string {
 
 /** Render the instructions one tool receives: base template + memory + that tool's overlay. */
 export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec): string {
-  const tpl = readText(path.join(ctx.fridayHome, 'instructions', 'base.md')) ?? BASE_TEMPLATE;
+  const custom = readText(path.join(ctx.fridayHome, 'instructions', 'base.md'));
+  const data = templateData(ctx, cfg, adapter);
+  // Tools in `lean.harnesses` get the core alone; the rest get the longer guidance in the same file.
+  const detail = isLean(cfg, adapter) ? '' : renderTemplate(DETAIL_TEMPLATE, data).trim();
+  return renderTemplate(custom ?? BASE_TEMPLATE, { ...data, detail });
+}
+
+/** True when this tool gets only the core instructions (`lean.harnesses`). */
+export function isLean(cfg: Config, adapter: AdapterSpec): boolean {
+  return cfg.lean.harnesses.includes(adapter.id);
+}
+
+function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
   const overlayFile = cleanForPrompt(readText(path.join(ctx.fridayHome, 'instructions', 'harness', `${adapter.id}.md`)) ?? '');
   const overlay = [adapter.overlay?.trim(), overlayFile].filter(Boolean).join('\n\n');
   const data = {
@@ -47,7 +59,7 @@ export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec):
   };
   // Render overlay first so it can use the same variables.
   data.overlay = overlay ? renderTemplate(overlay, data).trim() : '';
-  return renderTemplate(tpl, data);
+  return data;
 }
 
 /** For tools that resolve imports themselves: one import line per memory file that exists. */

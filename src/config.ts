@@ -43,6 +43,8 @@ export interface Config {
   scrub: boolean;
   /** Characters of project notes the start hook adds to a session. */
   context: { maxChars: number };
+  /** Tools (ids) whose instruction file holds only the core; the others also get the longer guidance. */
+  lean: { harnesses: string[] };
   /** The background job that distills finished sessions into memory (see job.ts). */
   job: {
     enabled: boolean;
@@ -137,6 +139,7 @@ export const DEFAULT_CONFIG: Config = {
   capture: 'full',
   scrub: false,
   context: { maxChars: 1500 },
+  lean: { harnesses: ['claude', 'codex'] },
   job: {
     enabled: true,
     runners: [],
@@ -174,6 +177,7 @@ export function loadConfig(ctx: Ctx): Config {
     recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
     backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
+    lean: { ...DEFAULT_CONFIG.lean, ...(parsed.lean ?? {}) },
     job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     activity: { ...DEFAULT_CONFIG.activity, ...(parsed.activity ?? {}) },
     curator: { ...DEFAULT_CONFIG.curator, ...(parsed.curator ?? {}) },

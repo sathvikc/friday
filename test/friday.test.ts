@@ -18,7 +18,7 @@ import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, jobRunners, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
 import { parseCatalog } from '../src/models.js';
-import { renderInstructions } from '../src/instructions.js';
+import { isLean, renderInstructions } from '../src/instructions.js';
 import { scrubSecrets } from '../src/scrub.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 
@@ -1667,7 +1667,7 @@ test('routing guide: every tool is told which kind of fact goes to which file', 
   for (const a of builtinAdapters) {
     const text = renderInstructions(ctx, cfg, a);
     assert.ok(text.includes('Where each kind of thing goes'), a.id);
-    assert.ok(/Identity, Soul\): written by the user only\. Never change them/.test(text), a.id);
+    assert.ok(text.includes("Identity and Soul are the user's to write; never change them."), a.id);
     assert.ok(text.includes('`teach --as user`') && text.includes('`teach --as rule`') && text.includes('`teach --as memory`'), a.id);
   }
   const teachTool = TOOLS.find((t) => t.name === 'teach')!;
@@ -2402,4 +2402,24 @@ test('distill: ideas from repeated work become suggestions; learned notes from t
   const context = JSON.parse(runHook(ctx, loadConfig(ctx), 'start', 'claude', { session_id: 'n1', cwd: repo })).hookSpecificOutput.additionalContext as string;
   assert.match(context, /- 2026-12-06 10:00 \[codex · ledger\] pool size raised to 80 after timeouts #distilled/);
   assert.doesNotMatch(context, /written on purpose|other project/);
+});
+
+test('lean harnesses: Claude Code and Codex get the core; Devin and Copilot the core and the longer guidance; the user picks', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'codex', '--no-mcp');
+  const cfg = loadConfig(ctx);
+  assert.deepEqual(cfg.lean.harnesses, ['claude', 'codex']);
+  const claudeFile = read('.claude/rules/friday.md')!;
+  assert.ok(claudeFile.includes('## Using memory') && claudeFile.includes('Where each kind of thing goes') && !claudeFile.includes('## More on memory'), 'Claude: the core, routing list included');
+  assert.ok(!read('.codex/AGENTS.md')!.includes('## More on memory'), 'Codex: the core only');
+  for (const a of builtinAdapters) assert.equal(renderInstructions(ctx, cfg, a).includes('## More on memory'), !isLean(cfg, a), a.id);
+  assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 'l1', cwd: home, model: 'claude-sonnet-4-6' }), '', 'nothing moves to session start');
+
+  // The user decides which tools are lean.
+  fs.writeFileSync(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), lean: { harnesses: ['copilot'] } }));
+  const mine = loadConfig(ctx);
+  const byId = (id: string) => builtinAdapters.find((a) => a.id === id)!;
+  assert.ok(renderInstructions(ctx, mine, byId('claude')).includes('## More on memory'));
+  assert.ok(!renderInstructions(ctx, mine, byId('copilot')).includes('## More on memory'));
 });

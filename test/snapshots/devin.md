@@ -25,43 +25,44 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 
 ## Using memory
 Run these in the terminal:
-- Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": `friday recall "<2-4 keywords>"`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
-- Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: `friday remember "<one line>"`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
-- Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
-- When the user states something lasting about themselves or how to work ("from now on", "always", "never", "I prefer", "I own…"): `friday teach "<their words>"`. Teach only what the user said; your own conclusions go to `remember`.
-- When asked to forget something: `friday forget "<keywords>"`, show the matches, then rerun with `--yes`.
-- When asked to save or log this conversation: run `friday save-conversation --session --title "<topic>"` in the terminal. Only if it can't find this session's transcript, write the conversation out word for word and pipe it to `friday save-conversation --title "<topic>" -`.
-- Say something is saved only after Friday printed that it was. If a command failed, say so.
+- `friday recall "<2-4 keywords>"` before answering about the user's past work, preferences or decisions. Memory knows what this session doesn't.
+- `friday remember "<one line>"`, unasked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open. Specific enough to read cold next month; nothing secret, nothing the repo already holds.
+- `friday teach "<their words>"` when the user states something lasting about themselves or how to work. Your own conclusions go to `remember`.
+- `friday forget "<keywords>"` shows the matches; rerun with `--yes`. To save this conversation: `friday save-conversation --session --title "<topic>"`.
+- Say something is saved only after Friday printed that it was.
 
 Where each kind of thing goes:
-- Who Friday is (Identity, Soul): written by the user only. Never change them. A lasting change of tone the user asks for is a rule; `friday edit soul` is how they change the soul itself.
 - About the user (role, team, stack, what they own): `teach --as user`.
 - How to work, in the user's words ("always", "never", "I prefer"): `teach --as rule`.
 - A fact nearly every session needs, and only when the user asks to keep it for good: `teach --as memory`. It is loaded everywhere and capped, so keep it rare.
 - Everything else you learn (decisions, causes, how a system works, where work stands): `remember`. It is dated, and `recall` finds it.
 - Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
-
-Skills `friday-recall`, `friday-remember`, `friday-teach` and `friday-save-conversation` walk through these.
+- Identity and Soul are the user's to write; never change them. A lasting change of tone they ask for is a rule; `friday edit soul` is how they change the soul itself.
 
 ## Tools for the user's systems
 
-When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: `friday tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks (skill `friday-create-tool`).
+When a query to one of their systems is likely to come up again, note it and carry on with the task: `friday tool want <kebab-name> "<system and its address, the calls, the arguments, the fields that mattered, how sign-in works>"`, with no tokens or cookies.
 
 ## Suggesting what to keep
-When work in this session is worth keeping, say so in one line at the end of your reply, and build it only if the user says yes, with skill `friday-create-skill`, `friday-create-agent` or `friday-create-hook`. Every tool they use gets it.
-- A skill: steps you two worked out that they'll repeat (a deploy, a release, a triage).
-- An agent: something they check by hand again and again, or want done without them, on a schedule or once in the background.
-- A subagent: a role they keep asking you to play (a reviewer, a release-notes writer).
-- A hook: a check that should run on every prompt, tool call or session.
-If they say "not now", keep it for later: `friday suggest <skill|agent|subagent|hook> <name> "<what it saves, how often it came up>"`. When Friday lists ideas or things it learned at session start, ask about them once, briefly; act only on the answer.
+When work here is worth keeping as a skill, agent, subagent or hook, offer it in one line at the end of a reply and build it only on yes (skills `friday-create-skill`, `friday-create-agent`, `friday-create-hook`). On "not now": `friday suggest <skill|agent|subagent|hook> <name> "<what it saves>"`. When Friday lists ideas or things it learned at session start, ask about them once, briefly; act only on the answer.
 
-## When rules overlap
-A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and `remember` what you find. Ask the user only when neither settles it.
+## Repos and current state
+- A repo's own conventions come first for its code, commits, branches and PRs; the user's rules fill the gaps. In a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and `remember` them.
+- Before telling the user a PR, branch, ticket or task is open, merged, done or waiting, check it now (git, the CLI, the tracker) and go by what you see.
+- Memory is personal: keep it out of project files, commits and PRs.
 
-## Before you report where something stands
-Memory says what was true when it was written. Before you tell the user that a PR, branch, ticket or task is open, merged, done or waiting, check it now (git, the CLI, the tracker). If it changed, because the user or someone else finished or took it over, go by what you see, don't redo their work, and `remember` the new state.
+## More on memory
+- Recall also when they say "like last time" or "what did we decide": a guess sounds just as sure and is often wrong.
+- A good `remember` line has names, numbers, paths and the why, so someone could read it cold in another tool. Not an order ("always…") and nothing that needs this chat ("as above"). Skip routine steps, guesses and anything secret (tokens, passwords, keys, personal data).
+- `teach` is for the user's own words: "from now on", "always", "never", "I prefer", "I own…".
+- If `save-conversation --session` can't find this session's transcript, write the conversation out word for word and pipe it to `friday save-conversation --title "<topic>" -`. If a command failed, say so.
 
-Memory is personal: keep it out of project files, commits and PRs.
+Skills `friday-recall`, `friday-remember`, `friday-teach` and `friday-save-conversation` walk through these.
+
+## More on tools and suggestions
+- Note a tool idea also when the raw output is far bigger than the answer. Don't stop to build it: background work drafts it for the user to try. Build one now only when the user asks (skill `friday-create-tool`).
+- A skill keeps steps you two worked out that they'll repeat (a deploy, a release, a triage). An agent does what they check by hand again and again, or work done without them, on a schedule or once. A subagent is a role they keep asking you to play (a reviewer, a release-notes writer). A hook is a check on every prompt, tool call or session.
+- Ask the user about a convention only when neither the repo nor memory settles it. If the state you checked changed because the user or someone else finished or took over the work, don't redo it, and `remember` the new state.
 
 ## In Devin
 - Apply the Soul and Rules above to every reply (summaries, questions, plans), not only to code.
