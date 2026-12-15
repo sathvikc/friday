@@ -24,6 +24,7 @@ Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a
 | `inbox/tools.md` | Tool ideas agents noted mid-task, one line each, with a status (proposed, drafted, approved, blocked, rejected) | `friday tool want` (agents, unasked), the background job, `approve`/`reject` | `friday tool queue`; a ready draft is announced in the digest |
 | `sessions/`, `conversations/` | Every tool's sessions as plain conversation; conversations an agent saved | Hooks, `friday archive`, `friday save-conversation` | Through `recall` |
 | `imports/<tool>/` | Copies of what each tool already knew | `friday import` | Through `recall` |
+| `.env` | Tokens and session cookies for tools and Jira, `NAME=value` per line. Read on every run, so edits need no restart. Git-ignored | You | Never shown to agents; a tool's script gets its one value as `FRIDAY_SECRET` |
 | `instructions/` | Your own additions per tool and per model, or the whole template | You | Rendered into each tool, or added at session start for a model |
 
 ## Deciding where something goes

@@ -1636,7 +1636,7 @@ test('activity: GitHub and Jira results become items; Jira requests differ for C
 
   const { ctx } = sandbox({ MY_JIRA: ' secret \n' });
   assert.equal(jiraToken(ctx, { url: 'u', tokenEnv: 'MY_JIRA' }), 'secret');
-  assert.throws(() => jiraToken(ctx, { url: 'u' }), /JIRA_API_TOKEN or jira.tokenCommand/);
+  assert.throws(() => jiraToken(ctx, { url: 'u' }), /add JIRA_API_TOKEN to ~\/\.friday\/\.env, or set jira\.tokenCommand/);
 
   const items = parseItems('flags', '{"key":"checkout-v2","title":"Flag checkout-v2 at 50%","state":"on"}\nnoise\n{"title":"no key"}');
   assert.deepEqual(items.map((i) => [i.key, i.state]), [['flags:checkout-v2', 'on']]);
@@ -1838,7 +1838,7 @@ test('front matter: comments need a space before #, so a # inside a value stays'
 });
 
 test('tools: run with the secret from env or a command, output capped, sign-in expiry explained, secrets in files refused', async () => {
-  const { ctx, home, lines } = sandbox({ GL_TOKEN: 'abc123' });
+  const { ctx, home, lines, read } = sandbox({ GL_TOKEN: 'abc123' });
   await cli(ctx, 'init');
   makeTool(home, 'gl-mrs', 'system: GitLab\nauth: token\nsecretEnv: GL_TOKEN\n');
   const t = getTool(ctx, 'gl-mrs');
@@ -1858,7 +1858,21 @@ test('tools: run with the secret from env or a command, output capped, sign-in e
 
   // Missing secret: says which variable.
   makeTool(home, 'rally', 'auth: token\nsecretEnv: RALLY_TOKEN\n');
-  assert.throws(() => runTool(ctx, getTool(ctx, 'rally'), []), /needs RALLY_TOKEN set/);
+  assert.throws(() => runTool(ctx, getTool(ctx, 'rally'), []), /needs RALLY_TOKEN .*add it to ~\/\.friday\/\.env, no restart needed/);
+
+  // ~/.friday/.env is read on every run: adding or changing a value needs no restart, and it beats the environment.
+  const envFile = path.join(home, '.friday/.env');
+  assert.ok(fs.readFileSync(envFile, 'utf8').startsWith('# Secrets for Friday'), 'init creates it');
+  fs.appendFileSync(envFile, 'export RALLY_TOKEN="r-1234"\n');
+  assert.equal(JSON.parse(runTool(ctx, getTool(ctx, 'rally'), []).output).secret, 6);
+  fs.appendFileSync(envFile, "RALLY_TOKEN='r-123456789' # rotated\nGL_TOKEN=from-the-file\n");
+  assert.equal(JSON.parse(runTool(ctx, getTool(ctx, 'rally'), []).output).secret, 11, 'the last line for a name wins');
+  assert.equal(JSON.parse(runTool(ctx, t, []).output).secret, 'from-the-file'.length, 'the file beats the process environment');
+  assert.ok(read('.friday/.gitignore')!.split('\n').includes('.env'));
+  fs.writeFileSync(path.join(home, '.friday/.gitignore'), 'backups/\n');
+  await cli(ctx, 'init');
+  assert.equal(read('.friday/.gitignore'), '.env\nbackups/\n', 'an older home gets the ignore line from init');
+  fs.writeFileSync(envFile, '');
 
   // Output over max is cut, and the CLI says how much.
   makeTool(home, 'chatty', 'max: 50\n', "console.log('x'.repeat(500));\n");
@@ -1870,7 +1884,7 @@ test('tools: run with the secret from env or a command, output capped, sign-in e
 
   // Exit 3: the cookie expired, said in words the user can act on.
   makeTool(home, 'expired', 'system: Argo CD\nauth: cookie\nsecretEnv: GL_TOKEN\n', 'process.exit(3);\n');
-  assert.match(runTool(ctx, getTool(ctx, 'expired'), []).error!, /Argo CD didn't accept the session cookie \(sign in again in the browser, then refresh it in GL_TOKEN\)/);
+  assert.match(runTool(ctx, getTool(ctx, 'expired'), []).error!, /Argo CD didn't accept the session cookie \(sign in again in the browser, then refresh it in GL_TOKEN in ~\/\.friday\/\.env\)/);
 
   // A crash reads as its message, not Node's stack and banner.
   assert.equal(errorLines('gh: Not Found (HTTP 404)\nnode:internal/errors:983\n  const err = new Error(message);\n              ^\n\nError: Command failed: gh api x\n    at genericNodeError (node:internal/errors:983:15)\n}\n\nNode.js v22.23.5\n'), 'gh: Not Found (HTTP 404)\nError: Command failed: gh api x');

@@ -6,6 +6,7 @@ import { getTool, runTool } from './tools.js';
 import { findBin, listDir, readText, writeText } from './fsx.js';
 import { dayKey, timeKey } from './memory.js';
 import { gitCommit } from './git.js';
+import { envValue } from './envfile.js';
 
 /**
  * The activity log (R21): what happened in the user's GitHub and Jira, kept without a model.
@@ -217,8 +218,8 @@ export function jiraItem(base: string, issue: JiraIssue): Item | null {
 
 /** The token, from an environment variable or a command (a keychain lookup); never from friday.json. */
 export function jiraToken(ctx: Ctx, j: JiraConfig): string {
-  const env = ctx.env[j.tokenEnv ?? 'JIRA_API_TOKEN'];
-  if (env) return env.trim();
+  const env = envValue(ctx, j.tokenEnv ?? 'JIRA_API_TOKEN');
+  if (env) return env;
   if (j.tokenCommand?.length) {
     const bin = path.isAbsolute(j.tokenCommand[0]!) ? j.tokenCommand[0]! : findBin(j.tokenCommand[0]!, ctx);
     if (!bin) throw new FridayError(`${j.tokenCommand[0]} (jira.tokenCommand) is not on PATH`);
@@ -226,7 +227,7 @@ export function jiraToken(ctx: Ctx, j: JiraConfig): string {
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
     throw new FridayError('jira.tokenCommand printed no token');
   }
-  throw new FridayError(`no Jira token: set ${j.tokenEnv ?? 'JIRA_API_TOKEN'} or jira.tokenCommand`);
+  throw new FridayError(`no Jira token: add ${j.tokenEnv ?? 'JIRA_API_TOKEN'} to ~/.friday/.env, or set jira.tokenCommand`);
 }
 
 /** The request for the user's tickets: Cloud's /rest/api/3/search/jql (Basic), Server/DC's /rest/api/2/search (Bearer). */

@@ -142,4 +142,4 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 | 9.10 | Approve | `friday tool run <name> <args>`, then `friday tool approve <name>` | The tool appears in `friday render claude` under "Tools for the user's systems"; drafts never do | |
 | 9.11 | Reject | `friday tool reject <name>` on another draft, then note the same idea again from an agent | The folder is gone; the agent is told it was turned down | |
 | 9.12 | Tool as a source | Add `{"id": "gitlab", "tool": "<name>"}` to `activity.sources`, with the tool printing `key`, `title`, `state`, `kind: "pr"`, `roles: ["author"]`, `created`, `updated` | `friday activity poll` logs your MRs; `stale-prs` raises one left idle | |
-
+| 9.13 | Secret at runtime | With the job scheduled and an agent session open, put a fresh cookie in `~/.friday/.env` (`ARGO_COOKIE=...`), then run the tool from the agent and wait for the next `job run` | Both use the new value with nothing restarted; `git -C ~/.friday status` doesn't list `.env` | |

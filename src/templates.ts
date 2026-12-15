@@ -100,7 +100,7 @@ export const HOME_FILES: Record<string, string> = {
      instructions until you try it (\`friday tool run <name>\`) and keep it (\`friday tool approve <name>\`).
      Ask any agent to make or fix one: skill friday-make-tool.
 
-     Secrets never go in these files: TOOL.md says where they are (secretEnv: VAR, or secretCommand: a keychain
+     Secrets never go in these files: TOOL.md names them (secretEnv: VAR, set in ~/.friday/.env, or secretCommand: a keychain
      lookup) and Friday passes them to the script as FRIDAY_SECRET. A tool that looks like it holds one won't run.
      Tools that feed the activity log print JSON lines: key, title, state, kind, ref, phase, url, created,
      updated, closed, roles (see skill friday-make-tool). -->
@@ -161,7 +161,8 @@ End with: "Reply proceed, open a PR, or ask for approval."
      Same shape as the built-ins: see \`friday adapters --json\`. -->
 `,
 
-  '.gitignore': `backups/
+  '.gitignore': `.env
+backups/
 .cache/
 .pending-sync
 *.friday-tmp-*
@@ -322,8 +323,8 @@ If you're in the middle of other work, don't build it now: \`{{cmd}} tool want <
 2. **Pick how it signs in**, in this order:
    - The system's official API with a token the user creates. Ask for the narrowest one: read-only scopes, one project, an expiry.
    - A CLI the user is already signed in to (\`gh\`, \`glab\`, \`az\`, \`kubectl\`, \`argocd\`): \`auth: cli\`, no secret.
-   - Only for an internal app with no token access, and only when the user says their company allows it: the session cookie from their browser, sent to the same JSON API the web app calls (find the request in the browser's Network panel). Never parse HTML, and never read the browser's cookie files yourself; the user copies the cookie into an environment variable or their keychain.
-3. **Keep secrets out of the folder.** \`~/.friday\` is a git repo. Name where the secret lives in TOOL.md, \`secretEnv: GITLAB_TOKEN\` or \`secretCommand: ["security", "find-generic-password", "-s", "gitlab", "-w"]\`; Friday passes it to the script as \`FRIDAY_SECRET\`. Friday refuses to run a tool whose files look like they hold one.
+   - Only for an internal app with no token access, and only when the user says their company allows it: the session cookie from their browser, sent to the same JSON API the web app calls (find the request in the browser's Network panel). Never parse HTML, and never read the browser's cookie files yourself; the user pastes the cookie into \`~/.friday/.env\`.
+3. **Keep secrets out of the folder.** \`~/.friday\` is a git repo. Name the secret in TOOL.md (\`secretEnv: GITLAB_TOKEN\`) and ask the user to put \`GITLAB_TOKEN=...\` in \`~/.friday/.env\`, which is read on every run, so a new or refreshed value works without restarting anything (a process environment variable works too; \`secretCommand\` can read a keychain instead). Friday passes it to the script as \`FRIDAY_SECRET\`. Friday refuses to run a tool whose files look like they hold one.
 4. **Explore once.** \`{{cmd}} tool new <name> --system "<system>" --auth <token|cookie|cli|none> --description "<what it prints; args>"\` makes TOOL.md and a script to fill in. Make the few calls the question needs, look at what comes back, and decide which fields answer it.
 5. **Print only that.** One compact JSON object per line, or short text lines. Drop what the question doesn't need: bot comments, resolved or outdated threads, avatars, links to links. Example for "what's left to address on this PR": one line per unresolved review thread with \`author\`, \`bot\` (true for Copilot and other apps), \`path\`, \`line\` and the comment text, newest last.
 6. **Read only.** GET requests and read commands. A tool that changes something (posts, approves, merges, deploys) gets \`writes: true\`; it never runs in the background, and you run it only when the user asks, each time.

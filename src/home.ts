@@ -4,6 +4,7 @@ import type { Ctx } from './context.js';
 import { DEFAULT_CONFIG, configPath, saveConfig } from './config.js';
 import { ensureDir, exists, writeText } from './fsx.js';
 import { gitCommit, gitInit } from './git.js';
+import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';
 
 export interface InitResult {
@@ -41,6 +42,7 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
   for (const [name, body] of Object.entries(SKILLS)) put(`skills/${name}/SKILL.md`, body);
   for (const dir of ['journal', 'backups', 'instructions/harness']) ensureDir(ctx, path.join(ctx.fridayHome, dir));
   protectHome(ctx);
+  if (ensureEnvFile(ctx)) created.push('.env');
   if (!exists(configPath(ctx))) {
     saveConfig(ctx, DEFAULT_CONFIG);
     created.push('friday.json');

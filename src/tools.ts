@@ -4,6 +4,7 @@ import { type Ctx, FridayError } from './context.js';
 import { exists, findBin, isDir, listDir, readText, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { scrubSecrets } from './scrub.js';
+import { envValue } from './envfile.js';
 
 /**
  * Tools: small scripts the user's agents write once and reuse, in `~/.friday/tools/<name>/`.
@@ -18,7 +19,7 @@ import { scrubSecrets } from './scrub.js';
  *   run           the command, run from the tool's folder: `node pr-threads.mjs`
  *   system        what it talks to (free text: "GitLab", "Argo CD")
  *   auth          token | cookie | cli | none
- *   secretEnv     an environment variable holding the token or cookie, or
+ *   secretEnv     the name of the token or cookie, set in ~/.friday/.env (read every run) or the environment, or
  *   secretCommand a command that prints it (a keychain lookup); either reaches the script as FRIDAY_SECRET
  *   writes        true if it changes anything; such tools never run in the background
  *   max           characters of output kept (default 6000)
@@ -117,9 +118,9 @@ export function secretsIn(t: Tool): string[] {
 
 function secretFor(ctx: Ctx, t: Tool): string | undefined {
   if (t.secretEnv) {
-    const v = ctx.env[t.secretEnv]?.trim();
+    const v = envValue(ctx, t.secretEnv);
     if (v) return v;
-    if (!t.secretCommand) throw new FridayError(`${t.name} needs ${t.secretEnv} set (its ${t.auth === 'cookie' ? 'session cookie' : 'token'}).`);
+    if (!t.secretCommand) throw new FridayError(`${t.name} needs ${t.secretEnv} (its ${t.auth === 'cookie' ? 'session cookie' : 'token'}): add it to ~/.friday/.env, no restart needed.`);
   }
   if (t.secretCommand?.length) {
     const bin = path.isAbsolute(t.secretCommand[0]!) ? t.secretCommand[0]! : findBin(t.secretCommand[0]!, ctx);
@@ -168,7 +169,7 @@ export function runTool(ctx: Ctx, t: Tool, args: string[], opts: { background?: 
   const res: ToolRun = { code, output: out.length > t.max ? out.slice(0, t.max) : out, cut: Math.max(0, out.length - t.max) };
   if (r.error) res.error = r.error.message;
   else if (code === EXIT_AUTH) {
-    res.error = `${t.system ?? t.name} didn't accept the ${t.auth === 'cookie' ? 'session cookie (sign in again in the browser, then refresh it' : 'token (refresh it'}${t.secretEnv ? ` in ${t.secretEnv}` : t.secretCommand ? ' where its secretCommand reads it' : ''}).`;
+    res.error = `${t.system ?? t.name} didn't accept the ${t.auth === 'cookie' ? 'session cookie (sign in again in the browser, then refresh it' : 'token (refresh it'}${t.secretEnv ? ` in ${t.secretEnv} in ~/.friday/.env` : t.secretCommand ? ' where its secretCommand reads it' : ''}).`;
   } else if (code !== 0) res.error = `exit ${code}${err ? `: ${err}` : ''}`;
   recordRun(ctx, t.name, res);
   return res;
