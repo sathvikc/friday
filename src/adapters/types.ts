@@ -2,6 +2,9 @@ import type { PathSpec } from '../context.js';
 
 export type HookEvent = 'start' | 'end' | 'compact';
 
+/** Events a user's own hook (`~/.friday/hooks/<name>/HOOK.md`) can run on, named the same in every tool. */
+export type UserHookEvent = 'start' | 'prompt' | 'pre-tool' | 'post-tool' | 'stop' | 'end' | 'compact';
+
 export interface Capabilities {
   /** Can register a Friday MCP server. */
   mcp: boolean;
@@ -113,7 +116,15 @@ export interface AdapterSpec {
     timeouts?: Partial<Record<HookEvent, number>>;
     /** Shown after install, e.g. a trust step the user has to take once. */
     notice?: string;
+    /** The tool's event name for each event a user's own hook can use; leave one out where the tool has none. */
+    names?: Partial<Record<UserHookEvent, string>>;
   };
+  /**
+   * Where the tool reads the user's own subagents (custom agents), so `~/.friday/agents/<name>.md` reaches
+   * every tool. `markdown`: front matter (`name` too when `nameField`) and the instructions as the body.
+   * `toml`: `name`, `description` and `developer_instructions` (Codex). `ext` is the file name's ending.
+   */
+  agents?: { dir: PathSpec; format: 'markdown' | 'toml'; ext: string; nameField?: boolean };
   capabilities: Capabilities;
   /**
    * What `friday import` copies from this tool: the user's own global instructions and the tool's

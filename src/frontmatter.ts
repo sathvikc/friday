@@ -3,7 +3,7 @@ export function parseFrontMatter(raw: string): { opts: Record<string, string>; b
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   const opts: Record<string, string> = {};
   for (const line of (m?.[1] ?? '').split('\n')) {
-    const kv = /^\s*([\w-]+)\s*:\s*(.*?)\s*(?:\s#.*)?$/.exec(line);
+    const kv = /^\s*([\w.-]+)\s*:\s*(.*?)\s*(?:\s#.*)?$/.exec(line);
     if (kv) opts[kv[1]!] = kv[2]!.replace(/^["']|["']$/g, '');
   }
   return { opts, body: (m ? m[2]! : raw).replace(/<!--[\s\S]*?-->/g, '').trim() };

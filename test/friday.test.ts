@@ -179,7 +179,7 @@ test('install → every tool gets instructions and skills; user files preserved 
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
-    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-create-agent', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-create-agent', 'friday-create-hook', 'friday-create-skill', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
   }
   assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
 
@@ -933,7 +933,7 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(init.result.serverInfo.name, 'friday');
   assert.equal(await call({ method: 'notifications/initialized' }), null);
   const list = (await call({ id: 2, method: 'tools/list' })) as any;
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'save_conversation', 'run_tool', 'want_tool']);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
 
   const saved = (await call({ id: 3, method: 'tools/call', params: { name: 'remember', arguments: { text: '--yes ledger pool is 50' } } })) as any;
   assert.equal(saved.result.isError, false);
@@ -2224,4 +2224,182 @@ test('agents: none ship; one with no check runs once in the background, or every
   const again = runPrograms(later, cfg, { runner });
   assert.deepEqual(again.map((r) => [r.name, r.ran]), [['standup-nudge', true], ['weekly-incidents', false]], 'once means once');
   assert.ok(describePrograms(ctx).some((l) => l.includes('weekly-incidents') && l.includes('once')));
+});
+
+test('subagents: one file in ~/.friday/agents reaches every tool in its own format, never over the user\'s own', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  put(
+    '.friday/agents/security-review.md',
+    '---\ndescription: Reviews a change for security problems. Use after edits to auth.\nclaude.tools: Read, Grep, Glob\ncopilot.tools: [read, search]\ncodex.model_reasoning_effort: high\n---\nRead the changed files and list risky code, worst first. Say """ never.\n',
+  );
+  put('.friday/agents/notes.md', '---\ndescription: Writes release notes from merged PRs.\nonly: claude\n---\nList user-facing changes.\n');
+  put('.friday/agents/broken.md', 'no description here');
+  put('.claude/agents/friday-notes.md', '---\nname: friday-notes\ndescription: mine\n---\nmine\n');
+  await cli(ctx, 'install', 'devin', 'copilot', 'codex', 'claude', '--no-mcp');
+
+  const claude = read('.claude/agents/friday-security-review.md')!;
+  assert.match(claude, /^---\nname: friday-security-review\ndescription: Reviews a change for security problems\. Use after edits to auth\.\ntools: Read, Grep, Glob\n---\nRead the changed files/);
+  assert.match(claude, /<!-- friday-managed: edit ~\/\.friday\/agents\/security-review\.md/);
+  assert.equal(read('.claude/agents/friday-notes.md'), '---\nname: friday-notes\ndescription: mine\n---\nmine\n', "the user's own agent is kept");
+  assert.ok(lines.some((l) => l.includes('skipped subagent "friday-notes"')));
+
+  const copilot = read('.copilot/agents/friday-security-review.agent.md')!;
+  assert.match(copilot, /^---\ndescription: .*\ntools: \[read, search\]\n---\n/);
+  assert.doesNotMatch(copilot, /^name:/m, 'Copilot names an agent by its file');
+  assert.equal(read('.copilot/agents/friday-notes.agent.md'), null, 'only: claude');
+
+  const codex = read('.codex/agents/friday-security-review.toml')!;
+  assert.match(codex, /^# friday-managed/);
+  assert.match(codex, /\nname = "friday-security-review"\n/);
+  assert.match(codex, /\nmodel_reasoning_effort = "high"\n/);
+  assert.match(codex, /\ndeveloper_instructions = """\nRead the changed files.*Say ""\\" never\.\n"""\n$/s);
+  assert.doesNotMatch(codex, /tools/, "another tool's fields stay out");
+
+  const devin = read('.config/devin/agents/friday-security-review.md')!;
+  assert.match(devin, /^---\ndescription: /);
+
+  lines.length = 0;
+  await cli(ctx, 'files');
+  assert.ok(lines.some((l) => l.includes('subagent') && l.includes('.codex/agents/friday-security-review.toml')), lines.join('\n'));
+
+  // The source goes, the copies go; the user's own stays.
+  fs.rmSync(path.join(home, '.friday/agents/security-review.md'));
+  await cli(ctx, 'sync');
+  assert.equal(read('.claude/agents/friday-security-review.md'), null);
+  assert.equal(read('.codex/agents/friday-security-review.toml'), null);
+  assert.ok(read('.claude/agents/friday-notes.md'));
+});
+
+test('subagents: Devin keeps them under %APPDATA% on Windows', async () => {
+  const { ctx, home } = sandbox();
+  const appdata = path.join(home, 'AppData', 'Roaming');
+  const wctx = { ...ctx, platform: 'win32' as NodeJS.Platform, env: { PATH: '', APPDATA: appdata } };
+  await cli(wctx, 'init');
+  fs.writeFileSync(path.join(home, '.friday/agents/reviewer.md'), '---\ndescription: Reviews diffs.\n---\nReview it.\n');
+  await cli(wctx, 'install', 'devin', 'copilot', '--no-mcp');
+  assert.ok(fs.existsSync(path.join(appdata, 'devin', 'agents', 'friday-reviewer.md')));
+  assert.ok(fs.existsSync(path.join(home, '.copilot', 'agents', 'friday-reviewer.agent.md')));
+});
+
+test('user hooks: one HOOK.md runs in every tool, under each tool\'s event and tool names', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), text);
+  };
+  put(
+    '.friday/hooks/no-force-push/HOOK.md',
+    '---\non: pre-tool\nmatch: Bash\ncopilot.match: bash|powershell\ndevin.match: exec\nrun: node ./check.mjs\ntimeout: 5\n---\nBlocks git push --force.\n',
+  );
+  put(
+    '.friday/hooks/no-force-push/check.mjs',
+    "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const e=JSON.parse(s);const cmd=JSON.stringify(e.tool_input??e.toolArgs??'');if(/--force/.test(cmd)){console.error('no force push from '+process.env.FRIDAY_TOOL);process.exit(2)}console.log('ok '+process.env.FRIDAY_TOOL+' '+process.env.FRIDAY_HOOK_EVENT)})",
+  );
+  put('.friday/hooks/compact-note/HOOK.md', '---\non: compact\nrun: node ./x.mjs\n---\n');
+  put('.friday/hooks/off/HOOK.md', '---\non: stop\nrun: node ./x.mjs\nenabled: false\n---\n');
+  await cli(ctx, 'install', 'devin', 'copilot', 'codex', 'claude', '--no-mcp');
+
+  const claude = JSON.parse(read('.claude/settings.json')!);
+  assert.equal(claude.hooks.PreToolUse[0].matcher, 'Bash');
+  assert.match(claude.hooks.PreToolUse[0].hooks[0].command, /hook run no-force-push --tool claude$/);
+  assert.equal(claude.hooks.PreToolUse[0].hooks[0].timeout, 5);
+  assert.equal(claude.hooks.PreCompact.length, 2, "Friday's capture and the user's compact hook");
+  assert.ok(!claude.hooks.Stop, 'a hook with enabled: false is left out');
+
+  const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
+  assert.equal(copilot.hooks.preToolUse[0].matcher, 'bash|powershell');
+  assert.match(copilot.hooks.preToolUse[0].bash, /hook run no-force-push --tool copilot$/);
+
+  const devin = JSON.parse(read('.config/devin/config.json')!);
+  assert.equal(devin.hooks.PreToolUse[0].matcher, 'exec');
+  assert.ok(!devin.hooks.PreCompact, 'Devin has no pre-compaction event');
+  assert.equal(JSON.parse(read('.codex/hooks.json')!).hooks.PreToolUse[0].matcher, 'Bash');
+
+  // The script gets the event and FRIDAY_TOOL, and its output and exit code pass through.
+  const { runUserHook } = await import('../src/hooks.js');
+  const live = { ...ctx, env: { ...ctx.env, PATH: process.env.PATH ?? '' } };
+  assert.deepEqual(runUserHook(live, 'no-force-push', 'claude', JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })), { code: 0, stdout: 'ok claude pre-tool\n', stderr: '' });
+  const blocked = runUserHook(live, 'no-force-push', 'copilot', JSON.stringify({ toolName: 'bash', toolArgs: { command: 'git push --force' } }));
+  assert.equal(blocked.code, 2);
+  assert.match(blocked.stderr, /no force push from copilot/);
+  // Devin also runs Claude Code's hooks: that copy stands down, Devin's own runs.
+  assert.equal(runUserHook({ ...live, env: { ...live.env, DEVIN_PROJECT_DIR: home } }, 'no-force-push', 'claude', '{}').stdout, '');
+  assert.equal(runUserHook(live, 'off', 'claude', '{}').code, 0);
+  assert.equal(runUserHook(live, 'missing', 'claude', '{}').code, 0);
+
+  // Removing the hook takes it out of every tool and leaves Friday's own.
+  fs.rmSync(path.join(home, '.friday/hooks/no-force-push'), { recursive: true });
+  fs.rmSync(path.join(home, '.friday/hooks/compact-note'), { recursive: true });
+  await cli(ctx, 'sync');
+  const after = JSON.parse(read('.claude/settings.json')!);
+  assert.ok(!after.hooks.PreToolUse);
+  assert.equal(after.hooks.PreCompact.length, 1);
+  assert.ok(!JSON.parse(read('.copilot/hooks/friday.json')!).hooks.preToolUse);
+});
+
+test('ideas: kept for the user, asked about at session start once a day, built or declined for good', async () => {
+  const { ctx, home, lines, read } = sandbox();
+  await cli(ctx, 'init');
+  assert.equal(await cli(ctx, 'suggest', 'skill', 'deploy-staging', 'the', 'staging', 'deploy', 'steps', 'came', 'up', 'twice', 'this', 'week'), 0);
+  assert.ok(lines.at(-1)!.startsWith('Kept for later: skill deploy-staging'));
+  await cli(ctx, 'suggest', 'agent', 'pr-nudge', 'checks open PRs by hand every morning');
+  await cli(ctx, 'suggest', 'skill', 'deploy-staging', 'came up a third time today');
+  assert.match(lines.at(-1)!, /Already suggested/);
+  await assert.rejects(cli(ctx, 'suggest', 'widget', 'x', 'nope nope nope'), /suggest <skill/);
+  await cli(ctx, 'suggest', 'tool', 'gitlab-mrs', 'GitLab at gitlab.example.com, GET /merge_requests?author=me, fields title, state');
+  assert.match(read('.friday/inbox/tools.md')!, /gitlab-mrs/, 'a tool idea goes to the tool queue');
+
+  // The background job's proposals wait for the user too.
+  fs.writeFileSync(path.join(home, '.friday/inbox/user.md'), '# Inbox for you\n- [ ] rule: Rebase, never merge commits · said: "I don\'t like merge commit" (from claude, 2026-12-06)\n');
+  const repo = path.join(home, 'src/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const cfg = loadConfig(ctx);
+  const first = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'w1', cwd: repo })).hookSpecificOutput.additionalContext as string;
+  assert.match(first, /waiting for the user's OK/);
+  assert.match(first, /Learned a rule: Rebase, never merge commits \(they said: "I don't like merge commit"\)\. Keep: `friday review --accept 1`/);
+  assert.match(first, /Idea, a skill `deploy-staging`: .*skill `friday-create-skill`.*`friday ideas done 1`.*`friday ideas reject 1`/);
+  assert.match(first, /Idea, an agent `pr-nudge`/);
+  const second = runHook(ctx, cfg, 'start', 'claude', { session_id: 'w2', cwd: repo });
+  assert.doesNotMatch(second, /waiting for the user/, 'once a day');
+
+  lines.length = 0;
+  await cli(ctx, 'ideas');
+  assert.equal(lines.length, 2);
+  await cli(ctx, 'ideas', 'reject', '2');
+  await cli(ctx, 'ideas', 'done', '1');
+  await cli(ctx, 'suggest', 'agent', 'pr-nudge', 'checks open PRs by hand every morning');
+  assert.match(lines.at(-1)!, /turned down agent pr-nudge before/);
+  lines.length = 0;
+  await cli(ctx, 'ideas');
+  assert.deepEqual(lines, ['No ideas waiting. Agents suggest one when work repeats; the background job does too.']);
+  // Something that already exists isn't suggested.
+  fs.mkdirSync(path.join(home, '.friday/hooks/lint'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.friday/hooks/lint/HOOK.md'), '---\non: stop\nrun: x\n---\n');
+  await cli(ctx, 'suggest', 'hook', 'lint', 'lint on every stop of the agent');
+  assert.match(lines.at(-1)!, /already exists/);
+});
+
+test('distill: ideas from repeated work become suggestions; learned notes from the last days reach the project at start', async () => {
+  const d = parseDistilled('{"notes":[],"ideas":[{"kind":"skill","name":"release-notes","why":"wrote release notes by hand in three sessions"},{"kind":"agent","name":"x","why":"second one dropped"}]}');
+  assert.deepEqual(d.ideas, [{ kind: 'skill', name: 'release-notes', why: 'wrote release notes by hand in three sessions' }]);
+  assert.deepEqual(parseDistilled('{"ideas":[{"kind":"skill","name":"Bad Name","why":"long enough reason"}]}').ideas, []);
+  assert.match(distillPrompt(undefined, [{ tool: 'codex', date: '2026-12-07', text: 'User: hi' }], { notes: [], open: [] }), /- ideas: work done by hand/);
+
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  fs.writeFileSync(
+    path.join(home, '.friday/journal/2026-12-06.md'),
+    '# 2026-12-06\n\n- 10:00 [codex · ledger] pool size raised to 80 after timeouts #distilled\n- 11:00 [codex · ledger] written on purpose, already in the instructions\n- 12:00 [codex · billing] other project #distilled\n',
+  );
+  const repo = path.join(home, 'src/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const context = JSON.parse(runHook(ctx, loadConfig(ctx), 'start', 'claude', { session_id: 'n1', cwd: repo })).hookSpecificOutput.additionalContext as string;
+  assert.match(context, /- 2026-12-06 10:00 \[codex · ledger\] pool size raised to 80 after timeouts #distilled/);
+  assert.doesNotMatch(context, /written on purpose|other project/);
 });

@@ -1,19 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { type Ctx, pretty, resolvePath } from './context.js';
+import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
-import { appendText, ensureDir, readText, removePath, writeText } from './fsx.js';
+import { appendText, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
+import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir } from './memory.js';
 import { detectSource, formatSource, projectName } from './source.js';
 import { conversationFor } from './transcripts.js';
 import { archiveSessions } from './archive.js';
 import { modelInstructions } from './instructions.js';
 import { loadAdapters } from './adapters/registry.js';
-import type { AdapterSpec, HookEvent } from './adapters/types.js';
+import type { AdapterSpec, HookEvent, UserHookEvent } from './adapters/types.js';
 import { gitCommit } from './git.js';
 import { openItems } from './job.js';
 import { digestForSession } from './programs.js';
+import { waitingForUser } from './ideas.js';
 
 /**
  * Session hooks. Each tool runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
@@ -28,7 +31,7 @@ import { digestForSession } from './programs.js';
 export const HOOK_EVENTS: HookEvent[] = ['start', 'end', 'compact'];
 
 /** Matches the commands Friday writes, so its handlers can be found among the user's own. */
-const OURS = /\bhook (start|end|compact) --tool [\w-]+/;
+const OURS = /\bhook (?:start|end|compact|run [\w-]+) --tool [\w-]+/;
 
 export function isFridayHook(command: unknown): boolean {
   return typeof command === 'string' && OURS.test(command);
@@ -39,6 +42,124 @@ export function hookArgv(ctx: Ctx, event: HookEvent, tool: string): string[] {
   const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', event, '--tool', tool];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(2, 0, '--home', ctx.fridayHome);
   return argv;
+}
+
+// ---------- the user's own hooks ----------
+
+/**
+ * A hook the user wants in every tool: ~/.friday/hooks/<name>/HOOK.md, with the script beside it.
+ *
+ *   ---
+ *   on: pre-tool              # start, prompt, pre-tool, post-tool, stop, end, compact
+ *   match: Bash               # pre-tool and post-tool: regex on the tool's name for a tool call
+ *   copilot.match: bash       # tool names differ, so a tool can have its own
+ *   run: node ./check.mjs     # ./ is the hook's folder
+ *   only: claude, codex       # optional: just these tools
+ *   timeout: 30
+ *   ---
+ *
+ * Each tool runs `friday hook run <name> --tool <id>`, and Friday runs the script with the tool's event
+ * on stdin and passes back its output and exit code, so the same script serves every tool. FRIDAY_TOOL
+ * says which tool called, because what a hook prints to block or add context differs per tool.
+ */
+export const USER_HOOK_EVENTS: UserHookEvent[] = ['start', 'prompt', 'pre-tool', 'post-tool', 'stop', 'end', 'compact'];
+export const hooksDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'hooks');
+const HOOK_NAME_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
+
+export interface UserHook {
+  name: string;
+  dir: string;
+  on: UserHookEvent;
+  match?: string;
+  matchFor: Record<string, string>;
+  run: string[];
+  only?: string[];
+  timeout: number;
+  enabled: boolean;
+}
+
+export function parseUserHook(name: string, dir: string, raw: string): UserHook {
+  const { opts } = parseFrontMatter(raw);
+  const on = opts.on as UserHookEvent;
+  if (!USER_HOOK_EVENTS.includes(on)) throw new FridayError(`hook ${name}: \`on\` must be one of ${USER_HOOK_EVENTS.join(', ')}`);
+  if (!opts.run) throw new FridayError(`hook ${name}: add \`run\`, the command to run`);
+  const matchFor: Record<string, string> = {};
+  for (const [k, v] of Object.entries(opts)) {
+    const m = /^([\w-]+)\.match$/.exec(k);
+    if (m) matchFor[m[1]!] = v;
+  }
+  return {
+    name,
+    dir,
+    on,
+    match: opts.match || undefined,
+    matchFor,
+    run: parseCommand(opts.run),
+    only: opts.only ? opts.only.split(/[\s,]+/).filter(Boolean) : undefined,
+    timeout: Math.max(1, Number(opts.timeout) || 30),
+    enabled: opts.enabled !== 'false',
+  };
+}
+
+export function loadUserHooks(ctx: Ctx, onError?: (msg: string) => void): UserHook[] {
+  const out: UserHook[] = [];
+  for (const d of listDir(hooksDir(ctx)).sort()) {
+    const dir = path.join(hooksDir(ctx), d);
+    if (!HOOK_NAME_RE.test(d) || !isDir(dir) || !exists(path.join(dir, 'HOOK.md'))) continue;
+    try {
+      out.push(parseUserHook(d, dir, readText(path.join(dir, 'HOOK.md')) ?? ''));
+    } catch (e) {
+      if (!(e instanceof FridayError)) throw e;
+      onError?.(e.message);
+    }
+  }
+  return out;
+}
+
+/** The user's hooks this tool gets: enabled, meant for it, on an event it has. */
+export function userHooksFor(ctx: Ctx, adapter: AdapterSpec): Array<UserHook & { event: string; matcher?: string }> {
+  const names = adapter.hooks?.names ?? {};
+  return loadUserHooks(ctx)
+    .filter((h) => h.enabled && (!h.only || h.only.includes(adapter.id)) && names[h.on])
+    .map((h) => ({ ...h, event: names[h.on]!, matcher: h.on === 'pre-tool' || h.on === 'post-tool' ? (h.matchFor[adapter.id] ?? h.match) : undefined }));
+}
+
+export function userHookArgv(ctx: Ctx, name: string, tool: string): string[] {
+  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', 'run', name, '--tool', tool];
+  if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(2, 0, '--home', ctx.fridayHome);
+  return argv;
+}
+
+export interface UserHookRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Run one of the user's hooks for a tool, with the tool's event JSON as `input`. */
+export function runUserHook(ctx: Ctx, name: string, tool: string, input: string): UserHookRun {
+  const none = { code: 0, stdout: '', stderr: '' };
+  if (ctx.env.FRIDAY_INTERNAL) return none;
+  // Devin also runs Claude Code's hooks from ~/.claude/settings.json; it gets its own copy, so skip this one.
+  if (tool === 'claude' && ctx.env.DEVIN_PROJECT_DIR) return none;
+  const dir = path.join(hooksDir(ctx), name);
+  if (!HOOK_NAME_RE.test(name) || !exists(path.join(dir, 'HOOK.md'))) return none;
+  const h = parseUserHook(name, dir, readText(path.join(dir, 'HOOK.md')) ?? '');
+  if (!h.enabled || (h.only && !h.only.includes(tool))) return none;
+  const [cmd, ...rest] = h.run;
+  const local = (a: string) => (a.startsWith('./') || a.startsWith('.\\') ? path.join(dir, a.slice(2)) : a);
+  const bin = cmd === 'node' ? process.execPath : path.isAbsolute(cmd!) ? cmd! : cmd!.startsWith('.') ? local(cmd!) : exists(path.join(dir, cmd!)) ? path.join(dir, cmd!) : findBin(cmd!, ctx);
+  if (!bin) throw new FridayError(`hook ${name}: ${cmd} is not on PATH`);
+  const r = spawnSync(bin, rest.map(local), {
+    cwd: ctx.cwd,
+    input,
+    encoding: 'utf8',
+    timeout: h.timeout * 1000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: { ...ctx.env, FRIDAY_TOOL: tool, FRIDAY_HOOK_DIR: dir, FRIDAY_HOOK_EVENT: h.on },
+  });
+  if (r.error) throw new FridayError(`hook ${name}: ${r.error.message}`);
+  return { code: r.status ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
 const q = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `"${a.replace(/(["\\$`])/g, '\\$1')}"`);
@@ -93,6 +214,8 @@ function withoutOurs(hooks: Record<string, unknown>): Record<string, Group[]> {
 export interface HookReport {
   file: string;
   events: HookEvent[];
+  /** The user's own hooks written for this tool. */
+  user: string[];
   status: 'written' | 'current' | 'unreadable';
   notice?: string;
 }
@@ -107,14 +230,18 @@ function wantedEvents(cfg: Config, adapter: AdapterSpec): Array<[HookEvent, stri
  * The hook file's content with exactly `events` as Friday's handlers ('' when nothing is left).
  * Null means leave the file alone: it isn't JSON Friday understands, so it is never overwritten.
  */
-function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events: Array<[HookEvent, string]>): string | null {
+function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events: Array<[HookEvent, string]>, user: ReturnType<typeof userHooksFor> = []): string | null {
   const spec = adapter.hooks!;
   if (spec.format === 'copilot') {
-    if (!events.length) return '';
+    if (!events.length && !user.length) return '';
     const hooks: Record<string, Handler[]> = {};
     for (const [event, name] of events) {
       const argv = hookArgv(ctx, event, adapter.id);
       hooks[name] = [{ type: 'command', bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.[event] ?? 30 }];
+    }
+    for (const h of user) {
+      const argv = userHookArgv(ctx, h.name, adapter.id);
+      (hooks[h.event] ??= []).push({ type: 'command', bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: h.timeout, ...(h.matcher ? { matcher: h.matcher } : {}) });
     }
     return `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`;
   }
@@ -126,6 +253,10 @@ function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events:
     const handler: Handler = { type: 'command', command: bashCommand(hookArgv(ctx, event, adapter.id)) };
     if (spec.timeouts?.[event]) handler.timeout = spec.timeouts[event];
     hooks[name] = [...(hooks[name] ?? []), { hooks: [handler] }];
+  }
+  for (const h of user) {
+    const handler: Handler = { type: 'command', command: bashCommand(userHookArgv(ctx, h.name, adapter.id)), timeout: h.timeout };
+    hooks[h.event] = [...(hooks[h.event] ?? []), { ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [handler] }];
   }
   const next = { ...json };
   if (Object.keys(hooks).length) next.hooks = hooks;
@@ -142,16 +273,17 @@ function apply(ctx: Ctx, file: string, existing: string | null, next: string): b
 export function installHooks(ctx: Ctx, cfg: Config, adapter: AdapterSpec): HookReport | undefined {
   if (!adapter.hooks || !adapter.capabilities.hooks) return undefined;
   const events = wantedEvents(cfg, adapter);
-  if (!events.length) {
+  const user = userHooksFor(ctx, adapter);
+  if (!events.length && !user.length) {
     uninstallHooks(ctx, adapter);
     return undefined;
   }
   const file = resolvePath(adapter.hooks.file, ctx);
   const existing = readText(file);
-  const next = render(ctx, adapter, existing, events);
-  if (next === null) return { file, events: [], status: 'unreadable' };
+  const next = render(ctx, adapter, existing, events, user);
+  if (next === null) return { file, events: [], user: [], status: 'unreadable' };
   const changed = apply(ctx, file, existing, next);
-  return { file, events: events.map(([e]) => e), status: changed ? 'written' : 'current', notice: changed ? adapter.hooks.notice : undefined };
+  return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? adapter.hooks.notice : undefined };
 }
 
 /** Take Friday's handlers out. True when a file changed. */
@@ -198,19 +330,25 @@ function once(ctx: Ctx, key: string): boolean {
   }
 }
 
-/** Journal notes about this project from before the window the instructions already carry, newest first. */
+/**
+ * Journal notes about this project that the instructions don't already carry, newest first: everything
+ * older than the recent window, and, inside it, what the background job learned from sessions
+ * (#distilled), which the always-loaded recent notes leave out.
+ */
 export function projectNotes(ctx: Ctx, cfg: Config, project: string): string[] {
   const cutoff = new Date(ctx.now());
   cutoff.setDate(cutoff.getDate() - (cfg.recent.days - 1));
   const minKey = dayKey(cutoff);
   const tag = ` · ${project}]`;
-  const files = fs.existsSync(journalDir(ctx))
-    ? fs.readdirSync(journalDir(ctx)).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f) && f.slice(0, 10) < minKey).sort().reverse()
-    : [];
+  const files = fs.existsSync(journalDir(ctx)) ? fs.readdirSync(journalDir(ctx)).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().reverse() : [];
   const out: string[] = [];
   let used = 0;
   for (const f of files) {
-    const lines = (readText(path.join(journalDir(ctx), f)) ?? '').split('\n').filter((l) => l.startsWith('- ') && l.includes(tag) && !/\] taught /.test(l)).reverse();
+    const recent = f.slice(0, 10) >= minKey;
+    const lines = (readText(path.join(journalDir(ctx), f)) ?? '')
+      .split('\n')
+      .filter((l) => l.startsWith('- ') && l.includes(tag) && !/\] taught /.test(l) && (!recent || /\s#distilled\b/.test(l)))
+      .reverse();
     for (const l of lines) {
       const entry = `- ${f.slice(0, 10)} ${l.slice(2)}`;
       if (used + entry.length + 1 > cfg.context.maxChars) return out;
@@ -233,6 +371,10 @@ export function startContext(ctx: Ctx, cfg: Config, project: string | undefined,
           : ''),
       ...digest,
     );
+  }
+  const waiting = waitingForUser(ctx);
+  if (waiting.length) {
+    parts.push("Friday: waiting for the user's OK. Ask about these once, briefly, when it fits the conversation, and act only on their answer.", ...waiting);
   }
   if (!project) return parts.join('\n');
   const notes = projectNotes(ctx, cfg, project);

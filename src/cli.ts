@@ -27,7 +27,8 @@ import { describeJob, type JobRunner, jobRunners, proposals, releaseLock, review
 import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from './curator.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
 import { installSchedule, removeSchedule } from './schedule.js';
-import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
+import { markIdeas, readIdeas, suggest } from './ideas.js';
+import { HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from './hooks.js';
 import type { HookEvent } from './adapters/types.js';
 import { activityLines, describeActivity, pollActivity } from './activity.js';
 import { approveTool, buildQueuedTools, describeQueue, readQueue, rejectTool, wantTool } from './toolqueue.js';
@@ -63,6 +64,7 @@ Memory
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
   friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
+  friday hook run <name> --tool <id>                      Your hook in ~/.friday/hooks/<name> (tools run it)
   friday import [tool...]                                 Copy what the tools already know into ~/.friday/imports
   friday job [status | run | on | off]                    Background job: distills finished sessions into memory
   friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
@@ -75,6 +77,8 @@ Memory
                                                           Saved tools: one call that returns only what's needed
   friday tool want <name> "<system, calls made, fields needed>"   Note a tool idea; background work drafts it
   friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
+  friday suggest <skill|tool|agent|subagent|hook> <name> "<why>"   Keep an idea for the user; session start asks
+  friday ideas [list [--all] | done <n,...> | reject <n,...>]      Ideas waiting for the user's yes
   friday server [list | add <name> [-- <command...>] | remove <name>]
                                                           MCP servers for every tool (preset: browser)
   friday curator [status | run | restore <name> | pin <name> | unpin <name>]
@@ -530,6 +534,36 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const lines = digestLines(ctx).filter((l) => args.flags.all || !l.done);
       if (!lines.length) out(loadPrograms(ctx).some((p) => p.enabled) ? 'Nothing waiting.' : 'No program is on. `friday program list` shows them.');
       for (const l of lines) out(`${String(l.n).padStart(3)}. ${l.done ? '[x] ' : ''}${l.day} ${l.text}`);
+      return 0;
+    }
+
+    case 'suggest': {
+      const cfg = loadConfig(ctx);
+      const [kind, name, ...why] = args.pos;
+      if (!kind || !name) throw new FridayError('friday suggest <skill|tool|agent|subagent|hook> <name> "<why: the work it saves, how often it came up>"');
+      const r = suggest(ctx, kind, name, why.join(' '));
+      out(r.message);
+      if (r.added && cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: idea ${kind} ${name}`);
+      return 0;
+    }
+
+    case 'idea':
+    case 'ideas': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      if (sub === 'list') {
+        const all = readIdeas(ctx).filter((i) => args.flags.all || i.state === 'open');
+        if (!all.length) out('No ideas waiting. Agents suggest one when work repeats; the background job does too.');
+        const mark = { open: '', done: '[built] ', declined: '[declined] ' } as const;
+        for (const i of all) out(`${String(i.n).padStart(3)}. ${mark[i.state]}${i.day} ${i.kind} ${i.name}: ${i.why}${i.from ? ` (from ${i.from})` : ''}`);
+        return 0;
+      }
+      if (sub !== 'done' && sub !== 'reject') throw new FridayError('friday ideas [list [--all] | done <n,...> | reject <n,...>]');
+      const ns = args.pos.slice(1).join(',').split(',').map(Number).filter((n) => n > 0);
+      if (!ns.length) throw new FridayError(`friday ideas ${sub} <n,...> (numbers from \`friday ideas\`)`);
+      const hit = markIdeas(ctx, ns, sub === 'done' ? 'done' : 'declined');
+      out(hit.length ? `${sub === 'done' ? 'Built' : 'Declined, not suggested again'}: ${hit.map((i) => `${i.kind} ${i.name}`).join(', ')}.` : 'No open idea has that number.');
+      if (hit.length && cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: ideas ${sub}`);
       return 0;
     }
 
@@ -991,6 +1025,20 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     case 'hook': {
       // Run by the tools at session start, end and compaction, with the event as JSON on stdin.
       // Never fails the session: errors go to ~/.friday/.cache/hooks.log and the exit code is always 0.
+      if (args.pos[0] === 'run') {
+        // One of the user's own hooks: its output and exit code are the tool's answer, so pass them through.
+        try {
+          if (!fs.existsSync(path.join(ctx.fridayHome, 'friday.json'))) return 0;
+          const raw = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+          const r = runUserHook(ctx, args.pos[1] ?? '', str(args, 'tool') ?? 'cli', raw);
+          if (r.stdout) process.stdout.write(r.stdout);
+          if (r.stderr) process.stderr.write(r.stderr);
+          return r.code;
+        } catch (e) {
+          logHookError(ctx, e);
+          return 0;
+        }
+      }
       try {
         const event = args.pos[0] as HookEvent;
         if (!HOOK_EVENTS.includes(event)) throw new FridayError(`friday hook: unknown event "${args.pos[0] ?? ''}"`);

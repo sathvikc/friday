@@ -93,6 +93,20 @@ export const HOME_FILES: Record<string, string> = {
      \`friday program list\` shows them, \`friday program run <name>\` runs one now, \`friday digest\` shows results. -->
 `,
 
+  'agents/README.md': `# Subagents
+<!-- Specialists your AI tools hand part of a session to (a reviewer, a release-notes writer). One file each:
+     agents/<name>.md with a description (when to use it) and the instructions below the front matter.
+     \`friday sync\` writes each into every tool as friday-<name>, in its own format (Claude Code, Codex, Copilot,
+     Devin). A field for one tool is <tool>.<field> (claude.tools, codex.model); only: limits the tools.
+     Agents that run without you are programs/ instead. Ask any AI tool for one: skill friday-create-agent. -->
+`,
+
+  'hooks/README.md': `# Hooks
+<!-- Scripts that run on an event in every AI tool: hooks/<name>/HOOK.md (on, match, run, only, timeout) and
+     the script. \`friday sync\` adds each to every tool's hook settings. Ask any AI tool for one: skill
+     friday-create-hook. -->
+`,
+
   'tools/README.md': `# Tools
 <!-- Small scripts that answer a question about one of your systems in one call, returning only what's needed.
      One folder each: tools/<name>/TOOL.md (description, how to run it, how it signs in) and the script.
@@ -172,12 +186,11 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 {{/if}}
 
 ## Using memory
-{{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`; \`run_tool\` and \`want_tool\` for the tools below). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
+{{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`, \`suggest\`; \`run_tool\` and \`want_tool\` for the tools below). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
 - Recall before answering about the user's past work, preferences or decisions, or when they say "like last time" or "what did we decide": \`{{cmd}} recall "<2-4 keywords>"\`. Memory knows what this session doesn't; a guess sounds just as sure and is often wrong.
 - Remember as you go, without being asked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open: \`{{cmd}} remember "<one line>"\`. Write a fact someone could read cold in another tool next month: names, numbers, paths and the why. Not an order ("always…") and nothing that needs this chat ("as above").
 - Skip what the repo, git history or ticket already holds, routine steps, guesses, and anything secret (tokens, passwords, keys, personal data).
 - When the user states something lasting about themselves or how to work ("from now on", "always", "never", "I prefer", "I own…"): \`{{cmd}} teach "<their words>"\`. Teach only what the user said; your own conclusions go to \`remember\`.
-- When you and the user worked out steps they'll repeat (a deploy, a release, a triage), offer to keep them as a skill: \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin. Every tool gets it.
 - When asked to forget something: \`{{cmd}} forget "<keywords>"\`, show the matches, then rerun with \`--yes\`.
 - When asked to save or log this conversation: run \`{{cmd}} save-conversation --session --title "<topic>"\` in the terminal. Only if it can't find this session's transcript, write the conversation out word for word and pipe it to \`{{cmd}} save-conversation --title "<topic>" -\`.
 - Say something is saved only after Friday printed that it was. If a command failed, say so.
@@ -198,7 +211,15 @@ Skills \`friday-recall\`, \`friday-remember\`, \`friday-teach\` and \`friday-sav
 Saved tools return only what a question needs, with sign-in handled by Friday. Use one before calling the system's API or CLI by hand: \`{{cmd}} tool run <name> <args>\`.
 {{tools}}
 {{/if}}
-When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: \`{{cmd}} tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"\`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks{{#if caps.skills}} (skill \`friday-create-tool\`){{/if}}. When the user wants something done without them, on a schedule or later in the background, set up an agent{{#if caps.skills}} with skill \`friday-create-agent\`{{else}}: a file in \`~/.friday/programs/\` the background job runs (\`programs/README.md\` there explains it){{/if}}.
+When you query a system the user works with (a tracker, code host, CI, deploys, an internal app) and the same kind of question is likely again, or the raw output is far bigger than the answer, note a tool idea and carry on with the task. Don't stop to build it: \`{{cmd}} tool want <kebab-name> "<system and its address, the calls you made, the arguments, the fields that answered the question, how sign-in works>"\`, with no tokens or cookies. Background work drafts it for the user to try. Build one now only when the user asks{{#if caps.skills}} (skill \`friday-create-tool\`){{/if}}.
+
+## Suggesting what to keep
+When work in this session is worth keeping, say so in one line at the end of your reply, and build it only if the user says yes{{#if caps.skills}}, with skill \`friday-create-skill\`, \`friday-create-agent\` or \`friday-create-hook\`{{/if}}. Every tool they use gets it.
+- A skill: steps you two worked out that they'll repeat (a deploy, a release, a triage).
+- An agent: something they check by hand again and again, or want done without them, on a schedule or once in the background.
+- A subagent: a role they keep asking you to play (a reviewer, a release-notes writer).
+- A hook: a check that should run on every prompt, tool call or session.
+If they say "not now", keep it for later: \`{{cmd}} suggest <skill|agent|subagent|hook> <name> "<what it saves, how often it came up>"\`. When Friday lists ideas or things it learned at session start, ask about them once, briefly; act only on the answer.
 
 ## When rules overlap
 A repo's own conventions come first for its code, commits, branches and PRs: its instructions, contributing guide, templates, and what its history shows. The user's rules here fill the gaps and decide how to work with them. The first time you work in a repo whose conventions aren't in memory, look once at its contributing guide, PR template and recent commits, and \`remember\` what you find. Ask the user only when neither settles it.
@@ -250,7 +271,7 @@ Pick the right kind:
 - **About the user** (role, team, stack, what they own): \`{{cmd}} teach --as user "<fact>"\`. "I'm on the payments team", "I own the ledger service".
 - **A rule for how to work** ("always…", "never…", "I prefer…", "from now on…"): \`{{cmd}} teach --as rule "<rule>"\`. "Never merge commits; rebase", "Answer in short paragraphs".
 - **A fact nearly every session needs**, when the user asks to keep it for good: \`{{cmd}} teach --as memory "<fact>"\`. It is loaded into every tool and capped, so most facts belong in \`friday-remember\` (the journal) instead.
-- **A repeatable procedure** ("how we deploy X"): write the steps as markdown, then pipe them in:
+- **A repeatable procedure** ("how we deploy X"), as a skill (\`friday-create-skill\` has the details): write the steps as markdown, then pipe them in:
   \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin.
   The new skill is installed into every tool.
 
@@ -259,6 +280,76 @@ Teach only what the user said, in their words. Your own conclusions go to \`frid
 Never write to SOUL.md or IDENTITY.md (who the AI is): the user writes those. A lasting change of tone they ask for ("be blunter") is a rule; \`{{cmd}} edit soul\` is how they change the soul itself. What a repo, its docs or a ticket already hold stays there.
 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently. Tell the user it's saved only after Friday printed that it was.
+`,
+
+  'friday-create-skill': `---
+name: friday-create-skill
+description: Keep steps the user will repeat (a deploy, a release, an incident triage) as a skill every AI tool they use can follow. Use when the user asks for a skill or a workflow to be kept, or says yes to one you suggested.
+---
+# Create a Friday skill
+
+A skill is a folder, \`~/.friday/skills/friday-<name>/\`, with a SKILL.md. Friday copies it into every tool on each change:
+
+| Tool | Where it lands |
+|---|---|
+| Claude Code | \`~/.claude/skills/friday-<name>/\` |
+| Codex, Copilot, Devin | \`~/.agents/skills/friday-<name>/\` (all three read it) |
+
+Each tool picks a skill by its description, so the description says when to use it ("when the user deploys the billing service"), not what's inside.
+
+1. **Check first:** \`ls ~/.friday/skills\`. Extend one that fits rather than adding a second.
+2. **Write the steps** as numbered markdown: exact commands, what to check after each, where it usually goes wrong. No secrets; name the variable in \`~/.friday/.env\` instead.
+3. **Save it:**
+   \`\`\`
+   {{cmd}} teach --skill <kebab-name> --description "<when to use it>" - <<'EOF'
+   <the steps>
+   EOF
+   \`\`\`
+   Friday adds the \`friday-\` prefix, installs it in every tool and keeps it in git.
+4. **A script or template it needs** goes in the same folder (\`~/.friday/skills/friday-<name>/\`); then \`{{cmd}} sync\`.
+5. **Changing it later:** edit \`~/.friday/skills/friday-<name>/SKILL.md\`, never a tool's copy, then \`{{cmd}} sync\`.
+`,
+
+  'friday-create-hook': `---
+name: friday-create-hook
+description: Make a hook, a script that runs on an event (a prompt, a tool call, session start or end) in every AI tool the user works with. Use only when the user asks for one or says yes to one you suggested, because a hook runs in every session.
+---
+# Create a Friday hook
+
+A hook is a folder, \`~/.friday/hooks/<name>/\`, with HOOK.md and the script. \`{{cmd}} sync\` adds it to every tool's hook settings, next to Friday's own; each tool runs \`friday hook run <name>\`, which runs the script with the tool's event on stdin and passes back what it prints and its exit code.
+
+1. **HOOK.md:**
+   \`\`\`
+   ---
+   on: pre-tool
+   match: Bash
+   copilot.match: bash|powershell
+   devin.match: exec
+   run: node ./check.mjs
+   timeout: 30
+   ---
+   Blocks rm -rf outside the project.
+   \`\`\`
+   \`./\` is the hook's folder. \`only: claude, codex\` limits it to some tools; \`enabled: false\` turns it off.
+2. **Events** (\`on\`) and each tool's name for them:
+
+   | on | Claude Code | Codex | Copilot | Devin |
+   |---|---|---|---|---|
+   | start | SessionStart | SessionStart | sessionStart | SessionStart |
+   | prompt | UserPromptSubmit | UserPromptSubmit | userPromptSubmitted | UserPromptSubmit |
+   | pre-tool | PreToolUse | PreToolUse | preToolUse | PreToolUse |
+   | post-tool | PostToolUse | PostToolUse | postToolUse | PostToolUse |
+   | stop | Stop | Stop | agentStop | Stop |
+   | end | SessionEnd | SessionEnd | sessionEnd | SessionEnd |
+   | compact | PreCompact | PreCompact | preCompact | (none) |
+
+3. **\`match\`** (pre-tool, post-tool) is a regex on the tool's name, and the names differ: shell commands are \`Bash\` in Claude Code and Codex, \`bash\`/\`powershell\` in Copilot, \`exec\` in Devin; file edits are \`Edit|Write\` (Claude Code, Codex), \`edit\` (Copilot), \`edit|write|apply_patch\` (Devin). Set \`<tool>.match\` where they differ.
+4. **The script** reads the event as JSON on stdin. \`FRIDAY_TOOL\` says which tool called, because the fields and answers differ:
+   - Claude Code, Codex, Devin: \`session_id\`, \`cwd\`, \`tool_name\`, \`tool_input\`. Block a tool call: exit 2 with the reason on stderr. Add context (start, prompt): print \`{"hookSpecificOutput": {"hookEventName": "<event>", "additionalContext": "..."}}\`.
+   - Copilot: \`sessionId\`, \`cwd\`, \`toolName\`, \`toolArgs\`. Block a tool call: print \`{"permissionDecision": "deny", "permissionDecisionReason": "..."}\`. Add context on prompt and post-tool: \`{"additionalContext": "..."}\`.
+   - Exit 0 and print nothing to let everything go on. Keep it fast: it runs on every event.
+5. **Try it** before syncing: \`echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | {{cmd}} hook run <name> --tool claude; echo $?\`.
+6. **Install:** \`{{cmd}} sync\`. Codex runs a new or changed hook only after the user trusts it in /hooks; tell them.
 `,
 
   'friday-create-tool': `---
@@ -289,11 +380,17 @@ If you're in the middle of other work, don't build it now: \`{{cmd}} tool want <
 
   'friday-create-agent': `---
 name: friday-create-agent
-description: Set up an agent Friday runs without the user, around the clock on a schedule or once in the background. Use when the user asks Friday to watch, check, remind or prepare something on its own ("every morning list my PRs nobody reviewed", "when a ticket is assigned to me, draft a plan", "tonight, summarize this week's incidents").
+description: Set up an agent for the user, in every AI tool they use. Two kinds - a background agent Friday runs without them, around the clock or once ("every morning list my PRs nobody reviewed", "tonight, summarize this week's incidents"), and a subagent their tool hands part of a session to ("a security reviewer", "a release-notes writer"). Use when the user asks for either, or says yes to one you suggested.
 ---
 # Create a Friday agent
 
-An agent is one file, \`~/.friday/programs/<name>.md\`: settings between \`---\` lines, and below them what to prepare. Friday's background job (\`{{cmd}} job status\`) picks it up on its next run; there is nothing to register or start.
+Pick the kind first:
+- **Background agent**: runs without the user, on a schedule or once. One file, \`~/.friday/programs/<name>.md\`, run by Friday's background job.
+- **Subagent**: a specialist the user's AI tool hands work to during a session. One file, \`~/.friday/agents/<name>.md\`, copied into every tool's own format on \`{{cmd}} sync\`.
+
+Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs ~/.friday/agents\` first and extend one that fits.
+
+## Background agent
 
 1. **When it runs.** Around the clock: \`every: 1h\` (90m, 4h, 1d), optionally \`hours: 9-18\` and \`days: mon-fri\`. Once, in the background: \`every: once\`.
 2. **What it looks at**, cheapest first. Checks run without a model, and when they find nothing, nothing else happens.
@@ -315,7 +412,31 @@ An agent is one file, \`~/.friday/programs/<name>.md\`: settings between \`---\`
    For each merge request: what's blocking it, and the next step.
    \`\`\`
    \`{{cmd}} program run <name> --force\`, then \`{{cmd}} digest\`; \`{{cmd}} program on <name>\` to start it. \`remind: 24\` (hours before an open item is raised again) and \`max: 5\` (items per run) are the other settings.
-5. **Abilities the agent's tools need:** \`{{cmd}} server add browser\` gives every AI tool browser use; \`{{cmd}} server add <name> -- <command>\` adds any MCP server (computer use, a company server) to all of them.
+5. **Abilities the agent's tools need:** \`{{cmd}} server add browser\` gives every AI tool browser use; \`{{cmd}} server add <name> -- <command>\` adds any MCP server to all of them.
+
+## Subagent
+
+1. Write \`~/.friday/agents/<name>.md\` (lower case, dashes). \`description\` says when the tool should hand it work; the body is its instructions:
+   \`\`\`
+   ---
+   description: Reviews a change for security problems. Use after edits to auth, sessions or input handling.
+   claude.tools: Read, Grep, Glob
+   copilot.tools: [read, search]
+   devin.allowed-tools: read, grep, glob
+   ---
+   Read the changed files and list risky code with file and line, worst first. Don't edit files.
+   \`\`\`
+2. A field for one tool only is written \`<tool>.<field>\`, because tools name tools and models differently: \`claude.model: sonnet\`, \`codex.model_reasoning_effort: high\`. \`only: claude, codex\` limits it to some tools.
+3. Run \`{{cmd}} sync\`. Each tool gets \`friday-<name>\`:
+
+   | Tool | File | Starts it |
+   |---|---|---|
+   | Claude Code | \`~/.claude/agents/friday-<name>.md\` | hands work to it by description, or ask for it by name |
+   | Codex | \`~/.codex/agents/friday-<name>.toml\` (instructions in \`developer_instructions\`) | spawns it by description, or ask for it by name |
+   | Copilot | \`~/.copilot/agents/friday-<name>.agent.md\` | by description, \`/agent friday-<name>\`, or \`copilot --agent friday-<name>\` |
+   | Devin | \`~/.config/devin/agents/friday-<name>.md\` (experimental in Devin) | by description |
+
+4. Edit the source in \`~/.friday/agents\`, never the copies: sync overwrites them. Deleting the source removes the copies.
 `,
   'friday-save-conversation': `---
 name: friday-save-conversation

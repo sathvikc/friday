@@ -48,7 +48,11 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       file: { default: '~/.config/devin/config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/config.json' },
       events: { start: 'SessionStart', end: 'SessionEnd' },
       timeouts: { end: 10 },
+      names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd' },
     },
+    // docs.devin.ai/cli/subagents (experimental): personal profiles in ~/.config/devin/agents/<name>.md
+    // (%APPDATA%/devin/agents on Windows); the file name is the profile id, front matter description, model, allowed-tools.
+    agents: { dir: { default: '~/.config/devin/agents', win32: '${APPDATA:-~/AppData/Roaming}/devin/agents' }, format: 'markdown', ext: '.md' },
     // devin 3000.16.16: `-p` without a prompt reads it from stdin; `--model` takes a model UID or family.
     // Print mode fails in an untrusted folder, and the job runs from a fresh temp folder, so trust is skipped.
     // Its models are listed per account (`devin models list`, needs a login), so none are shipped.
@@ -111,7 +115,11 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       // postToolUse), so the first prompt of a session stands in for it; later prompts return at once.
       events: { start: 'userPromptSubmitted', end: 'sessionEnd', compact: 'preCompact' },
       timeouts: { start: 5 },
+      names: { start: 'sessionStart', prompt: 'userPromptSubmitted', 'pre-tool': 'preToolUse', 'post-tool': 'postToolUse', stop: 'agentStop', end: 'sessionEnd', compact: 'preCompact' },
     },
+    // copilot 1.0.126 (`copilot help agents`): personal custom agents in ~/.copilot/agents/<name>.agent.md; the file
+    // name is what /agent takes, `description` is required, and unknown front matter fields are warned about.
+    agents: { dir: '${COPILOT_HOME:-~/.copilot}/agents', format: 'markdown', ext: '.agent.md' },
     // Copilot CLI 1.0.121: `copilot mcp add <name> -- <command> [args...]` → ~/.copilot/mcp-config.json (user config)
     mcp: {
       add: ['copilot', 'mcp', 'add', '{name}', '--', '{command}'],
@@ -215,8 +223,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       file: '${CODEX_HOME:-~/.codex}/hooks.json',
       events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
       timeouts: { end: 3 },
+      names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd', compact: 'PreCompact' },
       notice: "Codex runs new hooks only once you trust them: open Codex and approve Friday's in /hooks.",
     },
+    // learn.chatgpt.com/docs/agent-configuration/subagents: personal agents are TOML files in ~/.codex/agents/ with
+    // name, description and developer_instructions (CODEX_HOME assumed to move it, like config.toml; unverified).
+    agents: { dir: '${CODEX_HOME:-~/.codex}/agents', format: 'toml', ext: '.toml', nameField: true },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
     // Codex also has its own personality setting, so the Soul is scoped to tone.
@@ -285,7 +297,11 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       file: '${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json',
       events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
       timeouts: { end: 10 },
+      names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd', compact: 'PreCompact' },
     },
+    // code.claude.com/docs/en/sub-agents: user subagents in ~/.claude/agents/ (read recursively), front matter
+    // name and description required, tools and model optional.
+    agents: { dir: '${CLAUDE_CONFIG_DIR:-~/.claude}/agents', format: 'markdown', ext: '.md', nameField: true },
     // claude 2.1: `claude mcp add --scope user <name> -- <command> [args...]` → ~/.claude.json, which also
     // holds live per-project state, so it's never restored from a backup.
     mcp: {

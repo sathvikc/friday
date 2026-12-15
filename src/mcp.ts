@@ -102,6 +102,21 @@ export const TOOLS: ToolDef[] = [
     },
     argv: (a) => ['tool', 'want', str(a.name, 'name'), '--', str(a.note, 'note')],
   },
+  {
+    name: 'suggest',
+    description:
+      "Keep an idea for something the user could keep as a skill, tool, agent, subagent or hook, when they said \"not now\" or you can't ask in this session. Session start brings it up again. Ask the user first when you can; build only on their yes.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['skill', 'tool', 'agent', 'subagent', 'hook'] },
+        name: { type: 'string', description: 'kebab-case, like deploy-staging.' },
+        why: { type: 'string', description: 'The work it would save, and how often it came up.' },
+      },
+      required: ['kind', 'name', 'why'],
+    },
+    argv: (a) => ['suggest', str(a.kind, 'kind'), str(a.name, 'name'), '--', str(a.why, 'why')],
+  },
 ];
 
 export const PROTOCOL_VERSION = '2025-06-18';
