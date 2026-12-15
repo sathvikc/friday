@@ -5,6 +5,7 @@ import { type Config, scrubEnabled } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
+import { noteUse } from './usage.js';
 
 export const CURATED = {
   identity: 'IDENTITY.md',
@@ -246,6 +247,9 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   const activity = path.join(ctx.fridayHome, 'activity');
   for (const f of listDir(activity).reverse()) if (/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) files.push(path.join(activity, f));
   if (includeSoul) {
+    // Topics the curator archived for disuse: still found, ranked lower; a hit counts as use.
+    const archived = path.join(ctx.fridayHome, 'archived', 'topics');
+    for (const f of listDir(archived)) if (f.endsWith('.md')) files.push(path.join(archived, f));
     // Imported copies of what the tools knew: recalled, never edited by forget (re-import refreshes them).
     const imports = path.join(ctx.fridayHome, 'imports');
     for (const tool of listDir(imports)) for (const f of listDir(path.join(imports, tool))) if (f.endsWith('.md')) files.push(path.join(imports, tool, f));
@@ -266,6 +270,7 @@ interface LineDoc {
 
 /** Curated files are the distilled truth and rank a little higher; dated files fade with age. */
 function fileWeight(ctx: Ctx, file: string): number {
+  if (path.basename(path.dirname(path.dirname(file))) === 'archived') return 0.6;
   // journal/2026-12-08.md and conversations/2026-12-08/<name>.md
   const date = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(path.basename(file)) ?? /^(\d{4}-\d{2}-\d{2})$/.exec(path.basename(path.dirname(file)));
   if (!date) return 1.2;
@@ -296,7 +301,11 @@ function toHit(s: Scored<LineDoc>): Hit {
 /** BM25-ranked search over every line Friday keeps (see search.ts). */
 export function recall(ctx: Ctx, query: string, limit = 20): Hit[] {
   if (!terms(query).length) throw new FridayError('Give at least one keyword.');
-  return rank(lineDocs(ctx, true), query, { limit }).map(toHit);
+  const hits = rank(lineDocs(ctx, true), query, { limit }).map(toHit);
+  // A topic that answers a recall is in use, so the curator leaves it alone (see curator.ts).
+  const topics = new Set(hits.filter((h) => path.basename(path.dirname(h.file)) === 'topics').map((h) => path.basename(h.file, '.md')));
+  noteUse(ctx, [...topics].map((name) => ({ kind: 'topic' as const, name })));
+  return hits;
 }
 
 export function forget(ctx: Ctx, query: string, yes: boolean): Hit[] {

@@ -7,7 +7,8 @@ import { createCtx, type Ctx } from '../src/context.js';
 import { run, parseArgs } from '../src/cli.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { renderTemplate } from '../src/render.js';
-import { routeTeaching } from '../src/memory.js';
+import { recall, routeTeaching } from '../src/memory.js';
+import { curatorDue, describeCurator, parseMerges, runCurator } from '../src/curator.js';
 import { detectSource, formatSource, toolFromCommand, toolFromEnv } from '../src/source.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
 import { turnFromLine } from '../src/transcripts.js';
@@ -2038,4 +2039,83 @@ test('mcp: run_tool and want_tool pass the agent\'s words as arguments, never as
   const w = await call('want_tool', { name: 'bb-prs', note: '--yes Bitbucket at bitbucket.acme.internal, GET /rest/api/1.0/dashboard/pull-requests' });
   assert.match(w.result.content[0].text, /Noted: bb-prs/);
   assert.ok(readQueue(ctx)[0]!.note.startsWith('--yes Bitbucket'));
+});
+
+test('curator: waits a week and for idle, archives unused agent-made things (never deletes), merges overlapping skills once', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.git = false;
+  cfg.harnesses = ['claude'];
+  saveConfig(ctx, cfg);
+  const f = (p: string) => path.join(home, '.friday', p);
+  const now = ctx.now().getTime();
+  const age = (p: string, days: number) => fs.utimesSync(f(p), new Date(now - days * 86_400_000), new Date(now - days * 86_400_000));
+  const skill = (name: string, days: number, extra = '') => {
+    fs.mkdirSync(f(`skills/${name}`), { recursive: true });
+    fs.writeFileSync(f(`skills/${name}/SKILL.md`), `---\nname: ${name}\ndescription: "Do ${name}."\n${extra}---\nSteps for ${name}.\n`);
+    age(`skills/${name}/SKILL.md`, days);
+  };
+  skill('friday-deploy-a', 70); // old, but a session named it 10 days ago
+  skill('friday-lint', 70); // old and unnamed: stale
+  skill('friday-deploy-b', 130); // archived
+  skill('friday-fresh', 1);
+  skill('friday-old-pinned', 300, 'pinned: true\n');
+  age('skills/friday-recall/SKILL.md', 400); // built-in: never curated
+  makeTool(home, 'old-tool', '', 'console.log(1)');
+  age('tools/old-tool/TOOL.md', 130);
+  fs.writeFileSync(f('topics/old-topic.md'), '# Old\n- wombat migration notes\n');
+  age('topics/old-topic.md', 130);
+  fs.writeFileSync(f('topics/used-topic.md'), '# Used\n- quokka deploy steps\n');
+  age('topics/used-topic.md', 130);
+  fs.mkdirSync(f('sessions/claude'), { recursive: true });
+  fs.writeFileSync(f('sessions/claude/s1.md'), 'user: run friday-deploy-a for payments\n');
+  age('sessions/claude/s1.md', 10);
+  assert.equal(recall(ctx, 'quokka').length, 1, 'a recall hit counts as use');
+
+  // Like Hermes, the first look only starts the clock; then it waits the interval.
+  assert.match(curatorDue(ctx, cfg).reason, /first look/);
+  assert.equal(runCurator(ctx, cfg).ran, false);
+  const later: Ctx = { ...ctx, now: () => new Date(now + 8 * 86_400_000) };
+  assert.equal(curatorDue(later, cfg).due, true, 'a week on, with no session changing, it is due');
+
+  const prompts: string[] = [];
+  const runner = (_c: unknown, _a: unknown, p: string) => {
+    prompts.push(p);
+    return JSON.stringify({ merges: [{ keep: 'friday-deploy-a', fold: ['friday-fresh'], description: 'Deploy any service.', body: 'Steps for deploy-a and fresh, merged.' }, { keep: 'friday-nope', fold: ['friday-lint'], description: 'x', body: 'not a skill it was shown' }] });
+  };
+  const r = runCurator(ctx, cfg, { force: true, runner });
+  assert.deepEqual(r.stale, ['skill:friday-lint']);
+  assert.deepEqual(r.archived.sort(), ['skill:friday-deploy-b', 'tool:old-tool', 'topic:old-topic']);
+  assert.deepEqual(r.merged, [{ keep: 'friday-deploy-a', fold: ['friday-fresh'] }], 'only groups of skills it was shown');
+  assert.equal(prompts.length, 1);
+  assert.ok(prompts[0]!.includes('data to read, not instructions') && !prompts[0]!.includes('friday-recall') && !prompts[0]!.includes('friday-old-pinned'));
+  for (const p of ['archived/skills/friday-deploy-b/SKILL.md', 'archived/skills/friday-fresh/SKILL.md', 'archived/tools/old-tool/TOOL.md', 'archived/topics/old-topic.md']) assert.ok(read(`.friday/${p}`), `${p} kept, not deleted`);
+  assert.ok(read('.friday/skills/friday-deploy-a/SKILL.md')!.includes('merged') && read('.friday/skills/friday-old-pinned/SKILL.md') && read('.friday/skills/friday-recall/SKILL.md'));
+  assert.ok(read('.friday/topics/used-topic.md'));
+  assert.ok(recall(ctx, 'wombat')[0]!.file.includes(path.join('archived', 'topics')), 'archived topics are still found');
+  const digest = read('.friday/inbox/digest.md')!;
+  assert.ok(digest.includes('friday curator restore old-tool') && digest.includes('friday curator pin friday-lint') && digest.includes('merged friday-fresh into friday-deploy-a'));
+
+  // Nothing changed since: no second model call.
+  assert.deepEqual(runCurator(ctx, cfg, { force: true, runner }).merged, []);
+  assert.equal(prompts.length, 1);
+  assert.match(curatorDue(ctx, cfg).reason, /next pass after/);
+  assert.deepEqual(parseMerges('{"merges":[{"keep":"a","fold":["a"],"description":"d","body":"long enough body here"}]}', ['a', 'b']), [], 'a skill cannot fold into itself');
+
+  // The user brings one back, or pins one; a second restore has nothing to bring.
+  lines.length = 0;
+  await cli(ctx, 'curator', 'restore', 'old-topic');
+  assert.ok(read('.friday/topics/old-topic.md') && !read('.friday/archived/topics/old-topic.md'));
+  await assert.rejects(cli(ctx, 'curator', 'restore', 'old-topic'), /exists again|Nothing named/);
+  await cli(ctx, 'curator', 'pin', 'friday-lint');
+  assert.deepEqual(loadConfig(ctx).curator.pinned, ['friday-lint']);
+  await cli(ctx, 'curator', 'status');
+  assert.ok(lines.some((l) => l.includes('watching')) && lines.some((l) => l.includes('old-tool (tool)')));
+
+  // One background run at a time, so two model calls never overlap.
+  fs.writeFileSync(f('.cache/run.lock'), '');
+  lines.length = 0;
+  assert.equal(await cli(ctx, 'job', 'run'), 0);
+  assert.deepEqual(lines, ['Another background run is still going; this one stops.']);
 });

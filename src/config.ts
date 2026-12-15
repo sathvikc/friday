@@ -99,6 +99,22 @@ export interface Config {
      */
     sources: ActivitySource[];
   };
+  /**
+   * The curator (curator.ts): every `everyDays`, once no session has changed for `idleHours`, it marks
+   * agent-made skills, tools and topics unused for `staleDays` as stale, moves those unused for `archiveDays`
+   * to archived/ (never deletes; `friday curator restore`), and merges skills that overlap in one model call.
+   * `pinned` names are never touched. `runners` overrides job.runners for its one call (a cheaper model).
+   */
+  curator: {
+    enabled: boolean;
+    everyDays: number;
+    idleHours: number;
+    staleDays: number;
+    archiveDays: number;
+    merge: boolean;
+    pinned: string[];
+    runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
+  };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
@@ -129,6 +145,7 @@ export const DEFAULT_CONFIG: Config = {
     minUserChars: 200,
   },
   activity: { enabled: true, every: 60, days: 14, github: false, sources: [] },
+  curator: { enabled: true, everyDays: 7, idleHours: 2, staleDays: 60, archiveDays: 120, merge: true, pinned: [], runners: [] },
 };
 
 export function configPath(ctx: Ctx): string {
@@ -154,6 +171,7 @@ export function loadConfig(ctx: Ctx): Config {
     context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
     job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
     activity: { ...DEFAULT_CONFIG.activity, ...(parsed.activity ?? {}) },
+    curator: { ...DEFAULT_CONFIG.curator, ...(parsed.curator ?? {}) },
     harnesses: parsed.harnesses ?? [],
   };
 }

@@ -96,3 +96,13 @@ export function findBin(name: string, ctx: Ctx): string | null {
   }
   return null;
 }
+
+/** Move a file or folder, creating the destination's parent. */
+export function movePath(ctx: Ctx, from: string, to: string): void {
+  if (ctx.dryRun) {
+    ctx.out(`  [dry-run] move ${pretty(from, ctx)} to ${pretty(to, ctx)}`);
+    return;
+  }
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(from, to);
+}

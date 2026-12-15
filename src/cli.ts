@@ -23,7 +23,8 @@ import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js'
 import { describeMcp, registerMcp, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
 import { type ImportReport, importFrom } from './import.js';
-import { describeJob, type JobRunner, jobRunners, proposals, review, runJob } from './job.js';
+import { describeJob, type JobRunner, jobRunners, proposals, releaseLock, review, runJob, takeLock } from './job.js';
+import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from './curator.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
 import { installSchedule, removeSchedule } from './schedule.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook } from './hooks.js';
@@ -74,6 +75,8 @@ Memory
                                                           Saved tools: one call that returns only what's needed
   friday tool want <name> "<system, calls made, fields needed>"   Note a tool idea; background work drafts it
   friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
+  friday curator [status | run | restore <name> | pin <name> | unpin <name>]
+                                                          Weekly tidy: unused skills, tools, topics archived, never deleted
   friday history [-n 20]                                  Recent memory changes
   friday undo                                             Revert the last memory change
 
@@ -240,6 +243,18 @@ function afterChange(ctx: Ctx, cfg: Config, message: string): void {
   if (pending.length) ctx.out(`Note: this sandbox can't write ${pending.join(', ')} config, so those tools refresh at the next \`friday sync\` run outside it.`);
 }
 
+function reportCurator(ctx: Ctx, cfg: Config, c: CuratorRun): void {
+  const parts = [
+    c.stale.length ? `stale ${c.stale.join(', ')}` : '',
+    c.archived.length ? `archived ${c.archived.join(', ')}` : '',
+    c.merged.length ? `merged ${c.merged.map((m) => `${m.fold.join('+')} into ${m.keep}`).join(', ')}` : '',
+    c.error ? `! ${c.error}` : '',
+  ].filter(Boolean);
+  ctx.out(`Curator: ${parts.length ? parts.join('; ') : 'nothing to tidy'}.`);
+  if (c.archived.length || c.merged.length) afterChange(ctx, cfg, `friday: curator${c.archived.length ? ` archive ${c.archived.length}` : ''}${c.merged.length ? ` merge ${c.merged.length}` : ''}`);
+  else if (cfg.git && !ctx.dryRun && c.stale.length) gitCommit(ctx, 'friday: curator marks');
+}
+
 /** Turn a sandbox refusal on ~/.friday into a fix the user can apply. */
 export function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
   const where = e.path ? pretty(e.path, ctx) : 'a file';
@@ -393,18 +408,29 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const cfg = loadConfig(ctx);
       const sub = args.pos[0] ?? 'status';
       if (sub === 'run') {
-        // Reconcile first (model-free), then the programs that read it, then distillation.
-        const a = await pollActivity(ctx, cfg);
-        if (a.polled) out(`Activity: ${a.items} item(s), ${a.logged} new event(s).${Object.keys(a.errors).length ? ` ! ${Object.entries(a.errors).map(([k, v]) => `${k}: ${v}`).join('; ')}` : ''}`);
-        for (const r of runPrograms(ctx, cfg).filter((x) => x.ran)) {
-          out(`Program ${r.name}: ${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.${r.error ? ` ! ${r.error}` : ''}`);
+        // One run at a time, so background work never makes two model calls at once.
+        if (!takeLock(ctx, 'run')) {
+          out('Another background run is still going; this one stops.');
+          return 0;
         }
-        const b = buildQueuedTools(ctx, cfg);
-        const tb = [b.drafted.length ? `drafted ${b.drafted.join(', ')}` : '', b.blocked.length ? `blocked ${b.blocked.join(', ')}` : '', b.error ? `! ${b.error}` : ''].filter(Boolean);
-        if (tb.length) out(`Tools: ${tb.join('; ')}.`);
-        const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
-        out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
-        return s.lastError ? 1 : 0;
+        try {
+          // Reconcile first (model-free), then the programs that read it, then distillation, then the curator.
+          const a = await pollActivity(ctx, cfg);
+          if (a.polled) out(`Activity: ${a.items} item(s), ${a.logged} new event(s).${Object.keys(a.errors).length ? ` ! ${Object.entries(a.errors).map(([k, v]) => `${k}: ${v}`).join('; ')}` : ''}`);
+          for (const r of runPrograms(ctx, cfg).filter((x) => x.ran)) {
+            out(`Program ${r.name}: ${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.${r.error ? ` ! ${r.error}` : ''}`);
+          }
+          const b = buildQueuedTools(ctx, cfg);
+          const tb = [b.drafted.length ? `drafted ${b.drafted.join(', ')}` : '', b.blocked.length ? `blocked ${b.blocked.join(', ')}` : '', b.error ? `! ${b.error}` : ''].filter(Boolean);
+          if (tb.length) out(`Tools: ${tb.join('; ')}.`);
+          const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
+          out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
+          const c = runCurator(ctx, cfg);
+          if (c.ran) reportCurator(ctx, cfg, c);
+          return s.lastError ? 1 : 0;
+        } finally {
+          releaseLock(ctx, 'run');
+        }
       }
       if (sub === 'on' || sub === 'off') {
         cfg.job.enabled = sub === 'on';
@@ -416,6 +442,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const l of describeJob(ctx, cfg)) out(l);
         for (const l of describeActivity(ctx, cfg)) out(l);
         for (const l of describePrograms(ctx)) out(l);
+        for (const l of describeCurator(ctx, cfg)) out(l);
         return 0;
       }
       if (sub === 'use') {
@@ -468,7 +495,13 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (sub === 'run') {
         // Run now: reconcile first, so the check reads the current state, then ignore the schedule.
         await pollActivity(ctx, cfg, { force: true });
-        const r = runProgram(ctx, cfg, p, { force: true });
+        if (!takeLock(ctx, 'run')) throw new FridayError('A background run is going; try again when it ends.');
+        let r: ReturnType<typeof runProgram>;
+        try {
+          r = runProgram(ctx, cfg, p, { force: true });
+        } finally {
+          releaseLock(ctx, 'run');
+        }
         if (r.error) out(`! ${r.error}`);
         out(r.raised.length ? `Raised ${r.raised.length}:` : `Nothing new${r.resolved ? `; ${r.resolved} resolved` : ''}.`);
         for (const t of r.raised) out(`  - ${t}`);
@@ -547,6 +580,40 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         return 0;
       }
       throw new FridayError('friday tool [list | run <name> [args...] | new <name> | want <name> "<note>" | queue | approve <name> | reject <name>]');
+    }
+
+    case 'curator': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'status';
+      const name = args.pos[1];
+      if (sub === 'status') {
+        for (const l of describeCurator(ctx, cfg)) out(l);
+        return 0;
+      }
+      if (sub === 'run') {
+        if (!takeLock(ctx, 'run')) throw new FridayError('A background run is going; try again when it ends.');
+        try {
+          reportCurator(ctx, cfg, runCurator(ctx, cfg, { force: true }));
+        } finally {
+          releaseLock(ctx, 'run');
+        }
+        return 0;
+      }
+      if (!name) throw new FridayError(`friday curator ${sub} <name>`);
+      if (sub === 'restore') {
+        const r = restoreItem(ctx, name);
+        afterChange(ctx, cfg, `friday: restore ${r.kind} ${name}`);
+        out(`Restored ${r.kind} ${name} to ${pretty(r.path, ctx)}.`);
+        return 0;
+      }
+      if (sub === 'pin' || sub === 'unpin') {
+        setPinned(cfg, name, sub === 'pin');
+        saveConfig(ctx, cfg);
+        if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: curator ${sub} ${name}`);
+        out(sub === 'pin' ? `Pinned ${name}: the curator leaves it alone.` : `Unpinned ${name}.`);
+        return 0;
+      }
+      throw new FridayError('friday curator [status | run | restore <name> | pin <name> | unpin <name>]');
     }
 
     case 'models': {
