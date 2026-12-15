@@ -18,10 +18,13 @@ Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a
 | `archived/<kind>/` | Skills, tools and topics the curator archived after 120 days unused, or merged into another skill. Never deleted | The curator | `friday curator restore <name>`; archived topics are still recalled |
 | `tools/<name>/` | A script that answers one question about one of your systems (GitLab MR threads, Argo CD apps out of sync), printing only the needed fields. Never a token or cookie: those come from an env var or keychain command | Agents with skill `friday-create-tool` when you ask; background work drafts from `inbox/tools.md`; you keep a draft with `friday tool approve` | Kept tools are listed in every tool's instructions; agents run them with `friday tool run` or MCP `run_tool` |
 | `programs/*.md` | Agents you asked for: what to look at, when (on a schedule or once), what to prepare. None ship | Agents with skill `friday-create-agent` when you ask, or you | Run by the background job; results in `inbox/digest.md` |
+| `agents/<name>.md` | Subagents: a role a tool can hand a piece of work to (a reviewer, a release-notes writer) | Agents with skill `friday-create-agent` when you ask, or you | Written into each tool's agents folder as `friday-<name>` |
+| `hooks/<name>/HOOK.md` | A script a tool runs on an event: session start, each prompt, before or after a tool call | Agents with skill `friday-create-hook` when you ask, or you | Registered in each tool's hooks under its own event name |
 | `prep/*.md` | Plans a program drafted for you to review, one per ticket. Nothing is started | Programs with `then: prepare` | Named in the digest line; the agent reads it when you say proceed |
 | `inbox/agent.md` | Open work from earlier sessions | The background job | The next session in that project starts with it |
 | `inbox/user.md` | Proposed edits to USER and RULES, with your own words as evidence | The background job | `friday review` |
 | `inbox/digest.md` | What agents found, and what the curator marked or archived | Agents, the curator | Session start (a few new items a day), `friday digest` |
+| `inbox/ideas.md` | Skills, agents, subagents and hooks an agent suggested, one line each, open, done or declined | `friday suggest` (agents, when you say not now), the background job (at most one per session, when work plainly repeats) | Session start asks about them once a day; `friday ideas` |
 | `inbox/tools.md` | Tool ideas agents noted mid-task, one line each, with a status (proposed, drafted, approved, blocked, rejected) | `friday tool want` (agents, unasked), the background job, `approve`/`reject` | `friday tool queue`; a ready draft is announced in the digest |
 | `sessions/`, `conversations/` | Every tool's sessions as plain conversation; conversations an agent saved | Hooks, `friday archive`, `friday save-conversation` | Through `recall` |
 | `imports/<tool>/` | Copies of what each tool already knew | `friday import` | Through `recall` |
@@ -36,6 +39,8 @@ Friday keeps everything in `~/.friday`. Each file has one job, one writer, and a
 - **Does nearly every session in every tool need it?** `MEMORY.md`, and only when you ask to keep it for good. Everything in it costs tokens in every session, so it stays small.
 - **Anything else worth knowing later?** The journal, through `remember`. It is dated, tagged with the tool and project, and `recall` finds it.
 - **Steps?** A skill.
+- **A role a tool should hand work to?** A subagent (`agents/`).
+- **Something to check on every prompt, tool call or session?** A hook (`hooks/`).
 - **A script that fetches something from one of your systems?** A tool. Mid-task, an agent only notes the idea (`tool want`); the tool is drafted later.
 - **Already in the repo, its docs or the ticket?** Leave it there. Friday is personal memory; it never writes project files.
 

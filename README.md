@@ -34,6 +34,8 @@ What makes it one personal AI, and where each piece stands:
   journal/YYYY-MM-DD.md       raw notes from every tool (`friday remember`)
   activity/YYYY-MM-DD.md      what happened in your trackers and code hosts, logged by code, no model (`friday activity`)
   programs/*.md               agents you asked for, run by the background job on a schedule or once (`friday program`)
+  agents/<name>.md            subagents, written into each tool's own agents folder as friday-<name> (`friday sync`)
+  hooks/<name>/HOOK.md        your hooks, registered in each tool under that tool's event name
   prep/*.md                   plans an agent prepared for you to review; nothing is started
   archived/                   skills, tools and topics the curator archived for disuse (`friday curator restore`)
   tools/<name>/               small scripts agents wrote for your systems (TOOL.md + script; `friday tool`)
@@ -43,6 +45,7 @@ What makes it one personal AI, and where each piece stands:
   inbox/user.md               what the background job proposes for USER and RULES (`friday review`)
   inbox/digest.md             what programs found, newest day first; tick a line or `friday digest done`
   inbox/tools.md              tool ideas agents noted mid-task, drafted in the background (`friday tool queue`)
+  inbox/ideas.md              skills, agents, subagents and hooks an agent suggested; asked about at session start (`friday ideas`)
   imports/<tool>/             copies of what each tool already knew (`friday import`)
   skills/<name>/SKILL.md      shared skills, installed into every tool
   instructions/base.md        the template every tool receives (edit it)
@@ -72,6 +75,28 @@ Friday renders one instruction file per tool from `base.md` plus your memory, th
 - **Repo files are never touched.** Personal memory never goes into `.github/copilot-instructions.md` or a project `AGENTS.md`.
 - **Easy to find and clean up.** Skills are always `friday-*` (`friday teach --skill deploy` installs `friday-deploy`), Friday's own files are `friday*`, shared files carry `friday:start`/`friday:end` markers, and `friday files` lists all of it.
 - `COPILOT_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `FRIDAY_HOME` are honoured.
+
+### What a session starts with
+
+1. **The instruction file** (above): soul, you, your rules, memory, the last few days of notes agents wrote on purpose, and the saved tools. Re-rendered after every `remember`, `teach` or edit.
+2. **The start hook** (`friday hook start`, once per session and again after a clear or compaction) adds: per-model instructions; up to 3 new digest lines; up to 3 things waiting for your OK (rules or facts the background job learned, ideas an agent suggested), each shown once a day; open work left in this project; and this project's notes, including what the background job distilled from earlier sessions.
+3. **`recall`** for everything else, on demand: journal, topics, activity, every past session.
+
+The background job is what learns: after sessions end it distills them into notes (journal), open work (`inbox/agent.md`), proposed rules and facts about you (`inbox/user.md`, kept only through `friday review`) and, when work plainly repeats, an idea for a skill, tool or agent (`inbox/ideas.md`).
+
+### Skills, subagents, hooks and agents in each tool
+
+You write each once in `~/.friday`; `friday sync` puts it where each tool reads it, in that tool's format. The `friday-create-*` skills tell any agent how to write one.
+
+| You write | Devin | Copilot | Codex | Claude Code |
+|---|---|---|---|---|
+| Skill `skills/<n>/SKILL.md` (`friday-create-skill`) | `~/.agents/skills/friday-<n>` | `~/.agents/skills/friday-<n>` | `~/.agents/skills/friday-<n>` | `~/.claude/skills/friday-<n>` |
+| Subagent `agents/<n>.md` (`friday-create-agent`) | `~/.config/devin/agents/friday-<n>.md` | `~/.copilot/agents/friday-<n>.agent.md` | `~/.codex/agents/friday-<n>.toml` | `~/.claude/agents/friday-<n>.md` |
+| Hook `hooks/<n>/HOOK.md` (`friday-create-hook`) | `SessionStart`, `PreToolUse`, … in `~/.config/devin/config.json` | `sessionStart`, `preToolUse`, … in `~/.copilot/hooks/friday.json` | `SessionStart`, `PreToolUse`, … in `~/.codex/hooks.json` | same names in `~/.claude/settings.json` |
+| Background agent `programs/<n>.md` (`friday-create-agent`) | run by `friday job`, in whichever tool is the runner | | | |
+| Tool `tools/<n>/` (`friday-create-tool`) | listed in every tool's instructions; run with `friday tool run` or MCP `run_tool` | | | |
+
+A hook's `on` is one of `start`, `prompt`, `pre-tool`, `post-tool`, `stop`, `end`, `compact`; `match` filters tool calls (a regex on the tool's own tool name, so `<tool>.match` sets it per tool). Its script gets the tool's JSON on stdin and answers in that tool's way: exit 2 blocks in all four. Files Friday didn't write are never overwritten.
 
 Agents reach memory two ways. `friday install` registers an **MCP server** named `friday` (tools `recall`, `remember`, `teach`, `save_conversation`) through each tool's own CLI (`devin mcp add -s user`, `copilot mcp add`, `codex mcp add`, `claude mcp add --scope user`). The tool starts it itself, outside the agent's command sandbox. And every tool gets **plain terminal commands**, which work even where an org has MCP disabled:
 
@@ -143,7 +168,7 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday save-conversation [--title T] <--session \| - \| --file F>` | Save a verbatim conversation (agents run this via the skill). `--session` copies the calling Claude Code, Codex or Copilot CLI session from its transcript. |
 | `friday backup [list\|create\|restore [n\|id]]` | Every install, uninstall and sync that changes files outside `~/.friday` snapshots them first; the last 5 sets are kept. `restore` puts files and the installed-tool list back (and is itself backed up). |
 | `friday mcp` | The MCP server (stdio). Tools start it; you don't. `install --no-mcp` skips registering it. |
-| `friday hook <start\|end\|compact> --tool <id>` | The session hook. Tools run it; you don't. |
+| `friday hook <start\|end\|compact> --tool <id>`, `friday hook run <name> --tool <id>` | Session hooks and your own hooks. Tools run them; you don't. |
 | `friday import [tool...]` | Copy what the tools already know into `~/.friday/imports/` (install asks; this refreshes). |
 | `friday job [status\|run\|on\|off]` | The background job that distills finished sessions. |
 | `friday job use <tool>[/model[/effort\|tier]] ...` | Who does background work, tried in order. |
@@ -155,6 +180,8 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday curator [status \| run \| restore <name> \| pin <name> \| unpin <name>]` | The weekly tidy of unused skills, tools and topics. `run` runs it now. |
 | `friday digest [--all] \| done <n,...>` | What agents found. `done` ticks items off. |
 | `friday review [--accept 1,2] [--reject 3]` | Keep or drop what the job proposes for USER.md and RULES.md. |
+| `friday suggest <skill\|tool\|agent\|subagent\|hook> <name> "<why>"` | Keep an idea for later (agents run this when you say "not now"). A tool idea goes to the tool queue. |
+| `friday ideas [--all] \| done <n,...> \| reject <n,...>` | Ideas waiting for your yes. A rejected idea is never suggested again. |
 | `friday files` | Everything Friday wrote outside `~/.friday`. All of it is named `friday*` or sits between `friday:start`/`friday:end` markers. |
 | `friday history`, `friday undo` | Memory change log and revert. |
 

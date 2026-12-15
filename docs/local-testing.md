@@ -161,3 +161,20 @@ The container that built these has no logged-in tools, no real sessions and no d
 | 10.9 | Merge quality | Have two skills that do the same job, `friday curator run` with a real runner | One merged skill keeps every case and command from both; the other is in `archived/skills/`; a second run makes no model call | |
 | 10.10 | One run at a time | Start `friday job run` twice at once | The second says another run is going; `friday job status` counts calls from one run only | |
 
+
+## 11. Subagents, your hooks, suggestions
+
+Built against throwaway homes and the CLIs' help text, never a logged-in session.
+
+| # | Check | How | Expected | Result |
+|---|---|---|---|---|
+| 11.1 | Subagent in Claude Code | Ask "make me a subagent that reviews diffs for missing tests", then `/agents` | `~/.friday/agents/<name>.md`, and `friday-<name>` listed; "use the friday-<name> agent on this diff" runs it | |
+| 11.2 | Subagent in Copilot CLI | `friday sync`, then `/agent` in `copilot` | `friday-<name>` in the list, no warning about unknown fields | |
+| 11.3 | Subagent in Codex | `friday sync`, then ask Codex to spawn `friday-<name>` | It starts it with the instructions from the TOML; with `CODEX_HOME` set, the file is under it and still found | |
+| 11.4 | Subagent in Devin | `friday sync`, then ask Devin to use `friday-<name>` | Found under `~/.config/devin/agents/` (Windows `%APPDATA%\devin\agents\`) | |
+| 11.5 | Hook blocks in each tool | A `pre-tool` hook matching shell commands that exits 2 on `rm -rf` (skill `friday-create-hook` has the example), then ask each tool to run `rm -rf /tmp/x` | Blocked in all four, with the hook's message shown to the model. Record Devin's real tool names in docs/harnesses.md | |
+| 11.6 | Prompt hook adds context | A `prompt` hook that prints one line | Claude Code and Codex show it to the model; Copilot only with `additionalContext` JSON | |
+| 11.7 | Codex trust | After `friday sync` with a new hook | Codex asks once to trust it; nothing runs before you do | |
+| 11.8 | Ideas at start | `friday suggest skill release-notes "we wrote release notes by hand three times"`, then open a new session in any tool | The agent asks about it once, briefly; on yes it uses `friday-create-skill` and runs `friday ideas done 1`; a second session the same day doesn't ask again | |
+| 11.9 | Inline suggestion | Work through a multi-step task you'll repeat, in any tool | One line at the end of a reply offering to keep it; nothing built until you say yes | |
+| 11.10 | Distilled notes at start | After a `friday job run` with a real runner, open a new session in the same project | The start context lists that day's distilled notes for the project | |

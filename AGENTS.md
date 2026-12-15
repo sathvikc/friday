@@ -34,13 +34,15 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/memory.ts` | remember / recall / teach / forget / save-conversation, journal, caps, routing, `friday-` skill prefix. |
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
 | `src/search.ts` | BM25 ranking for `recall` and transcript search: stemming, synonyms, prefixes, recency weight. |
-| `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes at start, capture at end and before compaction. |
+| `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes at start, capture at end and before compaction; the user's own hooks (`hooks/<name>/HOOK.md`, events mapped by `AdapterSpec.hooks.names`, run by `friday hook run`). |
 | `src/import.ts` | `friday import`: copies each tool's own instructions and local memory into `imports/<tool>/` (`AdapterSpec.import`). |
 | `src/job.ts` | The background job: model-free survey and plan (live first, busiest projects, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`. |
 | `src/activity.ts` | The activity log: model-free polls of GitHub (`gh`), Jira and user commands into `activity/<day>.md`, each event once, snapshot in `.cache/activity.json`. |
 | `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `prep/`, and the digest lines the start hook shows. |
 | `src/tools.ts` | Saved tools (`tools/<name>/TOOL.md` + script): parse, run with the secret from `secretEnv`/`secretCommand` as `FRIDAY_SECRET`, cap output at `max`, exit 3 = expired sign-in, refuse secrets in files and background runs of writers and drafts; scaffold; the list agents see. |
 | `src/toolqueue.ts` | Tool ideas in `inbox/tools.md`: `want` (agents, mid-task), drafting in the job with tools off, `approve`/`reject`. |
+| `src/ideas.ts` | Ideas in `inbox/ideas.md` (skill, tool, agent, subagent, hook): `suggest` from agents and the distill step, `ideas done/reject`, and `waitingForUser`, the start-hook lines for proposals and ideas (each once a day). |
+| `src/subagents.ts` | Subagents: `~/.friday/agents/<name>.md` rendered as `friday-<name>` into each tool's agents folder (`AdapterSpec.agents`, Markdown or Codex TOML), `<tool>.<field>` pass-through, `only`, never overwriting a file without the marker. |
 | `src/curator.ts` | The curator: weekly when idle, stale and archived marks for agent-made skills, tools and topics (never deletes), one model call to merge overlapping skills, `friday curator`. |
 | `src/usage.ts` | When each skill, tool and topic was last used (`.cache/usage.json`), for the curator. |
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |

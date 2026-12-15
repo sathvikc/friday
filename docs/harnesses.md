@@ -98,6 +98,21 @@ Not verified yet: whether each tool runs MCP servers outside the agent's command
 - Browser preset: npm `@playwright/mcp` (Microsoft), checked 2026-12-15 with `npm view @playwright/mcp version bin`: version 0.0.87, bin `playwright-mcp`. Started as `npx -y @playwright/mcp@latest` (its README's form). Not yet run inside each tool on a real machine (docs/local-testing.md 10.4); GUI apps need `npx` on the PATH they start with.
 - Computer use: no server verified yet (R34).
 
+## Subagents (2026-12-15)
+Friday writes `~/.friday/agents/<name>.md` as `friday-<name>` in each tool's own format.
+- **Claude Code:** `~/.claude/agents/<name>.md` (`$CLAUDE_CONFIG_DIR`), Markdown with front matter `name` and `description` required, `tools`, `model` and more optional; the folder is read recursively. Source: code.claude.com/docs/en/sub-agents.
+- **Copilot CLI:** `~/.copilot/agents/<name>.agent.md` (`$COPILOT_HOME`); the file name is the agent's id, `description` required, `tools` like `[read, search]`, `model` optional, unknown fields warned about. It does not read `~/.claude/agents`. Source: `copilot help agents`, 1.0.126.
+- **Codex:** `~/.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`; `model` and `model_reasoning_effort` optional. Source: Codex docs (agent configuration, subagents), CLI 0.177.4. Unverified: that `CODEX_HOME` moves this folder (Friday assumes it does, like the rest of Codex's config).
+- **Devin:** `~/.config/devin/agents/<name>.md` (Windows `%APPDATA%\devin\agents\`), experimental; the file name is the id; front matter `description`, `model`, `allowed-tools` (alias `tools`), `max-nesting`. Source: docs.devin.ai/cli/subagents.
+- Not verified on a real logged-in tool yet: that each one lists and starts `friday-<name>` (docs/local-testing.md 11).
+
+## User hooks (2026-12-15)
+`~/.friday/hooks/<name>/HOOK.md` is registered next to Friday's own session hooks, under each tool's event name (`AdapterSpec.hooks.names`), running `friday hook run <name> --tool <id>`, which passes stdin, stdout, stderr and the exit code through.
+- **Claude Code:** `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SessionEnd`, `PreCompact`; matcher on tool names `Bash`, `Edit`, `Write`, `Read`…; exit 2 blocks with stderr to the model.
+- **Codex:** the same event names in `hooks.json`; shell commands match `Bash`, edits match `apply_patch|Edit|Write`; exit 2 or JSON `permissionDecision: "deny"` blocks; SessionStart and UserPromptSubmit take plain stdout or `additionalContext`. Codex asks the user to trust a new or changed hook.
+- **Copilot CLI:** `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop`, `sessionEnd`, `preCompact`; matcher is a regex on the tool name; block with JSON `permissionDecision: "deny"`; `additionalContext` on userPromptSubmitted and postToolUse; fields are camelCase (`sessionId`, `toolName`, `toolArgs`). Source: `copilot help hooks`, 1.0.126.
+- **Devin:** Claude-style names (no compaction event); matcher is a regex on `tool_name` (`exec`, `edit`, `write`, `apply_patch`, `read`, `grep`…); its docs block with exit 2. Unverified: the full list of tool names, and whether JSON deny works too.
+
 ## Detecting which tool ran `friday`
 
 `src/source.ts`. Order: `--from` / `FRIDAY_SOURCE`, then the nearest ancestor process that is a known tool (`ps -A -o pid=,ppid=,args=`, one call; skipped on Windows, where a process query costs about a second), then env markers, then `cli`.
