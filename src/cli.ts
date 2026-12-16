@@ -1013,7 +1013,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         } else {
           const project = projectInfo(ctx.cwd, ctx.home)?.name;
           if (!project) throw new FridayError('Not in a repo: run it from the repo the preference is for, or use --topic.');
-          r = teachProject(ctx, cfg, project, textArg(args));
+          r = teachProject(ctx, cfg.facts.confirmAfter, project, textArg(args));
           where = project;
         }
         if (r.status === 'exists') {

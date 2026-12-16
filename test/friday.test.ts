@@ -2938,7 +2938,7 @@ test('scopes: a project preference reaches sessions in that repo only', async ()
   await assert.rejects(cli({ ...ctx, cwd: home }, 'teach', '--project', 'x'), /Not in a repo/);
 
   const cfg = loadConfig(ctx);
-  setSummary(ctx, cfg, 'ledger', 'Pool raised to 50; the migration PR waits on review.', '2026-12-07');
+  setSummary(ctx, cfg.facts.confirmAfter, 'ledger', 'Pool raised to 50; the migration PR waits on review.', '2026-12-07');
   const at = (cwd: string, id: string) => JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: id, cwd, source: 'startup' }) || '{}').hookSpecificOutput?.additionalContext ?? '';
   const here = at(ledger, 'a');
   assert.match(here, /preferences for ledger, in their words[^\n]*\n- Use pnpm here, never npm/);
@@ -3017,4 +3017,62 @@ test('scopes: a topic comes in when a prompt names it, once per session, and at 
   // MCP teach picks the scope.
   const mcp = await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'teach', arguments: { text: 'Prefer idempotent consumers', topic: 'kafka' } } }, { ...ctx, dryRun: false }, run, '9.9.9');
   assert.ok(JSON.stringify(mcp).includes('Learned for topic kafka'), JSON.stringify(mcp));
+});
+
+test('scopes: the job writes the summary, files topic facts and scoped preferences, and numbers project and topic facts as one list', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--import');
+  await cli(ctx, 'topic', 'new', 'kafka', '--description', 'Kafka at Acme');
+  learnTopic(ctx, 3, 'kafka', { notes: ['lag is measured in Grafana'], confirms: [], contradicts: [], day: '2026-12-01' });
+  const cfg = loadConfig(ctx);
+  cfg.job.minUserTurns = 1;
+  cfg.job.minUserChars = 0;
+  const repo = path.join(home, 'w/ledger');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const session = (id: string, day: number, text: string) => {
+    const t = path.join(home, `.claude/projects/-w-ledger/${id}.jsonl`);
+    fs.mkdirSync(path.dirname(t), { recursive: true });
+    fs.writeFileSync(t, JSON.stringify({ type: 'user', cwd: repo, message: { role: 'user', content: text } }) + '\n');
+    fs.utimesSync(t, new Date(2026, 11, day, 15, 0), new Date(2026, 11, day, 15, 0));
+  };
+  const prompts: string[] = [];
+  const answer = (a: string) => (_c: unknown, _a: unknown, prompt: string) => (prompts.push(prompt), a);
+  session('s1', 2, 'kafka lag again. In this repo use pnpm. With Kafka never restart consumers blindly. Always rebase.');
+  runJob(ctx, cfg, {
+    runner: answer(
+      JSON.stringify({
+        summary: 'Raised the pool to 50; PR #12 waits on review.',
+        notes: ['ledger pool is 50'],
+        topics: [{ topic: 'kafka', text: 'lag alerts fire at 10k messages' }, { topic: 'Bad Name!', text: 'x' }],
+        confirms: [1],
+        rules: [
+          { text: 'Use pnpm in this repo', evidence: 'in this repo use pnpm', scope: 'project' },
+          { text: 'Never restart Kafka consumers blindly', evidence: 'with kafka never restart consumers blindly', scope: 'kafka' },
+        ],
+        user: [],
+      }),
+    ),
+  });
+  assert.ok(prompts[0]!.includes('Where work stood:\n(nothing yet)'), prompts[0]);
+  assert.ok(prompts[0]!.includes('Topics:\n- kafka: Kafka at Acme'));
+  assert.ok(prompts[0]!.includes('Learned so far:\n1. [kafka] lag is measured in Grafana'));
+  const project = read('.friday/memory/projects/ledger.md')!;
+  assert.match(project, /## Summary\nRaised the pool to 50; PR #12 waits on review\. \(2026-12-02\)/);
+  assert.match(project, /## Preferences\n- Use pnpm in this repo/);
+  assert.match(project, /- \[ \] ledger pool is 50 \(1 session/);
+  const kafka = readTopic(ctx, 'kafka')!;
+  assert.deepEqual(kafka.doc.preferences, ['Never restart Kafka consumers blindly']);
+  assert.deepEqual(kafka.doc.learned.map((f) => [f.text, f.seen]), [['lag is measured in Grafana', 2], ['lag alerts fire at 10k messages', 1]]);
+  assert.ok(!fs.existsSync(path.join(home, '.friday/memory/topics/bad-name.md')));
+  assert.ok(!(read('.friday/inbox/user.md') ?? '').includes('pnpm'), 'a scoped preference is not a global proposal');
+
+  session('s2', 3, 'kafka is fine now, pool raised to 80');
+  runJob(ctx, cfg, { runner: answer('{"summary":"Pool now 80; PR #12 merged.","notes":[],"confirms":[3],"contradicts":[{"n":1,"now":"ledger pool is 80"}]}') });
+  assert.ok(prompts[1]!.includes('Where work stood:\nRaised the pool to 50; PR #12 waits on review. (2026-12-02)'), prompts[1]);
+  assert.ok(prompts[1]!.includes('Learned so far:\n1. ledger pool is 50\n2. [kafka] lag is measured in Grafana\n3. [kafka] lag alerts fire at 10k messages'));
+  const after = read('.friday/memory/projects/ledger.md')!;
+  assert.match(after, /## Summary\nPool now 80; PR #12 merged\. \(2026-12-03\)\n/);
+  assert.match(after, /ledger pool is 80 .*was: ledger pool is 50/);
+  assert.deepEqual(readTopic(ctx, 'kafka')!.doc.learned.map((f) => f.seen), [2, 2], 'confirm 3 reached the topic, not the project');
 });

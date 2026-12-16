@@ -24,7 +24,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
-import type { Config } from './config.js';
 import { readText, writeText } from './fsx.js';
 import { parseFrontMatter } from './frontmatter.js';
 import { type Batch, type FactDoc, factsFile, formatFactDoc, learnInto, type Learned, parseFactDoc, readFacts, writeFacts } from './facts.js';
@@ -120,10 +119,10 @@ function addPreference(list: string[], text: string): boolean {
   return true;
 }
 
-export function teachProject(ctx: Ctx, cfg: Config, project: string, text: string): { file: string; status: 'added' | 'exists' } {
+export function teachProject(ctx: Ctx, confirmAfter: number, project: string, text: string): { file: string; status: 'added' | 'exists' } {
   const f = readFacts(ctx, project);
   const added = addPreference(f.preferences, text);
-  if (added) writeFacts(ctx, project, f, cfg.facts.confirmAfter);
+  if (added) writeFacts(ctx, project, f, confirmAfter);
   return { file: factsFile(ctx, project), status: added ? 'added' : 'exists' };
 }
 
@@ -135,12 +134,12 @@ export function teachTopic(ctx: Ctx, name: string, text: string): { file: string
 }
 
 /** The background job's word on where a project stands: replaces the last one. */
-export function setSummary(ctx: Ctx, cfg: Config, project: string, text: string, day: string): void {
+export function setSummary(ctx: Ctx, confirmAfter: number, project: string, text: string, day: string): void {
   const line = oneLine(text).slice(0, 600);
   if (!line) return;
   const f = readFacts(ctx, project);
   f.summary = [`${line} (${day})`];
-  writeFacts(ctx, project, f, cfg.facts.confirmAfter);
+  writeFacts(ctx, project, f, confirmAfter);
 }
 
 /** Learned facts for a topic, the same steps as a project's (facts.ts), creating the topic when new. */
