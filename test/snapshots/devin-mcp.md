@@ -32,7 +32,7 @@ Use the `friday` MCP tools (`recall`, `remember`, `teach`, `save_conversation`, 
 
 Where each kind of thing goes:
 - About the user (role, team, stack, what they own): `teach --as user`.
-- How to work, in the user's words ("always", "never", "I prefer"): `teach --as rule`.
+- How to work, in the user's words ("always", "never", "I prefer"): `teach --as rule`. Scope it to what they said: only in this repo, `teach --project`; only for one subject or concept (a system, a library, a practice), `teach --topic <name>`.
 - A fact nearly every session needs, and only when the user asks to keep it for good: `teach --as memory`. It is loaded everywhere and capped, so keep it rare.
 - Everything else you learn (decisions, causes, how a system works, where work stands): `remember`. It is dated, and `recall` finds it.
 - Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.

@@ -14,7 +14,7 @@ import { type SubagentReport, installSubagents, installedSubagents, removeSubage
 
 export const MANAGED_MARKER = '.friday-managed';
 
-const HOOK_LABELS = { start: 'project notes at session start', end: 'capture at session end', compact: 'capture before compaction' } as const;
+const HOOK_LABELS = { start: 'project notes at session start', prompt: 'topics a prompt names', end: 'capture at session end', compact: 'capture before compaction' } as const;
 
 export interface InstallReport {
   id: string;

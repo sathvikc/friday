@@ -49,18 +49,31 @@ export interface Fact {
 export type Contradiction = number | { n: number; now?: string; impact?: 'none' | 'minor' | 'major'; why?: string };
 
 export interface ProjectFacts {
+  /** Where work in the project stands, rewritten by the background job (latest sessions win). */
+  summary: string[];
+  /** How the user wants work done here, in their words: taught (`teach --project`) or said in a session. */
+  preferences: string[];
   learned: Fact[];
   counted: string[];
+}
+
+/**
+ * A project file or a topic file: Friday's own sections (Summary, Preferences, Learned, Counted) and
+ * everything else (a topic's front matter, title and notes) kept as written, in order.
+ */
+export interface FactDoc extends ProjectFacts {
+  rest: string[];
 }
 
 const NONE = '_none';
 const slug = (project: string | undefined) => (project ? project.replace(/[^\w.-]+/g, '-').slice(0, 80) : NONE);
 export const factsDir = projectsDir;
-const factsFile = (ctx: Ctx, project: string | undefined) => path.join(factsDir(ctx), `${slug(project)}.md`);
+export const factsFile = (ctx: Ctx, project: string | undefined) => path.join(factsDir(ctx), `${slug(project)}.md`);
 
 const LEARNED_RE = /^- \[( |x|\?|-)\] (.+) \((?:(\d+) sessions?, last|dropped) (\d{4}-\d{2}-\d{2})((?:, (?:was|doubted|why): .+?)*)\)$/;
 const STATE: Record<string, Fact['state']> = { ' ': 'pending', x: 'confirmed', '?': 'doubted', '-': 'dropped' };
 const MARK: Record<Fact['state'], string> = { pending: ' ', confirmed: 'x', doubted: '?', dropped: '-' };
+const SECTIONS = ['summary', 'preferences', 'learned', 'counted'] as const;
 
 function extras(tail: string): Pick<Fact, 'was' | 'doubted' | 'why'> {
   const out: Pick<Fact, 'was' | 'doubted' | 'why'> = {};
@@ -72,35 +85,78 @@ function extras(tail: string): Pick<Fact, 'was' | 'doubted' | 'why'> {
 }
 const squash = (s: string) => s.toLowerCase().replace(/[`"'.]/g, '').replace(/\s+/g, ' ').trim();
 
-export function readFacts(ctx: Ctx, project: string | undefined): ProjectFacts {
-  const out: ProjectFacts = { learned: [], counted: [] };
-  let section = '';
-  for (const l of (readText(factsFile(ctx, project)) ?? '').split('\n')) {
-    if (l.startsWith('## ')) section = l.slice(3).toLowerCase();
-    else if (section.startsWith('learned')) {
-      const m = LEARNED_RE.exec(l);
-      if (m) out.learned.push({ text: m[2]!, state: STATE[m[1]!]!, seen: Number(m[3] ?? 0), last: m[4]!, ...extras(m[5] ?? '') });
-    } else if (section.startsWith('counted') && l.startsWith('- ')) out.counted.push(l.slice(2));
-  }
-  return out;
+export function parseFactDoc(text: string): FactDoc {
+  const doc: FactDoc = { rest: [], summary: [], preferences: [], learned: [], counted: [] };
+  let section: (typeof SECTIONS)[number] | undefined;
+  let front = false;
+  text.split('\n').forEach((l, i) => {
+    if (i === 0 && l === '---') front = true;
+    else if (front) front = l !== '---';
+    else if (l.startsWith('## ')) {
+      const name = l.slice(3).trim().toLowerCase();
+      section = SECTIONS.find((s) => name.startsWith(s));
+      if (section) return;
+    } else if (section) {
+      if (!l.trim()) return;
+      const m = section === 'learned' ? LEARNED_RE.exec(l) : null;
+      if (section === 'summary') doc.summary.push(l.trim());
+      else if (section === 'preferences' && l.startsWith('- ')) doc.preferences.push(l.slice(2).trim());
+      else if (section === 'counted' && l.startsWith('- ')) doc.counted.push(l.slice(2));
+      else if (m) doc.learned.push({ text: m[2]!, state: STATE[m[1]!]!, seen: Number(m[3] ?? 0), last: m[4]!, ...extras(m[5] ?? '') });
+      // A line Friday doesn't recognise there (a note added under a section) is kept, above the sections.
+      else doc.rest.push(l);
+      return;
+    }
+    doc.rest.push(l);
+  });
+  while (doc.rest.length && !doc.rest[doc.rest.length - 1]!.trim()) doc.rest.pop();
+  return doc;
 }
 
-function writeFacts(ctx: Ctx, project: string | undefined, f: ProjectFacts, confirmAfter: number): void {
-  const more = (x: Fact) => [x.was && `was: ${x.was}`, x.state === 'doubted' && x.doubted && `doubted: ${x.doubted}`, (x.state === 'doubted' || x.state === 'dropped') && x.why && `why: ${x.why}`].filter(Boolean).map((e) => `, ${e}`).join('');
-  const tail = (x: Fact) => (x.state === 'dropped' ? `(dropped ${x.last}${more(x)})` : `(${x.seen} session${x.seen === 1 ? '' : 's'}, last ${x.last}${more(x)})`);
-  const body = [
-    `# Facts: ${project ?? '(no project)'}`,
+export function readFactDoc(file: string): FactDoc {
+  return parseFactDoc(readText(file) ?? '');
+}
+
+/** A project's memory; `rest` holds anything the user wrote there besides Friday's sections. */
+export function readFacts(ctx: Ctx, project: string | undefined): FactDoc {
+  return readFactDoc(factsFile(ctx, project));
+}
+
+function factLine(x: Fact): string {
+  const more = [x.was && `was: ${x.was}`, x.state === 'doubted' && x.doubted && `doubted: ${x.doubted}`, (x.state === 'doubted' || x.state === 'dropped') && x.why && `why: ${x.why}`].filter(Boolean).map((e) => `, ${e}`).join('');
+  const tail = x.state === 'dropped' ? `(dropped ${x.last}${more})` : `(${x.seen} session${x.seen === 1 ? '' : 's'}, last ${x.last}${more})`;
+  return `- [${MARK[x.state]}] ${x.text} ${tail}`;
+}
+
+/** A doc's text: `rest` as written, then Friday's sections; `always` names the sections written even when empty. */
+export function formatFactDoc(doc: FactDoc, always: Array<(typeof SECTIONS)[number]> = []): string {
+  const lines = [...doc.rest];
+  const sec = (key: (typeof SECTIONS)[number], title: string, items: string[]) => {
+    if (!items.length && !always.includes(key)) return;
+    lines.push('', `## ${title}`, ...items);
+  };
+  sec('summary', 'Summary', doc.summary);
+  sec('preferences', 'Preferences', doc.preferences.map((p) => `- ${p}`));
+  sec('learned', 'Learned', doc.learned.map(factLine));
+  sec('counted', 'Counted', doc.counted.map((c) => `- ${c}`));
+  return `${lines.join('\n').replace(/^\n+/, '')}\n`;
+}
+
+function projectHead(project: string | undefined, confirmAfter: number): string[] {
+  return [
+    `# Project: ${project ?? '(no project)'}`,
     '',
-    `Learned from your sessions. A learned fact is used at session start once ${confirmAfter} sessions show it ([x]); when a later session shows it no longer holds, it is fixed in place (was: …) if that session shows what holds now, dropped ([-]) if removing it affects little, and otherwise kept in doubt ([?]) until a session settles it. Counted facts come from commands run in several sessions. Edit or delete lines freely.`,
-    '',
-    '## Learned',
-    ...f.learned.map((x) => `- [${MARK[x.state]}] ${x.text} ${tail(x)}`),
-    '',
-    '## Counted',
-    ...f.counted.map((c) => `- ${c}`),
-    '',
+    `What Friday knows about this repo, shown at the start of every session in it. Summary: where work stands, rewritten by the background job. Preferences: how you want work done here, in your words. Learned: what sessions showed, used once ${confirmAfter} sessions show it ([x]); when a later session shows it no longer holds, it is fixed in place (was: …) if that session shows what holds now, dropped ([-]) if removing it affects little, and otherwise kept in doubt ([?]) until a session settles it. Counted: commands run in several sessions. Edit or delete lines freely.`,
   ];
-  writeText(ctx, factsFile(ctx, project), body.join('\n'));
+}
+
+const GENERATED = /^(# (Facts|Project): |Learned from your sessions\. |What Friday knows about this repo, )/;
+
+export function writeFacts(ctx: Ctx, project: string | undefined, f: ProjectFacts & { rest?: string[] }, confirmAfter: number): void {
+  // The title and the explanation are Friday's and rewritten; anything else the user wrote stays.
+  const own = (f.rest ?? []).filter((l) => !GENERATED.test(l)).join('\n').trim();
+  const rest = [...projectHead(project, confirmAfter), ...(own ? ['', own] : [])];
+  writeText(ctx, factsFile(ctx, project), formatFactDoc({ ...f, rest }, ['learned', 'counted']));
 }
 
 /** Pending, confirmed and doubted learned facts, numbered from 1, as the distill prompt shows them. */
@@ -159,8 +215,29 @@ export function factReferences(ctx: Ctx, text: string): string[] {
  *    relying on it, until a later session fixes it, confirms it (back in use), or contradicts it with
  *    little impact (dropped). Something in ~/.friday that relies on it keeps it in doubt for the user.
  */
-export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | undefined, batch: { notes: string[]; confirms: number[]; contradicts: Contradiction[]; day: string }): { added: number; confirmed: number; fixed: number; doubted: number; dropped: number } {
+export interface Batch {
+  notes: string[];
+  confirms: number[];
+  contradicts: Contradiction[];
+  day: string;
+}
+export interface Learned {
+  added: number;
+  confirmed: number;
+  fixed: number;
+  doubted: number;
+  dropped: number;
+}
+
+export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | undefined, batch: Batch): Learned {
   const f = readFacts(ctx, project);
+  const { n, touched } = learnInto(ctx, confirmAfter, f, batch);
+  if (touched) writeFacts(ctx, project, f, confirmAfter);
+  return n;
+}
+
+/** The same steps on any doc's Learned list (a project's or a topic's); true when it changed. */
+export function learnInto(ctx: Ctx, confirmAfter: number, f: { learned: Fact[] }, batch: Batch): { n: Learned; touched: boolean } {
   const live = f.learned.filter((x) => x.state !== 'dropped');
   const touched = new Set<Fact>();
   const n = { added: 0, confirmed: 0, fixed: 0, doubted: 0, dropped: 0 };
@@ -240,8 +317,7 @@ export function learnFacts(ctx: Ctx, confirmAfter: number, project: string | und
     touched.add(x);
     n.added++;
   }
-  if (touched.size) writeFacts(ctx, project, f, confirmAfter);
-  return n;
+  return { n, touched: touched.size > 0 };
 }
 
 /** What a session in `project` starts with: confirmed learned facts, counted ones, then facts in doubt, marked. */

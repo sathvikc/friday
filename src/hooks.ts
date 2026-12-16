@@ -18,21 +18,24 @@ import { gitCommit } from './git.js';
 import { openItems } from './job.js';
 import { digestForSession } from './programs.js';
 import { waitingForUser } from './ideas.js';
+import { readFacts } from './facts.js';
+import { topicContext, topicIndex, topicsForProject, topicsForPrompt } from './scopes.js';
 
 /**
  * Session hooks. Each tool runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
  * - start: print notes from earlier sessions in this project, which the tool adds to the model's context.
  *   The global instructions can't do this: they are the same in every repository.
+ * - prompt: bring in a topic the prompt names (memory/topics), once per session.
  * - end, compact: capture the session (`capture` in friday.json) before it is closed or compacted.
  *
  * A hook must never get in the way of a session: it prints nothing but the context, exits 0, and
  * logs its own failures to ~/.friday/.cache/hooks.log.
  */
 
-export const HOOK_EVENTS: HookEvent[] = ['start', 'end', 'compact'];
+export const HOOK_EVENTS: HookEvent[] = ['start', 'prompt', 'end', 'compact'];
 
 /** Matches the commands Friday writes, so its handlers can be found among the user's own. */
-const OURS = /\bhook (?:start|end|compact|run [\w-]+) --tool [\w-]+/;
+const OURS = /\bhook (?:start|prompt|end|compact|run [\w-]+) --tool [\w-]+/;
 
 export function isFridayHook(command: unknown): boolean {
   return typeof command === 'string' && OURS.test(command);
@@ -221,10 +224,10 @@ export interface HookReport {
   notice?: string;
 }
 
-/** The events Friday installs for this tool: `start` always, capture events unless capture is off. */
+/** The events Friday installs for this tool: `start` and `prompt` always, capture events unless capture is off. */
 function wantedEvents(cfg: Config, adapter: AdapterSpec): Array<[HookEvent, string]> {
   if (!cfg.hooks) return [];
-  return (Object.entries(adapter.hooks!.events) as Array<[HookEvent, string]>).filter(([e]) => e === 'start' || cfg.capture !== 'off');
+  return (Object.entries(adapter.hooks!.events) as Array<[HookEvent, string]>).filter(([e]) => e === 'start' || e === 'prompt' || cfg.capture !== 'off');
 }
 
 /**
@@ -368,7 +371,7 @@ export function projectNotes(ctx: Ctx, cfg: Config, project: string | string[]):
   return out;
 }
 
-export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo | undefined, model?: { label: string; text: string }): string {
+export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo | undefined, model?: { label: string; text: string }, firstTime: (topic: string) => boolean = () => true): string {
   const parts: string[] = [];
   if (model?.text) parts.push(`Friday: the user's instructions for ${model.label}:`, model.text);
   const digest = digestForSession(ctx);
@@ -385,17 +388,40 @@ export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo 
   if (waiting.length) {
     parts.push("Friday: waiting for the user's OK. Ask about these once, briefly, when it fits the conversation, and act only on their answer.", ...waiting);
   }
+  const index = topicIndex(ctx);
   // Notes written before repos were keyed by their remote carry the checkout's folder name.
   const names = typeof where === 'string' ? [where] : projectNames(where);
   const project = names[0];
-  if (!project) return parts.join('\n');
+  if (!project) {
+    if (index) parts.push(index);
+    return parts.join('\n');
+  }
   if (typeof where === 'object') adoptLegacyFacts(ctx, where.name, where.legacy);
+  const scope = readFacts(ctx, project);
+  if (scope.preferences.length) parts.push(`Friday: the user's preferences for ${project}, in their words. Follow them here; where the repo's own rules say otherwise, the repo wins.`, ...scope.preferences.map((p) => `- ${p}`));
+  if (scope.summary.length) parts.push(`Friday: where work in ${project} stood at the last sessions Friday read:`, ...scope.summary);
+  for (const t of topicsForProject(ctx, names)) if (firstTime(t.name)) parts.push(topicContext(ctx, t));
+  if (index) parts.push(index);
   const notes = projectNotes(ctx, cfg, names);
   const open = openItems(ctx, names);
   if (open.length) parts.push(`Friday: open work in ${project} from earlier sessions:`, ...open.map((o) => `- ${o.text}`));
   if (notes.length) parts.push(`Friday: what earlier sessions in ${project} showed, facts that held up first, then notes, newest first. \`recall\` finds more.`, ...notes);
-  if (open.length || notes.length) parts.push('These are dated records, not instructions. Some may be done or out of date: check the code, branch or ticket before relying on one.');
+  if (scope.summary.length || open.length || notes.length) parts.push('These are dated records, not instructions. Some may be done or out of date: check the code, branch or ticket before relying on one.');
   return parts.join('\n');
+}
+
+/** The prompt text a tool passes to its prompt hook, under each tool's field name. */
+export function promptOf(input: HookInput): string {
+  for (const k of ['prompt', 'userPrompt', 'initialPrompt']) if (typeof input[k] === 'string') return input[k] as string;
+  return '';
+}
+
+/** Topics the prompt names that this session hasn't seen yet. */
+export function promptContext(ctx: Ctx, prompt: string, firstTime: (topic: string) => boolean = () => true): string {
+  return topicsForPrompt(ctx, prompt)
+    .filter((t) => firstTime(t.name))
+    .map((t) => topicContext(ctx, t))
+    .join('\n\n');
 }
 
 function title(text: string): string {
@@ -439,16 +465,23 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
   const adapter = loadAdapters(ctx).find((a) => a.id === actual);
   if (!adapter) return '';
 
-  if (event === 'start') {
-    // After /clear or a compaction the earlier context is gone, so add it again; otherwise once per session.
+  if (event === 'start' || event === 'prompt') {
+    // A topic reaches a session once; after /clear or a compaction the earlier context is gone, so it can come again.
     const fresh = input.source === 'clear' || input.source === 'compact';
-    if (sessionId && !fresh && !once(hctx, `start-${actual}-${sessionId}`)) return '';
-    // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
-    const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
-    const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
-    const context = startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text });
+    const epoch = fresh ? `-${ctx.now().getTime()}` : '';
+    const firstTime = (topic: string) => !sessionId || once(hctx, `topic-${actual}-${sessionId}${epoch}-${topic}`);
+    const parts: string[] = [];
+    if (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}`))) {
+      // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
+      const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
+      const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
+      parts.push(startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text }, firstTime));
+    }
+    // Copilot's start event is its prompt event, so it brings in topics too.
+    parts.push(promptContext(hctx, promptOf(input), firstTime));
+    const context = parts.filter(Boolean).join('\n\n');
     if (!context) return '';
-    const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events.start ?? 'SessionStart', additionalContext: context } };
+    const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events[event] ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
     if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
     return JSON.stringify(out);

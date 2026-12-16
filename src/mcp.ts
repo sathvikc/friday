@@ -49,7 +49,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'teach',
     description:
-      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI tool they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". `as` picks the file; leave it out to route automatically. To keep a repeatable procedure (a deploy, a release) as a skill every tool gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
+      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI tool they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". Pick the scope from what they said: everywhere (default; `as` picks the file, or leave it out to route automatically), only this repo (`project: true`), or only one subject or concept, across repos (`topic`, a short name like kafka). To keep a repeatable procedure (a deploy, a release) as a skill every tool gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -59,6 +59,8 @@ export const TOOLS: ToolDef[] = [
           enum: ['user', 'rule', 'memory'],
           description: 'user: facts about the user (role, team, stack, what they own). rule: how to work, in their words. memory: a fact nearly every session needs, only when they ask to keep it for good (loaded everywhere, capped). Most facts belong in `remember` instead.',
         },
+        project: { type: 'boolean', description: 'Only for the repo of the current directory: shown at the start of its sessions.' },
+        topic: { type: 'string', description: 'Only for this subject or concept (kebab-case name): brought in when a prompt names it.' },
         skill: { type: 'string', description: 'Save as a skill with this kebab-case name.' },
         description: { type: 'string', description: 'With skill: when to use it.' },
       },
@@ -67,7 +69,17 @@ export const TOOLS: ToolDef[] = [
     argv: (a) =>
       typeof a.skill === 'string' && a.skill.trim()
         ? ['teach', '--skill', a.skill, '--description', typeof a.description === 'string' ? a.description : '', '--', str(a.text, 'text')]
-        : ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
+        : typeof a.topic === 'string' && a.topic.trim()
+          ? ['teach', '--topic', a.topic, '--', str(a.text, 'text')]
+          : a.project === true
+            ? ['teach', '--project', '--', str(a.text, 'text')]
+            : ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
+  },
+  {
+    name: 'topic',
+    description: 'Read what the user keeps about a subject or concept (a system, a library, a practice): their preferences, notes and what sessions showed. Without a name, lists the topics.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The topic, as listed.' } } },
+    argv: (a) => (typeof a.name === 'string' && a.name.trim() ? ['topic', 'show', a.name] : ['topic', 'list']),
   },
   {
     name: 'save_conversation',

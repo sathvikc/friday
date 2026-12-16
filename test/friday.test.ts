@@ -1015,7 +1015,7 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(init.result.serverInfo.name, 'friday');
   assert.equal(await call({ method: 'notifications/initialized' }), null);
   const list = (await call({ id: 2, method: 'tools/list' })) as any;
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'topic', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
 
   const saved = (await call({ id: 3, method: 'tools/call', params: { name: 'remember', arguments: { text: '--yes ledger pool is 50' } } })) as any;
   assert.equal(saved.result.isError, false);
@@ -1105,7 +1105,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
 
   const devin = JSON.parse(read('.config/devin/config.json')!);
   assert.deepEqual(devin.permissions, { allow: ['Read'] });
-  assert.deepEqual(Object.keys(devin.hooks), ['SessionStart', 'SessionEnd'], 'Devin has no pre-compaction event');
+  assert.deepEqual(Object.keys(devin.hooks), ['SessionStart', 'UserPromptSubmit', 'SessionEnd'], 'Devin has no pre-compaction event');
 
   const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
   assert.equal(copilot.version, 1);
@@ -1128,7 +1128,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   const cfg = JSON.parse(read('.friday/friday.json')!);
   put('.friday/friday.json', JSON.stringify({ ...cfg, capture: 'off' }));
   await cli(ctx, 'sync');
-  assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart']);
+  assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart', 'UserPromptSubmit']);
   assert.deepEqual(Object.keys(JSON.parse(read('.copilot/hooks/friday.json')!).hooks), ['userPromptSubmitted']);
 
   await cli(ctx, 'uninstall', '--all');
@@ -2916,4 +2916,105 @@ test('layout: an older home moves under memory/ on the next command, once, witho
 
   assert.equal(migrateLayout(ctx), undefined, 'a second run does nothing');
   assert.equal(read('.friday/SOUL.md'), soul);
+});
+
+// ---------- memory scopes ----------
+
+import { learnTopic, listTopics, readTopic, setSummary, topicScore } from '../src/scopes.js';
+
+test('scopes: a project preference reaches sessions in that repo only', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const ledger = path.join(home, 'src/ledger');
+  const billing = path.join(home, 'src/billing');
+  for (const r of [ledger, billing]) fs.mkdirSync(path.join(r, '.git'), { recursive: true });
+  await cli({ ...ctx, cwd: ledger }, 'teach', '--project', 'Use pnpm here, never npm');
+  await cli({ ...ctx, cwd: ledger }, 'teach', '--project', 'use pnpm here,  never npm');
+  const file = read('.friday/memory/projects/ledger.md')!;
+  assert.equal(file.match(/never npm/g)?.length, 1, 'said twice, kept once');
+  assert.match(file, /^# Project: ledger$/m);
+  assert.match(file, /## Preferences\n- Use pnpm here, never npm\n/);
+  assert.ok(!read('.friday/RULES.md')!.includes('pnpm'), 'not global');
+  await assert.rejects(cli({ ...ctx, cwd: home }, 'teach', '--project', 'x'), /Not in a repo/);
+
+  const cfg = loadConfig(ctx);
+  setSummary(ctx, cfg, 'ledger', 'Pool raised to 50; the migration PR waits on review.', '2026-12-07');
+  const at = (cwd: string, id: string) => JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: id, cwd, source: 'startup' }) || '{}').hookSpecificOutput?.additionalContext ?? '';
+  const here = at(ledger, 'a');
+  assert.match(here, /preferences for ledger, in their words[^\n]*\n- Use pnpm here, never npm/);
+  assert.match(here, /where work in ledger stood[^\n]*\nPool raised to 50; the migration PR waits on review\. \(2026-12-07\)/);
+  assert.ok(!at(billing, 'b').includes('pnpm'));
+
+  // The job's learning keeps the summary, preferences and anything the user wrote there.
+  fs.appendFileSync(path.join(home, '.friday/memory/projects/ledger.md'), '\nDeploys go through Argo.\n');
+  learnFacts(ctx, 3, 'ledger', { notes: ['tests run with pnpm test'], confirms: [], contradicts: [], day: '2026-12-08' });
+  const after = read('.friday/memory/projects/ledger.md')!;
+  assert.ok(after.includes('Use pnpm here') && after.includes('Pool raised to 50') && after.includes('- [ ] tests run with pnpm test') && after.includes('Deploys go through Argo.'), after);
+  assert.equal(after.match(/^# Project: ledger$/gm)?.length, 1);
+});
+
+test('scopes: a topic comes in when a prompt names it, once per session, and at start in the repos it names', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'topic', 'new', 'kafka', '--description', 'Kafka at Acme', '--when', 'kafka, consumer lag, offsets', '--projects', 'ledger');
+  await cli(ctx, 'teach', '--topic', 'Kafka', 'Always check consumer lag in Grafana before restarting a consumer');
+  await cli(ctx, 'teach', '--topic', 'release notes', 'Keep release notes to five bullets');
+  const kafka = readTopic(ctx, 'kafka')!;
+  assert.deepEqual(kafka.when, ['kafka', 'consumer lag', 'offsets']);
+  assert.deepEqual(kafka.projects, ['ledger']);
+  assert.deepEqual(kafka.doc.preferences, ['Always check consumer lag in Grafana before restarting a consumer']);
+  assert.match(read('.friday/memory/topics/release-notes.md')!, /^---\ndescription: release notes\nwhen: release notes\n---\n# Release notes\n\n## Preferences\n- Keep release notes to five bullets\n$/);
+  assert.deepEqual(listTopics(ctx).map((t) => t.name), ['kafka', 'release-notes']);
+
+  assert.equal(topicScore(kafka, 'why is consumer lag growing on the kafka cluster?'), 2);
+  assert.equal(topicScore(kafka, 'kafkaesque bureaucracy'), 0, 'whole words only');
+
+  const cfg = loadConfig(ctx);
+  const repo = path.join(home, 'src/billing');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  const ask = (id: string, prompt: string, tool = 'claude') => {
+    const out = runHook(ctx, cfg, 'prompt', tool, { session_id: id, cwd: repo, prompt });
+    return out ? (JSON.parse(out) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }).hookSpecificOutput : undefined;
+  };
+  const first = ask('s1', 'Consumer lag is growing again')!;
+  assert.equal(first.hookEventName, 'UserPromptSubmit');
+  assert.match(first.additionalContext, /topic "kafka": Kafka at Acme/);
+  assert.match(first.additionalContext, /preferences for this:\n- Always check consumer lag in Grafana/);
+  assert.equal(ask('s1', 'and the offsets?'), undefined, 'once per session');
+  assert.equal(ask('s1', 'what is for lunch'), undefined, 'nothing named');
+  assert.ok(ask('s1', 'draft the release notes')!.additionalContext.includes('five bullets'));
+  assert.ok(ask('s2', 'kafka offsets')!.additionalContext.includes('Grafana'), 'a new session gets it again');
+
+  // Copilot's start event is its prompt event: later prompts bring topics in too.
+  const cop = runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'c1', cwd: repo, prompt: 'hello' });
+  const cop2 = JSON.parse(runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'c1', cwd: repo, prompt: 'kafka is slow' }));
+  assert.ok(!cop.includes('Grafana'));
+  assert.match(cop2.additionalContext, /topic "kafka"/);
+
+  // A topic that names the repo starts its sessions, and isn't repeated by a prompt later.
+  const ledger = path.join(home, 'src/ledger');
+  fs.mkdirSync(path.join(ledger, '.git'), { recursive: true });
+  const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'L', cwd: ledger, source: 'startup' })).hookSpecificOutput.additionalContext as string;
+  assert.match(start, /topic "kafka"/);
+  assert.match(start, /topics the user keeps[^\n]*kafka \(Kafka at Acme\); release-notes\./);
+  assert.equal(runHook(ctx, cfg, 'prompt', 'claude', { session_id: 'L', cwd: ledger, prompt: 'kafka again' }), '');
+
+  // What sessions showed about a topic is learned like a project's facts; the notes stay as written.
+  fs.appendFileSync(kafka.file, '\nRunbook: wiki/kafka-lag.\n');
+  for (const day of ['2026-12-01', '2026-12-02', '2026-12-03']) learnTopic(ctx, 3, 'kafka', { notes: ['lag alerts fire at 10k messages'], confirms: [], contradicts: [], day });
+  const t = readTopic(ctx, 'kafka')!;
+  assert.equal(t.doc.learned[0]!.state, 'confirmed');
+  assert.match(t.notes, /Runbook: wiki\/kafka-lag\./);
+  assert.ok(t.doc.preferences.length === 1);
+  lines.length = 0;
+  await cli(ctx, 'topic', 'show', 'kafka');
+  const shown = lines.join('\n');
+  assert.ok(shown.includes('Runbook') && shown.includes('lag alerts fire at 10k messages'), shown);
+  lines.length = 0;
+  await cli(ctx, 'topic');
+  assert.match(lines.join('\n'), /kafka: Kafka at Acme\n  when kafka, consumer lag, offsets; starts sessions in ledger; 1 preference\(s\), 1 fact\(s\)/);
+
+  // MCP teach picks the scope.
+  const mcp = await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'teach', arguments: { text: 'Prefer idempotent consumers', topic: 'kafka' } } }, { ...ctx, dryRun: false }, run, '9.9.9');
+  assert.ok(JSON.stringify(mcp).includes('Learned for topic kafka'), JSON.stringify(mcp));
 });

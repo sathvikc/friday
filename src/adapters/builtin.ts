@@ -46,8 +46,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     hooks: {
       format: 'claude',
       file: { default: '~/.config/devin/config.json', win32: '${APPDATA:-~/AppData/Roaming}/devin/config.json' },
-      events: { start: 'SessionStart', end: 'SessionEnd' },
-      timeouts: { end: 10 },
+      events: { start: 'SessionStart', prompt: 'UserPromptSubmit', end: 'SessionEnd' },
+      timeouts: { prompt: 5, end: 10 },
       names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd' },
     },
     // docs.devin.ai/cli/subagents (experimental): personal profiles in ~/.config/devin/agents/<name>.md
@@ -112,7 +112,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       format: 'copilot',
       file: '${COPILOT_HOME:-~/.copilot}/hooks/friday.json',
       // No start event that adds context (docs list additionalContext on userPromptSubmitted and
-      // postToolUse), so the first prompt of a session stands in for it; later prompts return at once.
+      // postToolUse), so the first prompt of a session stands in for it; later prompts only bring in topics
+      // they name, so `start` here does `prompt`'s work too.
       events: { start: 'userPromptSubmitted', end: 'sessionEnd', compact: 'preCompact' },
       timeouts: { start: 5 },
       names: { start: 'sessionStart', prompt: 'userPromptSubmitted', 'pre-tool': 'preToolUse', 'post-tool': 'postToolUse', stop: 'agentStop', end: 'sessionEnd', compact: 'preCompact' },
@@ -221,8 +222,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     hooks: {
       format: 'claude',
       file: '${CODEX_HOME:-~/.codex}/hooks.json',
-      events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
-      timeouts: { end: 3 },
+      events: { start: 'SessionStart', prompt: 'UserPromptSubmit', end: 'SessionEnd', compact: 'PreCompact' },
+      timeouts: { prompt: 5, end: 3 },
       names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd', compact: 'PreCompact' },
       notice: "Codex runs new hooks only once you trust them: open Codex and approve Friday's in /hooks.",
     },
@@ -295,8 +296,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     hooks: {
       format: 'claude',
       file: '${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json',
-      events: { start: 'SessionStart', end: 'SessionEnd', compact: 'PreCompact' },
-      timeouts: { end: 10 },
+      events: { start: 'SessionStart', prompt: 'UserPromptSubmit', end: 'SessionEnd', compact: 'PreCompact' },
+      timeouts: { prompt: 5, end: 10 },
       names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd', compact: 'PreCompact' },
     },
     // code.claude.com/docs/en/sub-agents: user subagents in ~/.claude/agents/ (read recursively), front matter

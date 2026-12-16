@@ -12,7 +12,8 @@ import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill }
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { migrateLayout } from './layout.js';
-import { detectSource } from './source.js';
+import { detectSource, projectInfo } from './source.js';
+import { ensureTopic, listTopics, readTopic, teachProject, teachTopic, topicContext, topicName } from './scopes.js';
 import { modelInstructions, renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { BASE_TEMPLATE } from './templates.js';
@@ -59,7 +60,11 @@ Setup
 Memory
   friday remember [--tag <t>] "<fact>"                   Add a note to today's journal (tool + project detected)
   friday recall "<keywords>" [--limit n]                  Search everything Friday knows
-  friday teach [--as user|rule|memory] "<text>"
+  friday teach [--as user|rule|memory] "<text>"             Global: every tool, every session
+  friday teach --project "<preference>"                   This repo only: shown at the start of its sessions
+  friday teach --topic <name> "<preference>"              One subject: brought in when a prompt names it
+  friday topic [list | show <name> | new <name> [--description D] [--when "a, b"] [--projects owner/repo]]
+                                                          Topics: memory for a subject or concept, across repos
   friday teach --skill <name> --description "<when>" <steps | ->   Create a skill in every tool
   friday recall ... --deep                                 Also search the tools' local transcripts
   friday save-conversation [--title t] <--session | - | --file f>   Save a conversation verbatim (--session: copy it from this session's transcript)
@@ -68,7 +73,7 @@ Memory
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
-  friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
+  friday hook <start|prompt|end|compact> --tool <id>      Session hook (tools run it; installed with Friday)
   friday hook run <name> --tool <id>                      Your hook in ~/.friday/hooks/<name> (tools run it)
   friday import [tool...]                                 Copy what the tools already know into ~/.friday/memory/imports
   friday job [status | run | on | off]                    Background job: distills finished sessions into memory
@@ -84,7 +89,7 @@ Memory
   friday tool [queue | approve <name> | reject <name>]    Tool ideas and drafts waiting for you
   friday suggest <skill|tool|agent|subagent|hook> <name> "<why>"   Keep an idea for the user; session start asks
   friday ideas [list [--all] | done <n,...> | reject <n,...>]      Ideas waiting for the user's yes
-  friday facts [--all] | facts scan                               What sessions taught per project; scan counts repeated commands now
+  friday facts [--all] | facts scan                               Each project's memory: summary, preferences, learned and counted facts
   friday server [list | add <name> [-- <command...>] | remove <name>]
                                                           MCP servers for every tool (preset: browser)
   friday curator [status | run | restore <name> | pin <name> | unpin <name>]
@@ -99,7 +104,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
+const BOOL_FLAGS = new Set(['dry-run', 'project', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
 
 interface Args {
   cmd: string;
@@ -589,6 +594,38 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     }
 
     case 'fact':
+    case 'topic':
+    case 'topics': {
+      const cfg = loadConfig(ctx);
+      const sub = args.pos[0] ?? 'list';
+      if (sub === 'list') {
+        const all = listTopics(ctx);
+        if (!all.length) out('No topics yet. `friday topic new <name>` starts one; `friday teach --topic <name> "<preference>"` adds to one; the background job adds what sessions show.');
+        for (const t of all) {
+          const facts = t.doc.learned.filter((x) => x.state === 'confirmed').length;
+          out(`${t.name}${t.description ? `: ${t.description}` : ''}`);
+          out(`  when ${t.when.join(', ')}${t.projects.length ? `; starts sessions in ${t.projects.join(', ')}` : ''}; ${t.doc.preferences.length} preference(s), ${facts} fact(s)`);
+        }
+        return 0;
+      }
+      if (sub === 'show') {
+        const t = readTopic(ctx, topicName(args.pos[1] ?? ''));
+        if (!t) throw new FridayError(`No topic "${args.pos[1] ?? ''}". \`friday topic\` lists them.`);
+        out(topicContext(ctx, t, 20_000));
+        return 0;
+      }
+      if (sub === 'new') {
+        const name = topicName(args.pos[1] ?? '');
+        if (readTopic(ctx, name)) throw new FridayError(`Topic "${name}" already exists: edit ${pretty(path.join(ctx.fridayHome, 'memory', 'topics', `${name}.md`), ctx)}.`);
+        const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+        const t = ensureTopic(ctx, name, { description: str(args, 'description'), when: list(str(args, 'when')), projects: list(str(args, 'projects')) });
+        if (cfg.git) gitCommit(ctx, `friday: topic ${name}`);
+        out(`Topic "${name}" → ${pretty(t.file, ctx)}. Prompts that say ${t.when.map((w) => `"${w}"`).join(' or ')} bring it in.`);
+        return 0;
+      }
+      throw new FridayError('friday topic [list | show <name> | new <name> [--description D] [--when "a, b"] [--projects owner/repo]]');
+    }
+
     case 'facts': {
       const cfg = loadConfig(ctx);
       if (args.pos[0] === 'scan') {
@@ -602,8 +639,10 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (!all.length) out(`No facts yet. The background job learns them from finished sessions; one is used at session start once ${cfg.facts.confirmAfter} sessions show it.`);
       for (const { project, facts } of all) {
         const learned = facts.learned.filter((f) => args.flags.all || f.state !== 'dropped');
-        if (!learned.length && !facts.counted.length) continue;
+        if (!learned.length && !facts.counted.length && !facts.summary.length && !facts.preferences.length) continue;
         out(`${project}:`);
+        for (const l of facts.summary) out(`  summary ${l}`);
+        for (const p of facts.preferences) out(`  prefers ${p}`);
         for (const f of learned) out(`  ${f.state === 'confirmed' ? 'used   ' : f.state === 'dropped' ? 'dropped' : `${f.seen}/${cfg.facts.confirmAfter}    `} ${f.text}`);
         for (const c of facts.counted) out(`  counted ${c}`);
       }
@@ -961,6 +1000,28 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         const r = teachSkill(ctx, skill, str(args, 'description') ?? '', textArg(args));
         afterChange(ctx, cfg, `friday: teach skill ${r.name}`);
         out(`Skill "${r.name}" saved to ${pretty(r.file, ctx)} and installed into: ${cfg.harnesses.join(', ') || '(no tools yet)'}`);
+        return 0;
+      }
+      const topic = str(args, 'topic');
+      if (args.flags.project || topic) {
+        if (args.flags.project && topic) throw new FridayError('Pass --project or --topic, not both.');
+        let r: { file: string; status: 'added' | 'exists' };
+        let where: string;
+        if (topic) {
+          r = teachTopic(ctx, topic, textArg(args));
+          where = `topic ${topicName(topic)}`;
+        } else {
+          const project = projectInfo(ctx.cwd, ctx.home)?.name;
+          if (!project) throw new FridayError('Not in a repo: run it from the repo the preference is for, or use --topic.');
+          r = teachProject(ctx, cfg, project, textArg(args));
+          where = project;
+        }
+        if (r.status === 'exists') {
+          out(`Already known (${pretty(r.file, ctx)}).`);
+          return 0;
+        }
+        if (cfg.git) gitCommit(ctx, `friday: teach ${where}`);
+        out(`Learned for ${where} → ${pretty(r.file, ctx)}. ${topic ? 'Sessions get it when a prompt names the topic.' : 'Sessions in this repo start with it.'}`);
         return 0;
       }
       const r = teach(ctx, cfg, textArg(args), { as: str(args, 'as'), from: str(args, 'from'), force: !!args.flags.force });

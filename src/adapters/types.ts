@@ -1,6 +1,6 @@
 import type { PathSpec } from '../context.js';
 
-export type HookEvent = 'start' | 'end' | 'compact';
+export type HookEvent = 'start' | 'prompt' | 'end' | 'compact';
 
 /** Events a user's own hook (`~/.friday/hooks/<name>/HOOK.md`) can run on, named the same in every tool. */
 export type UserHookEvent = 'start' | 'prompt' | 'pre-tool' | 'post-tool' | 'stop' | 'end' | 'compact';
@@ -102,7 +102,7 @@ export interface AdapterSpec {
   sandbox?: { format: 'codex-toml'; config: PathSpec };
   /**
    * Lifecycle hooks Friday installs: `start` adds project notes to the session's context, `end` and
-   * `compact` capture the session (see `capture` in friday.json). `events` maps each to the tool's own
+   * `compact` capture the session; `prompt` brings in topics a prompt names (see `capture` in friday.json). `events` maps each to the tool's own
    * event name; leave one out to skip it.
    * `claude`: Claude Code's settings shape, `{ hooks: { Event: [{ hooks: [{ type, command, timeout }] }] } }`,
    * merged into a JSON file the tool also uses for other settings; only Friday's handlers are touched.

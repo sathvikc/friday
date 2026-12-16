@@ -108,7 +108,7 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 
 Where each kind of thing goes:
 - About the user (role, team, stack, what they own): \`teach --as user\`.
-- How to work, in the user's words ("always", "never", "I prefer"): \`teach --as rule\`.
+- How to work, in the user's words ("always", "never", "I prefer"): \`teach --as rule\`. Scope it to what they said: only in this repo, \`teach --project\`; only for one subject or concept (a system, a library, a practice), \`teach --topic <name>\`.
 - A fact nearly every session needs, and only when the user asks to keep it for good: \`teach --as memory\`. It is loaded everywhere and capped, so keep it rare.
 - Everything else you learn (decisions, causes, how a system works, where work stands): \`remember\`. It is dated, and \`recall\` finds it.
 - Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
@@ -191,9 +191,11 @@ description: Teach Friday a lasting rule, preference, fact or procedure so every
 ---
 # Teach Friday
 
-Pick the right kind:
+Pick the right kind, and the narrowest scope that fits what they said:
 - **About the user** (role, team, stack, what they own): \`{{cmd}} teach --as user "<fact>"\`. "I'm on the payments team", "I own the ledger service".
 - **A rule for how to work** ("always…", "never…", "I prefer…", "from now on…"): \`{{cmd}} teach --as rule "<rule>"\`. "Never merge commits; rebase", "Answer in short paragraphs".
+- **Only in this repo** ("in this repo we…", "here, always…"): \`{{cmd}} teach --project "<preference>"\`, run from the repo. Sessions in it start with it; other repos never see it.
+- **Only for one subject or concept, in any repo** ("with Kafka, always…", "for release notes, I prefer…"): \`{{cmd}} teach --topic <name> "<preference>"\`, with a short name like \`kafka\` or \`release-notes\`. A session gets it when a prompt names the topic; \`{{cmd}} topic\` lists them.
 - **A fact nearly every session needs**, when the user asks to keep it for good: \`{{cmd}} teach --as memory "<fact>"\`. It is loaded into every tool and capped, so most facts belong in \`friday-remember\` (the journal) instead.
 - **A repeatable procedure** ("how we deploy X"), as a skill (\`friday-create-skill\` has the details): write the steps as markdown, then pipe them in:
   \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin.
