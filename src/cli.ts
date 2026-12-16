@@ -12,6 +12,7 @@ import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill }
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
 import { migrateLayout } from './layout.js';
+import { statusLines } from './status.js';
 import { detectSource, projectInfo } from './source.js';
 import { ensureTopic, listTopics, readTopic, teachProject, teachTopic, topicContext, topicName } from './scopes.js';
 import { modelInstructions, renderInstructions } from './instructions.js';
@@ -49,6 +50,7 @@ Setup
                                        --backfill <days|all> how far back the job reads sessions)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync                          Re-render every installed tool after editing ~/.friday
+  friday status                        What runs in the background, what waits on you, what you built, where work stands
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
   friday adapter new <id> [--like <tool>] [--name N]   Start an adapter for a tool Friday doesn't ship
@@ -866,8 +868,12 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       return 0;
     }
 
-    case 'doctor':
     case 'status': {
+      for (const l of statusLines(ctx, loadConfig(ctx))) out(l);
+      return 0;
+    }
+
+    case 'doctor': {
       const cfg = loadConfig(ctx);
       const r = doctor(ctx, cfg);
       for (const l of r.lines) out(l);

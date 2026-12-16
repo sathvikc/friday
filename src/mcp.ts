@@ -76,6 +76,12 @@ export const TOOLS: ToolDef[] = [
             : ['teach', ...(typeof a.as === 'string' ? ['--as', a.as] : []), '--', str(a.text, 'text')],
   },
   {
+    name: 'status',
+    description: "What Friday is doing for the user: background work (the job, scheduled programs, the curator) and how it last went, what waits on the user (proposals, ideas, tool drafts, digest, open tasks), the skills, tools, subagents, hooks and topics they have, and where work stands in their recent projects. Use when they ask what's running, pending or waiting.",
+    inputSchema: { type: 'object', properties: {} },
+    argv: () => ['status'],
+  },
+  {
     name: 'topic',
     description: 'Read what the user keeps about a subject or concept (a system, a library, a practice): their preferences, notes and what sessions showed. Without a name, lists the topics.',
     inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The topic, as listed.' } } },

@@ -1015,7 +1015,7 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(init.result.serverInfo.name, 'friday');
   assert.equal(await call({ method: 'notifications/initialized' }), null);
   const list = (await call({ id: 2, method: 'tools/list' })) as any;
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'topic', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'status', 'topic', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
 
   const saved = (await call({ id: 3, method: 'tools/call', params: { name: 'remember', arguments: { text: '--yes ledger pool is 50' } } })) as any;
   assert.equal(saved.result.isError, false);
@@ -3075,4 +3075,28 @@ test('scopes: the job writes the summary, files topic facts and scoped preferenc
   assert.match(after, /## Summary\nPool now 80; PR #12 merged\. \(2026-12-03\)\n/);
   assert.match(after, /ledger pool is 80 .*was: ledger pool is 50/);
   assert.deepEqual(readTopic(ctx, 'kafka')!.doc.learned.map((f) => f.seen), [2, 2], 'confirm 3 reached the topic, not the project');
+});
+
+test('status: background work, what waits on the user, what they built and where work stands, on one screen', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  lines.length = 0;
+  await cli(ctx, 'status');
+  let text = lines.join('\n');
+  assert.match(text, /^Background\n  job        on, every \d+ min; last run never; 0 session\(s\) waiting; 0\/\d+ calls today/m);
+  assert.match(text, /Waiting on you\n  nothing\nBuilt\n  skills     0 \(and Friday's own \d+\)\n/);
+
+  await cli(ctx, 'suggest', 'skill', 'release-notes', 'Release notes were written by hand three times');
+  await cli(ctx, 'topic', 'new', 'kafka');
+  put(path.join(home, '.friday/inbox/agent.md'), '# Inbox for the agent\n- [ ] 2026-12-07 [ledger] finish the pool migration (codex)\n');
+  setSummary(ctx, 3, 'ledger', 'Pool raised to 50.', '2026-12-07');
+  put(path.join(home, '.friday/.cache/job.lock'), '');
+  lines.length = 0;
+  await cli(ctx, 'status');
+  text = lines.join('\n');
+  assert.match(text, /job        on, every \d+ min, running now;/);
+  assert.match(text, /1 {3}idea\(s\): release-notes \(skill\): `friday ideas`/);
+  assert.match(text, /1 {3}open task\(s\) left by sessions: ledger 1 \(inbox\/agent\.md\)/);
+  assert.match(text, /topics     1: kafka/);
+  assert.match(text, /Projects\n  ledger: Pool raised to 50\. \(2026-12-07\)\n    0 preference\(s\), 0 fact\(s\) in use/);
 });
