@@ -115,6 +115,13 @@ Friday writes `~/.friday/agents/<name>.md` as `friday-<name>` in each tool's own
 - **Copilot CLI:** `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop`, `sessionEnd`, `preCompact`; matcher is a regex on the tool name; block with JSON `permissionDecision: "deny"`; `additionalContext` on userPromptSubmitted and postToolUse; fields are camelCase (`sessionId`, `toolName`, `toolArgs`). Source: `copilot help hooks`, 1.0.126.
 - **Devin:** Claude-style names (no compaction event); matcher is a regex on `tool_name` (`exec`, `edit`, `write`, `apply_patch`, `read`, `grep`…); its docs block with exit 2. Unverified: the full list of tool names, and whether JSON deny works too.
 
+## The prompt hook (2026-12-16)
+Friday's own `prompt` event (`friday hook prompt --tool <id>`) adds a topic when the prompt names it.
+- **Claude Code, Codex:** `UserPromptSubmit`, input field `prompt`; plain stdout is added as context. Codex treats the new hook as changed and asks the user to trust it again in `/hooks` before it runs. Sources: code.claude.com/docs/en/hooks, Codex hooks docs.
+- **Copilot CLI:** no separate event: Friday's start context already rides on `userPromptSubmitted` (first prompt of a session), so topic matching runs there, on its `prompt` field, and later prompts get none. Source: docs.github.com Copilot CLI hooks reference.
+- **Devin:** `UserPromptSubmit` in `~/.config/devin/config.json`. **Unverified**: the input field name. Friday reads `prompt`, then `userPrompt`, then `initialPrompt`, so any of the three works; check on a real session (docs/local-testing.md 14).
+- Timeout 5 seconds in all three; the hook reads only local files, no model.
+
 ## Shell calls in transcripts (2026-12-15)
 
 What `src/facts.ts` reads to count repeated commands. Built from hand-made fixtures; real sessions not checked yet (docs/local-testing.md 12).
