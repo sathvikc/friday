@@ -47,7 +47,6 @@ function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
     mcp: !!cfg.mcp?.[adapter.id],
     cmd: resolveCommand(ctx, cfg),
     home: homeLabel(ctx),
-    identity: readCurated(ctx, 'identity').replace(/^\s*-?\s*Name:.*$/im, '').trim(),
     soul: readCurated(ctx, 'soul'),
     user: readCurated(ctx, 'user'),
     rules: readCurated(ctx, 'rules'),
@@ -66,7 +65,7 @@ function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
 function importLines(ctx: Ctx, adapter: AdapterSpec): string {
   const syntax = adapter.instructions.imports?.syntax;
   if (!syntax) return '';
-  const order: CuratedKey[] = ['identity', 'soul', 'user', 'rules', 'memory'];
+  const order: CuratedKey[] = ['soul', 'user', 'rules', 'memory'];
   const home = homeLabel(ctx);
   return order
     .filter((k) => exists(curatedPath(ctx, k)))

@@ -9,6 +9,7 @@ import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { getTool, runTool } from './tools.js';
 import { jobRunners, type Runner, runHeadless, releaseLock, spendCall, takeLock } from './job.js';
 import { gitCommit } from './git.js';
+import { prepDir } from './layout.js';
 
 /**
  * Programs (R20): standing orders the background job runs on a schedule.
@@ -89,9 +90,7 @@ export function digestPath(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'inbox', 'digest.md');
 }
 
-export function prepDir(ctx: Ctx): string {
-  return path.join(ctx.fridayHome, 'prep');
-}
+export { prepDir };
 
 function statePath(ctx: Ctx): string {
   return path.join(ctx.fridayHome, '.cache', 'programs.json');

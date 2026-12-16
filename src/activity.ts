@@ -7,6 +7,7 @@ import { findBin, listDir, readText, writeText } from './fsx.js';
 import { dayKey, timeKey } from './memory.js';
 import { gitCommit } from './git.js';
 import { envValue } from './envfile.js';
+import { activityDir } from './layout.js';
 
 /**
  * The activity log (R21): what happened in the user's GitHub and Jira, kept without a model.
@@ -75,9 +76,7 @@ export interface Fetchers {
 
 const DAY = 86_400_000;
 
-export function activityDir(ctx: Ctx): string {
-  return path.join(ctx.fridayHome, 'activity');
-}
+export { activityDir };
 
 function statePath(ctx: Ctx): string {
   const root = path.join(ctx.fridayHome, '.cache');

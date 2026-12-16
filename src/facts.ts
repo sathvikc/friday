@@ -1,7 +1,7 @@
 /**
  * Facts about a project, learned from its sessions, that reach a session's start only once they hold up.
  *
- * Two kinds, in `facts/<project>.md`:
+ * Two kinds, in `memory/projects/<project>.md`:
  * - Learned: what the background job distilled. A note starts pending; each later batch of sessions
  *   that shows it again confirms it; at `facts.confirmAfter` sessions it is used at session start.
  *   When a later batch shows it no longer holds, a fact is not simply removed, because it was learned
@@ -26,6 +26,7 @@ import { projectInfo } from './source.js';
 import { isJobRun, transcriptSources } from './transcripts.js';
 import { scrubSecrets } from './scrub.js';
 import { wantTool } from './toolqueue.js';
+import { projectsDir, topicsDir } from './layout.js';
 
 export interface Fact {
   text: string;
@@ -54,7 +55,7 @@ export interface ProjectFacts {
 
 const NONE = '_none';
 const slug = (project: string | undefined) => (project ? project.replace(/[^\w.-]+/g, '-').slice(0, 80) : NONE);
-export const factsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'facts');
+export const factsDir = projectsDir;
 const factsFile = (ctx: Ctx, project: string | undefined) => path.join(factsDir(ctx), `${slug(project)}.md`);
 
 const LEARNED_RE = /^- \[( |x|\?|-)\] (.+) \((?:(\d+) sessions?, last|dropped) (\d{4}-\d{2}-\d{2})((?:, (?:was|doubted|why): .+?)*)\)$/;
@@ -131,7 +132,8 @@ export function factReferences(ctx: Ctx, text: string): string[] {
       else if (e.isFile() && e.name.endsWith('.md')) files.push(full);
     }
   };
-  for (const d of ['skills', 'tools', 'programs', 'topics', 'agents', 'hooks']) walk(path.join(ctx.fridayHome, d), 2);
+  for (const d of ['skills', 'tools', 'programs', 'agents', 'hooks']) walk(path.join(ctx.fridayHome, d), 2);
+  walk(topicsDir(ctx), 1);
   for (const f of ['RULES.md', 'MEMORY.md', 'USER.md']) files.push(path.join(ctx.fridayHome, f));
   const hits: string[] = [];
   for (const f of files) {

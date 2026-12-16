@@ -4,11 +4,12 @@ import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { exists, isDir, listDir, movePath, readText, writeText } from './fsx.js';
 import { parseFrontMatter } from './frontmatter.js';
-import { conversationsDir, dayKey, journalAppend, skillsSourceDir } from './memory.js';
+import { dayKey, journalAppend, skillsSourceDir } from './memory.js';
 import { SKILLS } from './templates.js';
 import { toolsDir } from './tools.js';
 import { readUsage, noteUse, type UsageKind } from './usage.js';
 import { sessionsDir } from './archive.js';
+import { topicsDir } from './layout.js';
 import { transcriptSources } from './transcripts.js';
 import { jobRunners, type Runner, runHeadless, spendCall } from './job.js';
 import { addDigestLine } from './programs.js';
@@ -17,7 +18,7 @@ import { addDigestLine } from './programs.js';
  * The curator (R28), modelled on Hermes' (agent/curator.py): keeps what agents made over time from piling up.
  *
  * It looks after agent-made skills (skills/friday-*, not the built-in ones), saved tools (tools/) and topic
- * notes (topics/). Every `everyDays`, and only once no session has changed for `idleHours` (so it never
+ * notes (memory/topics/). Every `everyDays`, and only once no session has changed for `idleHours` (so it never
  * competes with the user's work), it:
  *
  * 1. Without a model: works out when each item was last used (a recall hit on a topic, a tool run, a
@@ -126,7 +127,7 @@ export function curatedItems(ctx: Ctx, cfg: Config): Item[] {
     // A tool that feeds the activity log is in use as long as it is configured.
     items.push({ kind: 'tool', name, path: dir, lastUsed: used('tool', name, base), pinned: isPinned(cfg, name, opts) || sourceTools.has(name) });
   }
-  const topics = path.join(ctx.fridayHome, 'topics');
+  const topics = topicsDir(ctx);
   for (const f of listDir(topics)) {
     if (!f.endsWith('.md') || f === 'README.md') continue;
     const name = f.slice(0, -3);
@@ -160,8 +161,7 @@ function scanSkillMentions(ctx: Ctx, state: CuratorState, skills: string[]): voi
       for (const s of skills) if (text.includes(s)) found.push({ kind: 'skill', name: s, when: m });
     }
   };
-  walk(sessionsDir(ctx), 0);
-  walk(conversationsDir(ctx), 0);
+  walk(sessionsDir(ctx), 0); // saved conversations are in sessions/saved/
   for (const f of found) noteUse(ctx, [f], f.when);
   state.scannedAt = ctx.now().toISOString();
 }
@@ -340,7 +340,7 @@ export function restoreItem(ctx: Ctx, name: string): { kind: Kind; path: string 
     for (const f of listDir(dir)) {
       const stem = kind === 'topic' ? f.replace(/\.md$/, '') : f;
       if (stem !== name && !stem.startsWith(`${name}-20`)) continue;
-      const live = kind === 'skill' ? path.join(skillsSourceDir(ctx), name) : kind === 'tool' ? path.join(toolsDir(ctx), name) : path.join(ctx.fridayHome, 'topics', `${name}.md`);
+      const live = kind === 'skill' ? path.join(skillsSourceDir(ctx), name) : kind === 'tool' ? path.join(toolsDir(ctx), name) : path.join(topicsDir(ctx), `${name}.md`);
       candidates.push({ kind, from: path.join(dir, f), to: live, m: mtime(path.join(dir, f)).getTime() });
     }
   }

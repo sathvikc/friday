@@ -6,9 +6,11 @@ import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
 import { noteUse } from './usage.js';
+import { activityDir, importsDir, journalDir, savedDir, topicsDir } from './layout.js';
+
+export { journalDir };
 
 export const CURATED = {
-  identity: 'IDENTITY.md',
   soul: 'SOUL.md',
   user: 'USER.md',
   rules: 'RULES.md',
@@ -35,7 +37,7 @@ export function readCurated(ctx: Ctx, key: CuratedKey): string {
 }
 
 export function identityName(ctx: Ctx): string {
-  const m = /^\s*-?\s*Name:\s*(.+)$/im.exec(readText(curatedPath(ctx, 'identity')) ?? '');
+  const m = /^\s*-?\s*Name:\s*(.+)$/im.exec(readText(curatedPath(ctx, 'soul')) ?? '');
   return m?.[1]?.trim() || 'Friday';
 }
 
@@ -44,10 +46,6 @@ export function identityName(ctx: Ctx): string {
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const timeKey = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-
-export function journalDir(ctx: Ctx): string {
-  return path.join(ctx.fridayHome, 'journal');
-}
 
 function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -190,14 +188,15 @@ export function slugify(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50).replace(/-$/, '') || 'conversation';
 }
 
+/** Saved conversations, by day: memory/sessions/saved/<day>/. */
 export function conversationsDir(ctx: Ctx): string {
-  return path.join(ctx.fridayHome, 'conversations');
+  return savedDir(ctx);
 }
 
 /**
  * Save a conversation the agent wrote out verbatim (user and assistant turns, no tool noise).
  * This is the capture path for sessions whose transcripts Friday can't read locally (Devin Desktop
- * keeps them encrypted, cloud sessions aren't on the machine). Saved under conversations/YYYY-MM-DD/,
+ * keeps them encrypted, cloud sessions aren't on the machine). Saved under memory/sessions/saved/YYYY-MM-DD/,
  * in git (secrets scrubbed when `scrub` is on), searchable by recall.
  */
 export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string; copiedFrom?: string[] } = {}): string {
@@ -238,20 +237,20 @@ export function terms(query: string): string[] {
 
 /** Everything searchable. SOUL.md is excluded from forget (hand-written) but included in recall. */
 function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
-  const keys: CuratedKey[] = includeSoul ? ['identity', 'soul', 'user', 'rules', 'memory'] : ['user', 'rules', 'memory'];
+  const keys: CuratedKey[] = includeSoul ? ['soul', 'user', 'rules', 'memory'] : ['user', 'rules', 'memory'];
   const files = keys.map((k) => curatedPath(ctx, k));
-  const topics = path.join(ctx.fridayHome, 'topics');
+  const topics = topicsDir(ctx);
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
   // The activity log (GitHub, Jira): what the user did, dated, written without a model.
-  const activity = path.join(ctx.fridayHome, 'activity');
+  const activity = activityDir(ctx);
   for (const f of listDir(activity).reverse()) if (/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) files.push(path.join(activity, f));
   if (includeSoul) {
     // Topics the curator archived for disuse: still found, ranked lower; a hit counts as use.
     const archived = path.join(ctx.fridayHome, 'archived', 'topics');
     for (const f of listDir(archived)) if (f.endsWith('.md')) files.push(path.join(archived, f));
     // Imported copies of what the tools knew: recalled, never edited by forget (re-import refreshes them).
-    const imports = path.join(ctx.fridayHome, 'imports');
+    const imports = importsDir(ctx);
     for (const tool of listDir(imports)) for (const f of listDir(path.join(imports, tool))) if (f.endsWith('.md')) files.push(path.join(imports, tool, f));
     // Saved conversations are recalled but never edited by forget (they're verbatim records).
     for (const day of listDir(conversationsDir(ctx)).reverse()) {
@@ -271,7 +270,7 @@ interface LineDoc {
 /** Curated files are the distilled truth and rank a little higher; dated files fade with age. */
 function fileWeight(ctx: Ctx, file: string): number {
   if (path.basename(path.dirname(path.dirname(file))) === 'archived') return 0.6;
-  // journal/2026-12-08.md and conversations/2026-12-08/<name>.md
+  // journal/2026-12-08.md and sessions/saved/2026-12-08/<name>.md
   const date = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(path.basename(file)) ?? /^(\d{4}-\d{2}-\d{2})$/.exec(path.basename(path.dirname(file)));
   if (!date) return 1.2;
   const age = (ctx.now().getTime() - new Date(`${date[1]}T12:00:00`).getTime()) / 86_400_000;

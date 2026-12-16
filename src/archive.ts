@@ -7,9 +7,10 @@ import { isJobRun, renderConversation, snippetAround, transcriptSources, type Tr
 import { queryTerms, rank, recencyWeight } from './search.js';
 import { scrubSecrets } from './scrub.js';
 import { scrubEnabled } from './config.js';
+import { sessionsDir } from './layout.js';
 
 /**
- * Every tool's sessions as plain conversation: `~/.friday/sessions/<tool>/<YYYY-MM>/<file>.md`, the
+ * Every tool's sessions as plain conversation: `~/.friday/memory/sessions/<tool>/<YYYY-MM>/<file>.md`, the
  * user's and the agent's messages word for word, nothing else (no tool calls, tool output or injected
  * context). One file per conversation, kept current as the session grows, and still there after the
  * tool deletes its own transcript. The conversations are part of the user's history with their AI, so
@@ -35,7 +36,7 @@ interface ArchiveIndex {
   sessions: Record<string, IndexEntry>;
 }
 
-export const sessionsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'sessions');
+export { sessionsDir };
 const indexPath = (ctx: Ctx) => path.join(sessionsDir(ctx), '.index.json');
 
 function loadIndex(ctx: Ctx): ArchiveIndex {
@@ -168,6 +169,7 @@ export function searchArchive(ctx: Ctx, query: string, limit = 10): TranscriptHi
   const root = sessionsDir(ctx);
   const files: Array<{ tool: string; file: string; mtime: Date }> = [];
   for (const tool of listDir(root)) {
+    if (tool === 'saved') continue; // conversations agents wrote out: recall reads them line by line
     for (const month of listDir(path.join(root, tool))) {
       for (const name of listDir(path.join(root, tool, month))) {
         if (!name.endsWith('.md')) continue;

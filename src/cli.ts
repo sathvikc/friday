@@ -11,6 +11,7 @@ import { addHarness, describeReport, footprint, installAdapter, pendingSync, rem
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
 import { archiveSessions, searchArchive, sessionsDir } from './archive.js';
+import { migrateLayout } from './layout.js';
 import { detectSource } from './source.js';
 import { modelInstructions, renderInstructions } from './instructions.js';
 import type { AdapterSpec } from './adapters/types.js';
@@ -40,7 +41,7 @@ import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runP
 const HELP = `friday: one personal AI across Devin, GitHub Copilot, Codex and Claude Code.
 
 Setup
-  friday init [--name <name>]          Create ~/.friday (soul, identity, user, rules, memory, skills)
+  friday init [--name <name>]          Create ~/.friday (soul, user, rules, memory, skills)
   friday install [tool...] [--all]     Add Friday to tools (asks which; --yes = every tool found;
                                        --no-mcp skips registering the MCP server;
                                        --import / --no-import answers the import question;
@@ -63,13 +64,13 @@ Memory
   friday recall ... --deep                                 Also search the tools' local transcripts
   friday save-conversation [--title t] <--session | - | --file f>   Save a conversation verbatim (--session: copy it from this session's transcript)
   friday forget "<keywords>" [--yes]                      Show matches; --yes deletes them
-  friday archive                                          Copy every tool's sessions (messages only) to ~/.friday/sessions
+  friday archive                                          Copy every tool's sessions (messages only) to ~/.friday/memory/sessions
   friday files                                            Everything Friday wrote outside ~/.friday
   friday backup [list|create|restore [n|id]]              Snapshots of those files (last 5 kept)
   friday mcp                                              MCP server over stdio (tools start it; registered at install)
   friday hook <start|end|compact> --tool <id>             Session hook (tools run it; installed with Friday)
   friday hook run <name> --tool <id>                      Your hook in ~/.friday/hooks/<name> (tools run it)
-  friday import [tool...]                                 Copy what the tools already know into ~/.friday/imports
+  friday import [tool...]                                 Copy what the tools already know into ~/.friday/memory/imports
   friday job [status | run | on | off]                    Background job: distills finished sessions into memory
   friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
   friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
@@ -321,6 +322,14 @@ async function selectAdapters(ctx: Ctx, args: Args, cfg: Config, mode: 'install'
   return found;
 }
 
+function readConfigSafe(ctx: Ctx): Config | undefined {
+  try {
+    return loadConfig(ctx);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<number> {
   // `tool run <name> ...`: everything after the name belongs to the tool, flags included.
   let toolArgs: string[] = [];
@@ -345,6 +354,13 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
   if (args.flags.help || args.cmd === 'help') {
     out(HELP);
     return 0;
+  }
+  // A home from an older layout is brought up to date first, once (layout.ts). Hooks and the MCP
+  // server print nothing about it: their stdout belongs to the tool.
+  const moved = migrateLayout(ctx);
+  if (moved) {
+    if (readConfigSafe(ctx)?.git) gitCommit(ctx, 'friday: move memory under memory/');
+    if (args.cmd !== 'hook' && args.cmd !== 'mcp') out(`Friday moved its files to the new layout: ${[...moved.moved, ...moved.merged].join(', ')}${moved.removed.length ? `; removed unedited ${moved.removed.join(', ')}` : ''}.`);
   }
 
   switch (args.cmd) {
@@ -883,7 +899,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     case 'edit': {
       const cfg = loadConfig(ctx);
       const name = (args.pos[0] ?? '').toLowerCase().replace(/\.md$/, '');
-      const extra: Record<string, string> = { heartbeat: 'HEARTBEAT.md', template: 'instructions/base.md' };
+      const extra: Record<string, string> = { identity: 'SOUL.md', template: 'instructions/base.md' };
       const key = Object.keys(CURATED).find((k) => k === name) as keyof typeof CURATED | undefined;
       const file = key ? curatedPath(ctx, key) : extra[name] ? path.join(ctx.fridayHome, extra[name]!) : null;
       if (!file) throw new FridayError(`Usage: friday edit <${[...Object.keys(CURATED), ...Object.keys(extra)].join('|')}>`);
@@ -913,8 +929,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const clip = (t: string) => (t.length > RECALL_LINE_MAX ? `${t.slice(0, RECALL_LINE_MAX - 1).trimEnd()}…` : t);
       for (const h of hits) out(`${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}  ${clip(h.text)}`);
       // Fallback: past sessions of every tool (Claude Code, Codex, Copilot, Devin CLI), from the archive
-      // in ~/.friday/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
-      // Also when memory only has partial matches (a stray "friday" in IDENTITY.md shouldn't hide a real answer).
+      // in ~/.friday/memory/sessions, refreshed first; straight from the tools' transcripts where ~/.friday is read-only.
+      // Also when memory only has partial matches (a stray "friday" in SOUL.md shouldn't hide a real answer).
       const full = hits.some((h) => h.matched >= h.total);
       if (!full || args.flags.deep) {
         let th;

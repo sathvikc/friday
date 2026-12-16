@@ -4,10 +4,11 @@ import { type Ctx, pretty, resolvePath } from './context.js';
 import { extractBlock, removeBlock } from './block.js';
 import { readText, removePath, writeText } from './fsx.js';
 import { journalAppend } from './memory.js';
+import { importsDir } from './layout.js';
 import type { AdapterSpec } from './adapters/types.js';
 
 /**
- * `friday import`: copy what a tool already knows about the user into ~/.friday/imports/<tool>/.
+ * `friday import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<tool>/.
  * That is the user's own global instructions (with Friday's block taken out) and the tool's local
  * memory store. Copies are searchable by `recall` at once; they are never edited by `forget`, and
  * nothing in the tool is changed. Distilling them into USER, RULES and MEMORY is the background
@@ -17,9 +18,7 @@ import type { AdapterSpec } from './adapters/types.js';
  * whose source is gone are removed.
  */
 
-export function importsDir(ctx: Ctx): string {
-  return path.join(ctx.fridayHome, 'imports');
-}
+export { importsDir };
 
 /** Expand `*` (within one path segment) and `**` (any depth) in an absolute pattern. Files only. */
 export function expandGlob(pattern: string): string[] {

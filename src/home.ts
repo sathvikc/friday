@@ -6,6 +6,7 @@ import { ensureDir, exists, writeText } from './fsx.js';
 import { gitCommit, gitInit } from './git.js';
 import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';
+import { LAYOUT_VERSION } from './layout.js';
 
 export interface InitResult {
   created: string[];
@@ -37,10 +38,12 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
   };
 
   for (const [rel, content] of Object.entries(HOME_FILES)) {
-    put(rel, rel === 'IDENTITY.md' && opts.name ? content.replace('Name: Friday', `Name: ${opts.name}`) : content);
+    put(rel, rel === 'SOUL.md' && opts.name ? content.replace('Name: Friday', `Name: ${opts.name}`) : content);
   }
   for (const [name, body] of Object.entries(SKILLS)) put(`skills/${name}/SKILL.md`, body);
-  for (const dir of ['journal', 'backups', 'instructions/harness']) ensureDir(ctx, path.join(ctx.fridayHome, dir));
+  // A new home is already in the current layout: nothing for migrateLayout to move.
+  if (!ctx.dryRun) writeText(ctx, path.join(ctx.fridayHome, '.cache', 'layout'), `${LAYOUT_VERSION}\n`);
+  if (!exists(path.join(ctx.fridayHome, '.cache', '.gitignore'))) writeText(ctx, path.join(ctx.fridayHome, '.cache', '.gitignore'), '*\n');
   protectHome(ctx);
   if (ensureEnvFile(ctx)) created.push('.env');
   if (!exists(configPath(ctx))) {

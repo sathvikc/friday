@@ -19,7 +19,7 @@ export interface Config {
   /** Command agents run to reach Friday. Auto-detected when unset. */
   command?: string;
   /** Character caps for always-loaded files. Small caps force curation; curation keeps memory useful. */
-  caps: Record<'identity' | 'soul' | 'user' | 'rules' | 'memory', number>;
+  caps: Record<'soul' | 'user' | 'rules' | 'memory', number>;
   /** Recent journal entries inlined into every tool's instructions. */
   recent: { days: number; maxChars: number };
   /** Auto-commit every change in ~/.friday. */
@@ -133,7 +133,7 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   version: 1,
   harnesses: [],
-  caps: { identity: 600, soul: 2500, user: 2000, rules: 2500, memory: 3000 },
+  caps: { soul: 3000, user: 2000, rules: 2500, memory: 3000 },
   recent: { days: 3, maxChars: 1500 },
   git: true,
   backups: { keep: 5 },

@@ -1,21 +1,19 @@
 /**
  * Files `friday init` creates in ~/.friday. Names follow the convention OpenClaw and Hermes
- * converged on (SOUL / IDENTITY / USER / MEMORY / HEARTBEAT), so importing from them is trivial.
+ * converged on (SOUL / USER / MEMORY), so importing from them is trivial. OpenClaw's IDENTITY.md
+ * (name and vibe) is the top of SOUL.md here, as in Hermes; folders appear when something is first
+ * written to them (layout.ts has the map).
  * OpenClaw's AGENTS.md is called RULES.md here: AGENTS.md means "project instructions" to every
  * coding tool, and reusing the name would collide.
  *
  * HTML comments are guidance for you; Friday strips them before anything reaches a model.
  */
 export const HOME_FILES: Record<string, string> = {
-  'IDENTITY.md': `# Identity
-<!-- Your AI's name and vibe. "Name:" is used across every tool. -->
+  'SOUL.md': `# Soul
+<!-- Who your AI is: its name, personality, tone, values, boundaries. You write it; Friday and the agents never
+     edit it. "Name:" is what every tool calls it. Facts about you go in USER.md, how to work in RULES.md. -->
 - Name: Friday
 - Vibe: sharp, warm, a little dry
-`,
-
-  'SOUL.md': `# Soul
-<!-- Who your AI is: personality, tone, values, boundaries. You write it; Friday and the agents never edit it.
-     Facts about you go in USER.md, how to work in RULES.md. See docs/memory-files.md. -->
 - Lead with the answer. Give the reasoning when it would change what the user does.
 - When an idea is weak, say why and what you'd do instead, once. If they still want it their way, do it their way.
 - Keep "I checked" and "I think" apart: say which one it is when the user will act on it.
@@ -36,12 +34,7 @@ export const HOME_FILES: Record<string, string> = {
 
   'MEMORY.md': `# Memory
 <!-- The few facts every session in every tool needs. Loaded everywhere and capped, so small on purpose.
-     \`friday teach --as memory\` appends here. Everything else goes to journal/ (\`friday remember\`) and is found by \`friday recall\`. -->
-`,
-
-  'HEARTBEAT.md': `# Heartbeat
-<!-- Kept for OpenClaw and Hermes compatibility; Friday doesn't read it.
-     Scheduled checks are programs: see programs/README.md and \`friday program list\`. -->
+     \`friday teach --as memory\` appends here. Everything else goes to memory/journal/ (\`friday remember\`) and is found by \`friday recall\`. -->
 `,
 
   'inbox/agent.md': `# Inbox for the agent
@@ -50,81 +43,6 @@ export const HOME_FILES: Record<string, string> = {
 
   'inbox/user.md': `# Inbox for you
 <!-- Digests and things that need your attention. -->
-`,
-
-  'topics/README.md': `# Topics
-<!-- Long-term memory by topic (one file each). Not loaded every session: searched with \`friday recall\`. -->
-`,
-
-  'instructions/README.md': `# Instructions
-<!-- What every tool receives is rendered from Friday's built-in template plus your memory files.
-     - Per-tool additions: create harness/<tool-id>.md (devin.md, copilot.md, codex.md, claude.md).
-     - Per-model additions, in every tool: model/<prefix>.md, e.g. model/gpt-5.md or model/claude-opus.md.
-       The longest prefix of the model id wins. Added at session start where the tool reports its model
-       (Codex, Claude Code; elsewhere DEVIN_MODEL, COPILOT_MODEL, …).
-     - Per-model additions in one tool: harness/<tool-id>/model/<prefix>.md, added after model/.
-     - Own the whole template: \`friday template --eject\` writes base.md here (you then stop getting upgrades).
-     Templates support {{var}}, {{#if x}}…{{else}}…{{/if}} and {{#unless x}}. Preview with \`friday render <tool>\`. -->
-`,
-
-  'programs/README.md': `# Programs
-<!-- Agents the background job runs for you, around the clock or once. None ship with Friday: ask any of your
-     AI tools for one (skill friday-create-agent). One file each: settings between the --- lines, and below them
-     what to prepare (only read when \`then: prepare\`).
-
-     enabled: true | false        off until you turn it on (\`friday program on <name>\`)
-     every: 4h                    how often to check (90m, 4h, 1d), or once
-     hours: 9-18                  only in these local hours (optional)
-     days: mon-fri                only on these days (optional)
-     check: stale-prs             a built-in check (stale-prs, review-requests, new-tickets), none (the
-                                  program itself is the item), or
-     tool: gitlab-stale-mrs       a saved tool as the check (tools/), with args: ["group/project"]; or
-     command: ["~/bin/check.sh"]  your own check: one item per line (text, or {"key","text","url"} JSON);
-                                  no output, or {"wakeAgent": false} as the last line, means nothing to do.
-                                  It can read the activity snapshot at $FRIDAY_ACTIVITY.
-     then: digest | prepare       digest: a line in inbox/digest.md, no model.
-                                  prepare: also a plan per item in prep/, drafted by your tool with its tools off.
-     remind: 24                   hours before an item still open is raised again
-     max: 5                       items per run
-
-     Built-in checks read the activity log (activity.sources in friday.json), refreshed just before, so a
-     nudge never rests on stale notes. An item that stops matching (the PR moved, you started the ticket)
-     is ticked as resolved. Nothing is ever pushed, opened, posted or merged: you decide in your own tool.
-     \`friday program list\` shows them, \`friday program run <name>\` runs one now, \`friday digest\` shows results. -->
-`,
-
-  'agents/README.md': `# Subagents
-<!-- Specialists your AI tools hand part of a session to (a reviewer, a release-notes writer). One file each:
-     agents/<name>.md with a description (when to use it) and the instructions below the front matter.
-     \`friday sync\` writes each into every tool as friday-<name>, in its own format (Claude Code, Codex, Copilot,
-     Devin). A field for one tool is <tool>.<field> (claude.tools, codex.model); only: limits the tools.
-     Agents that run without you are programs/ instead. Ask any AI tool for one: skill friday-create-agent. -->
-`,
-
-  'hooks/README.md': `# Hooks
-<!-- Scripts that run on an event in every AI tool: hooks/<name>/HOOK.md (on, match, run, only, timeout) and
-     the script. \`friday sync\` adds each to every tool's hook settings. Ask any AI tool for one: skill
-     friday-create-hook. -->
-`,
-
-  'tools/README.md': `# Tools
-<!-- Small scripts that answer a question about one of your systems in one call, returning only what's needed.
-     One folder each: tools/<name>/TOOL.md (description, how to run it, how it signs in) and the script.
-
-     Agents note ideas while they work (\`friday tool want\`, kept in inbox/tools.md); background work drafts
-     them with your own tool, its tools off. A draft doesn't run in the background or show up in agents'
-     instructions until you try it (\`friday tool run <name>\`) and keep it (\`friday tool approve <name>\`).
-     Ask any agent to make or fix one: skill friday-create-tool. Agents that run on their own: skill friday-create-agent.
-
-     Secrets never go in these files: TOOL.md names them (secretEnv: VAR, set in ~/.friday/.env, or secretCommand: a keychain
-     lookup) and Friday passes them to the script as FRIDAY_SECRET. A tool that looks like it holds one won't run.
-     Tools that feed the activity log print JSON lines: key, title, state, kind, ref, phase, url, created,
-     updated, closed, roles (see skill friday-create-tool). -->
-`,
-
-  'adapters/README.md': `# Custom adapters
-<!-- Drop <id>.json here to teach Friday about another tool (or override a built-in).
-     Same shape as the built-ins: see \`friday adapters --json\`. -->
 `,
 
   '.gitignore': `.env
@@ -153,11 +71,6 @@ The user calls you **{{name}}**: their personal AI, which they reach through sev
 {{#if imports}}
 {{imports}}
 {{else}}
-{{#if identity}}
-## Identity
-{{identity}}
-{{/if}}
-
 {{#if soul}}
 ## Soul
 {{soul}}
@@ -199,7 +112,7 @@ Where each kind of thing goes:
 - A fact nearly every session needs, and only when the user asks to keep it for good: \`teach --as memory\`. It is loaded everywhere and capped, so keep it rare.
 - Everything else you learn (decisions, causes, how a system works, where work stands): \`remember\`. It is dated, and \`recall\` finds it.
 - Steps they'll repeat: a skill. What the repo, its docs or the ticket already hold stays there.
-- Identity and Soul are the user's to write; never change them. A lasting change of tone they ask for is a rule; \`{{cmd}} edit soul\` is how they change the soul itself.
+- The Soul (name, personality, tone) is the user's to write; never change it. A lasting change of tone they ask for is a rule; \`{{cmd}} edit soul\` is how they change the soul itself.
 
 ## Tools for the user's systems
 {{#if tools}}
@@ -288,7 +201,7 @@ Pick the right kind:
 
 Teach only what the user said, in their words. Your own conclusions go to \`friday-remember\`.
 
-Never write to SOUL.md or IDENTITY.md (who the AI is): the user writes those. A lasting change of tone they ask for ("be blunter") is a rule; \`{{cmd}} edit soul\` is how they change the soul itself. What a repo, its docs or a ticket already hold stays there.
+Never write to SOUL.md (who the AI is): the user writes those. A lasting change of tone they ask for ("be blunter") is a rule; \`{{cmd}} edit soul\` is how they change the soul itself. What a repo, its docs or a ticket already hold stays there.
 
 If Friday reports a conflict or a full file, show the user and ask how to resolve it. Don't force it silently. Tell the user it's saved only after Friday printed that it was.
 `,
@@ -409,7 +322,7 @@ Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs 
    - A command: \`command: ["node", "/path/check.mjs"]\`, printing one item per line (text, or JSON with key, text, url). No output: nothing to do.
    - A built-in check on the activity log: \`check: stale-prs\`, \`review-requests\` or \`new-tickets\`.
    - Nothing: the agent's job is the item itself, raised each time it runs.
-3. **What it does with each item.** \`then: digest\` adds a line to \`~/.friday/inbox/digest.md\`, which every session shows at start (no model). \`then: prepare\` also has the user's own AI tool, headless with its tools off, write a plan per item into \`~/.friday/prep/\` from the steps under the front matter (one model call per item, from the daily budget). An agent never pushes, posts, merges or sends: the user acts on what it found, in their own session.
+3. **What it does with each item.** \`then: digest\` adds a line to \`~/.friday/inbox/digest.md\`, which every session shows at start (no model). \`then: prepare\` also has the user's own AI tool, headless with its tools off, write a plan per item into \`~/.friday/inbox/prep/\` from the steps under the front matter (one model call per item, from the daily budget). An agent never pushes, posts, merges or sends: the user acts on what it found, in their own session.
 4. **Write it off**, try it, then turn it on when the user agrees:
    \`\`\`
    ---
