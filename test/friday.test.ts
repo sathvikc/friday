@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createCtx, type Ctx } from '../src/context.js';
 import { run, parseArgs } from '../src/cli.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
+import { execFileSync } from 'node:child_process';
+import { gitEnv, gitLog } from '../src/git.js';
 import { renderTemplate } from '../src/render.js';
 import { recall, routeTeaching } from '../src/memory.js';
 import { curatorDue, describeCurator, parseMerges, runCurator } from '../src/curator.js';
@@ -152,6 +154,33 @@ test('sync with a $& note keeps ~/.codex/AGENTS.md the same size, and uninstall 
   assert.equal(read('.codex/AGENTS.md'), first);
   await cli(ctx, 'uninstall', 'codex');
   assert.equal(read('.codex/AGENTS.md'), '# my codex rules\n');
+});
+
+test('git: an inherited GIT_DIR or GIT_WORK_TREE never sends Friday\'s commits to the user\'s work repo', async () => {
+  const { ctx, home } = sandbox();
+  const work = path.join(home, 'work');
+  fs.mkdirSync(work, { recursive: true });
+  const g = (...a: string[]) => execFileSync('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8', env: gitEnv(process.env) });
+  g('init', '-q');
+  g('commit', '-q', '--allow-empty', '-m', 'work');
+  const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE };
+  // What git sets for a hook running in the work repo.
+  process.env.GIT_DIR = path.join(work, '.git');
+  process.env.GIT_WORK_TREE = work;
+  process.env.GIT_INDEX_FILE = path.join(work, '.git', 'index');
+  try {
+    await cli(ctx, 'init');
+    await cli(ctx, 'remember', 'ledger tests need docker compose up db first');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+  assert.equal(g('log', '--oneline').trim().split('\n').length, 1, 'the work repo has only its own commit');
+  assert.equal(g('status', '--porcelain').trim(), '', 'nothing staged or written in the work repo');
+  assert.ok(fs.existsSync(path.join(home, '.friday', '.git')), 'Friday has its own repo');
+  assert.match(gitLog(ctx, 5), /friday: remember/);
 });
 
 test('template: vars, nested if/else/unless, empty values are falsy', () => {
