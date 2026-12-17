@@ -1511,6 +1511,65 @@ test('job plan: live projects first, busiest next, each project oldest first, ba
   await assert.rejects(run(['install', 'claude', '--backfill', 'soon'], ctx), /number of days or "all"/);
 });
 
+test('job: a batch whose answer can\'t be used never stops learning; it is set aside after three tries', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--backfill', 'all');
+  const cfg = loadConfig(ctx);
+  cfg.job.runners = [{ tool: 'claude', model: 'haiku' }];
+  cfg.job.callsPerRun = 5;
+  cfg.job.callsPerDay = 50;
+  saveConfig(ctx, cfg);
+  const said = 'please look at the retry logic in the worker and explain why jobs are getting dropped '.repeat(2);
+  let n = 0;
+  const session = (project: string, when: Date, marker: string) => {
+    const f = path.join(home, `.claude/projects/-w-${project}/s${++n}.jsonl`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const rows = [`${marker} ${said}`, said].flatMap((u) => [
+      { type: 'user', cwd: path.join(home, 'w', project), message: { role: 'user', content: u } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } },
+    ]);
+    fs.writeFileSync(f, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    fs.utimesSync(f, when, when);
+    return f;
+  };
+  // billing comes first (busiest), and its one session always gets an answer that isn't JSON.
+  const bad = session('billing', new Date(2026, 10, 20, 10), 'POISON');
+  session('billing', new Date(2026, 10, 21, 10), 'ZEBRA');
+  session('docs', new Date(2026, 10, 1, 10), 'fine');
+  cfg.job.maxChars = 400; // one session a batch
+  saveConfig(ctx, cfg);
+  const prompts: string[] = [];
+  const runner = (_c: unknown, _a: unknown, prompt: string) => {
+    prompts.push(prompt);
+    return prompt.includes('POISON') ? 'Sorry, I can\'t help with that.' : '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
+  };
+  const first = runJob(ctx, cfg, { runner });
+  assert.equal(first.distilled, 1, 'docs is learned even though billing failed');
+  assert.ok(!prompts.some((p) => p.includes('ZEBRA')), "billing's later session waits: never read before the earlier one");
+  assert.match(first.lastError!, /claude\/haiku: .*JSON/);
+  runJob(ctx, cfg, { runner });
+  const third = runJob(ctx, cfg, { runner });
+  assert.equal(third.parked, 1);
+  assert.match(third.lastError!, /set aside 1 session\(s\) after 3 unusable answers/);
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 2, 'with the bad session set aside, billing goes on next run');
+  assert.ok(!plan(ctx, cfg).queue.some((q) => q.source.file === bad), 'not tried again while unchanged');
+  const lines: string[] = [];
+  await run(['job'], { ...ctx, out: (l) => lines.push(l) });
+  assert.ok(lines.some((l) => /set aside\s+1 session/.test(l)), lines.join('\n'));
+  // The session goes on (the user kept working in it): it is tried again.
+  fs.utimesSync(bad, new Date(2026, 10, 22, 10), new Date(2026, 10, 22, 10));
+  assert.ok(plan(ctx, cfg).queue.some((q) => q.source.file === bad));
+
+  // A runner that can't answer at all (quota, login) sets nothing aside: the next run tries the same batch.
+  const quota = () => {
+    throw new Error('usage limit reached');
+  };
+  for (let i = 0; i < 4; i++) runJob(ctx, cfg, { runner: quota });
+  assert.equal(plan(ctx, cfg).parked, 0);
+  assert.ok(plan(ctx, cfg).queue.some((q) => q.source.file === bad));
+});
+
 test('models: shipped, discovered from the tool CLI, and the user\'s own; runners take model, effort and tier', { skip: process.platform === 'win32' }, async () => {
   const { ctx, home, read } = sandbox();
   const bin = path.join(home, 'bin');

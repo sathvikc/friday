@@ -150,7 +150,17 @@ export interface Plan {
   /** Pending sessions per project, busiest first. */
   projects: Array<{ name: string; pending: number; score: number }>;
   skipped: number;
+  /** Sessions set aside after `PARK_AFTER` unusable answers; tried again once the session changes. */
+  parked: number;
 }
+
+/** Sessions whose batch got an answer that couldn't be used, by file: how many times, and the last reason. */
+interface Failed {
+  [file: string]: { mtime: number; n: number; why: string };
+}
+
+/** Unusable answers for the same session before it is set aside, so one bad session never stops learning. */
+export const PARK_AFTER = 3;
 
 /** Window start: `backfillDays` before the job was set up, or everything for "all". */
 export function windowStart(cfg: Config): number {
@@ -164,6 +174,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const cacheP = cacheFile(ctx, 'survey.json');
   const survey = readJson<Record<string, SurveyEntry>>(cacheP, {});
   const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
+  const failed = readJson<Failed>(cacheFile(ctx, 'distill-failed.json'), {});
   const now = ctx.now().getTime();
   const since = windowStart(cfg);
   const liveFrom = cfg.job.liveFrom ? Date.parse(cfg.job.liveFrom) : now;
@@ -171,6 +182,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const next: Record<string, SurveyEntry> = {};
   const sessions: Session[] = [];
   let skipped = 0;
+  let parked = 0;
   for (const source of transcriptSources(ctx, 1_000_000)) {
     const mtime = source.mtime.getTime();
     if (!cfg.harnesses.includes(source.tool) || mtime < since || mtime > idle) continue;
@@ -194,6 +206,10 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
     next[source.file] = e;
     if (e.internal) continue;
     if (done[source.file] === mtime) continue;
+    if (failed[source.file]?.mtime === mtime && failed[source.file]!.n >= PARK_AFTER) {
+      parked++;
+      continue;
+    }
     // Nothing to learn from a one-line question or a session the user barely typed in.
     if (e.userTurns < cfg.job.minUserTurns || e.userChars < cfg.job.minUserChars) {
       skipped++;
@@ -230,7 +246,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const projects = [...pending.entries()]
     .map(([name, n]) => ({ name: name || '(no project)', pending: n, score: score.get(name) ?? 0 }))
     .sort((a, b) => b.score - a.score);
-  return { queue: sessions, projects, skipped };
+  return { queue: sessions, projects, skipped, parked };
 }
 
 /** Group the queue into model calls: the next sessions of one project, in order, up to `maxChars`. */
@@ -609,6 +625,8 @@ export interface JobState {
   distilled: number;
   pending: number;
   skipped?: number;
+  /** Sessions set aside after repeated unusable answers (see `PARK_AFTER`). */
+  parked?: number;
   /** Runner (tool/model) that answered last. */
   tool?: string;
   /** Model calls made today, for `callsPerDay`. */
@@ -679,46 +697,83 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     }
     state.pending = p.queue.length;
     state.skipped = p.skipped;
+    state.parked = p.parked;
     if (!runners.length) {
       state.lastError = 'No installed tool can run headless (Claude Code or Codex). Set job.runners in friday.json.';
       return state;
     }
     const budget = Math.max(0, Math.min(opts.limit ?? cfg.job.callsPerRun, cfg.job.callsPerDay - (state.calls ?? 0)));
     const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
+    const failedFile = cacheFile(ctx, 'distill-failed.json');
+    const failed = readJson<Failed>(failedFile, {});
     // Schedulers start jobs with a bare PATH; use the one captured when the job was installed.
     const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
     let count = 0;
     const errors: string[] = [];
+    // A project whose next batch failed this run waits for the next run, so its sessions stay oldest first.
+    const held = new Set<string>();
     for (const batch of batches(p.queue, cfg.job.maxChars, budget)) {
       const project = batch[0]!.project;
+      if (held.has(project ?? '')) continue;
       // A batch holds one oversized session (cut to maxChars) or several that fit together.
       const convs = batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, cfg.job.maxChars) }));
       const known = knownFor(ctx, project, batch[0]!.legacy, convs.map((c) => c.text));
       const prompt = distillPrompt(project, convs, known);
       let result: Distilled | undefined;
+      let unusable = '';
       for (const r of runners) {
+        let answer: string;
         try {
-          // A runner that answers without usable JSON counts as failed, so the next one gets the batch.
-          result = grounded(
-            parseDistilled((opts.runner ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier })),
-            convs.map((c) => c.text),
-          );
+          answer = (opts.runner ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
+        } catch (e) {
+          errors.push(`${runnerName(r)}: ${(e as Error).message}`);
+          continue;
+        }
+        try {
+          // An answer without usable JSON counts as failed, so the next runner gets the batch.
+          result = grounded(parseDistilled(answer), convs.map((c) => c.text));
           state.tool = runnerName(r);
           break;
         } catch (e) {
-          errors.push(`${runnerName(r)}: ${(e as Error).message}`);
+          unusable = `${runnerName(r)}: ${(e as Error).message}`;
+          errors.push(unusable);
         }
       }
       state.calls = (state.calls ?? 0) + 1;
-      // Every runner failed (quota, login, network): stop and leave the batch for the next run.
-      if (!result) break;
+      if (!result) {
+        // No runner answered at all (quota, login, network): nothing here is this batch's fault. Stop, and
+        // leave it first in line for the next run.
+        if (!unusable) break;
+        // A runner answered but the answer couldn't be used: this batch's problem. Count it against each of
+        // its sessions, set them aside after PARK_AFTER, and go on with the other projects.
+        let parkedNow = 0;
+        for (const b of batch) {
+          const mtime = b.source.mtime.getTime();
+          const prev = failed[b.source.file];
+          const n = prev?.mtime === mtime ? prev.n + 1 : 1;
+          failed[b.source.file] = { mtime, n, why: unusable.slice(0, 300) };
+          if (n >= PARK_AFTER) parkedNow++;
+        }
+        writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
+        if (parkedNow) {
+          state.parked = (state.parked ?? 0) + parkedNow;
+          errors.push(`set aside ${parkedNow} session(s) after ${PARK_AFTER} unusable answers`);
+        }
+        held.add(project ?? '');
+        continue;
+      }
       applyDistilled(ctx, result, batch.map((b) => b.source), project, cfg.facts.confirmAfter, batch[0]!.legacy, known);
-      for (const b of batch) done[b.source.file] = b.source.mtime.getTime();
+      const hadFailed = batch.some((b) => b.source.file in failed);
+      for (const b of batch) {
+        done[b.source.file] = b.source.mtime.getTime();
+        delete failed[b.source.file];
+      }
       writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
+      if (hadFailed) writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
       count += batch.length;
     }
     state.distilled += count;
-    state.pending = p.queue.length - count;
+    state.pending = p.queue.length - count - ((state.parked ?? 0) - p.parked);
     if (repeatsError) errors.push(repeatsError);
     if (errors.length) state.lastError = errors.slice(-2).join('; ');
     else delete state.lastError;
@@ -751,6 +806,7 @@ export function describeJob(ctx: Ctx, cfg: Config): string[] {
     `  budget     ${cfg.job.callsPerRun} call(s) a run, ${cfg.job.callsPerDay} a day; ${s.day === dayKey(ctx.now()) ? (s.calls ?? 0) : 0} used today`,
     `  distilled  ${s.distilled} session(s); ${p.queue.length} waiting (${window}${p.queue.length ? `, about ${days} day(s) to clear` : ''}); ${p.skipped} too short to read`,
   ];
+  if (p.parked) lines.push(`  set aside  ${p.parked} session(s) after ${PARK_AFTER} unusable answers; each is tried again once it changes`);
   if (p.projects.length) {
     lines.push('  next up    ' + p.projects.slice(0, 5).map((x) => `${x.name} (${x.pending})`).join(', ') + (p.projects.length > 5 ? `, +${p.projects.length - 5} more` : ''));
   }
