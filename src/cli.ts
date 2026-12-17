@@ -446,6 +446,12 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const cfg = loadConfig(ctx);
       const sub = args.pos[0] ?? 'status';
       if (sub === 'run') {
+        // A dry run shows what the job would work on; it calls no model and polls nothing.
+        if (ctx.dryRun) {
+          for (const l of describeJob(ctx, cfg)) out(l);
+          out('[dry-run] nothing run: no model called, no source polled.');
+          return 0;
+        }
         // One run at a time, so background work never makes two model calls at once.
         if (!takeLock(ctx, 'run')) {
           out('Another background run is still going; this one stops.');

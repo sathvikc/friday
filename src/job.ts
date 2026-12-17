@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty } from './context.js';
 import type { Config } from './config.js';
-import { appendText, findBin, readText, removePath, resolveCmdShim, writeText } from './fsx.js';
+import { appendText, findBin, readText, resolveCmdShim, writeText } from './fsx.js';
 import { dayKey, journalDir, teach, timeKey } from './memory.js';
 import { projectInfo } from './source.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
@@ -817,8 +817,9 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
   }
 }
 
+/** Locks are Friday's own run state, not the user's files: released even under --dry-run, which took them. */
 export function releaseLock(ctx: Ctx, name = 'job'): void {
-  removePath(ctx, cacheFile(ctx, `${name}.lock`));
+  fs.rmSync(cacheFile(ctx, `${name}.lock`), { force: true });
 }
 
 export function describeJob(ctx: Ctx, cfg: Config): string[] {

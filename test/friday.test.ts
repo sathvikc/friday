@@ -1631,6 +1631,29 @@ test('job on Windows: batches for Copilot are cut to fit its prompt argument, so
   assert.ok(sizes.every((n) => n <= 30_000), sizes.join(', '));
 });
 
+test('job run --dry-run calls no model and leaves no lock behind', { skip: process.platform === 'win32' }, async () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-bin-'));
+  const marker = path.join(bin, 'called');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nPATH=/usr/bin:/bin\ntouch ${JSON.stringify(marker)}\necho '{"notes":[]}'\n`);
+  fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  const { ctx, home } = sandbox({ PATH: bin });
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--backfill', 'all');
+  const said = 'please look at the retry logic in the worker and explain why jobs are getting dropped '.repeat(2);
+  const f = path.join(home, '.claude/projects/-w-api/s1.jsonl');
+  put(f, [said, said].flatMap((u) => [JSON.stringify({ type: 'user', cwd: path.join(home, 'w', 'api'), message: { role: 'user', content: u } }), JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } })]).join('\n') + '\n');
+  fs.utimesSync(f, new Date(2026, 10, 1, 10), new Date(2026, 10, 1, 10));
+  const lines: string[] = [];
+  assert.equal(await run(['job', 'run', '--dry-run'], { ...ctx, out: (l) => lines.push(l) }), 0);
+  assert.equal(fs.existsSync(marker), false, 'no model call');
+  assert.ok(lines.some((l) => l.includes('[dry-run] nothing run')), lines.join('\n'));
+  assert.deepEqual(fs.readdirSync(path.join(home, '.friday/.cache')).filter((x) => x.endsWith('.lock')), []);
+  // The real run that follows is not blocked by anything the dry run left.
+  const after: string[] = [];
+  await run(['job', 'run'], { ...ctx, dryRun: false, out: (l) => after.push(l) });
+  assert.equal(fs.existsSync(marker), true, after.join('\n'));
+});
+
 test('models: shipped, discovered from the tool CLI, and the user\'s own; runners take model, effort and tier', { skip: process.platform === 'win32' }, async () => {
   const { ctx, home, read } = sandbox();
   const bin = path.join(home, 'bin');
