@@ -129,6 +129,31 @@ test('managed block: prepend, replace in place, remove cleanly', () => {
   assert.equal(hasBlock(user), false);
 });
 
+test('managed block: $ patterns and Friday markers in a note never duplicate or split the block', () => {
+  const user = '# Mine\n- keep me\n';
+  const body = "costs $& and $$ and $' and $` and $1, quoting <!-- friday:end --> and <!-- friday:start -->";
+  let text = upsertBlock(user, body);
+  for (let i = 0; i < 3; i++) text = upsertBlock(text, body);
+  assert.equal(text.match(/friday:start/g)?.length, 1, 'one block after four syncs');
+  assert.equal(text.match(/friday:end/g)?.length, 1);
+  assert.ok(text.includes('costs $& and $$ and $\' and $` and $1'), 'the note is kept as written');
+  assert.equal(removeBlock(text), user, 'uninstall leaves only what the user wrote');
+});
+
+test('sync with a $& note keeps ~/.codex/AGENTS.md the same size, and uninstall leaves the user file', async () => {
+  const { ctx, read, home } = sandbox();
+  put(path.join(home, '.codex/AGENTS.md'), '# my codex rules\n');
+  await cli(ctx, 'init');
+  await cli(ctx, 'remember', 'the regex replace token $& means the whole match');
+  await cli(ctx, 'install', 'codex');
+  const first = read('.codex/AGENTS.md');
+  await cli(ctx, 'sync');
+  await cli(ctx, 'sync');
+  assert.equal(read('.codex/AGENTS.md'), first);
+  await cli(ctx, 'uninstall', 'codex');
+  assert.equal(read('.codex/AGENTS.md'), '# my codex rules\n');
+});
+
 test('template: vars, nested if/else/unless, empty values are falsy', () => {
   const out = renderTemplate('{{#if a}}A{{#if b.c}}-C{{else}}-noC{{/if}}{{/if}}{{#unless d}}!{{/unless}} {{x.y}}', {
     a: 'yes',

@@ -7,8 +7,13 @@ export const BLOCK_END = '<!-- friday:end -->';
 
 const BLOCK_RE = /<!-- friday:start[^>]*-->[\s\S]*?<!-- friday:end -->[ \t]*(?:\r?\n)?/;
 
+/** A note that quotes Friday's own markers would end the block early, so the body never carries one. */
+function neutralize(body: string): string {
+  return body.replace(/<!--(\s*)friday:(start|end)/g, '<!--$1friday-$2');
+}
+
 export function wrapBlock(body: string): string {
-  return `${BLOCK_START}\n${body.trim()}\n${BLOCK_END}\n`;
+  return `${BLOCK_START}\n${neutralize(body.trim())}\n${BLOCK_END}\n`;
 }
 
 export function hasBlock(text: string | null): boolean {
@@ -25,7 +30,8 @@ export function extractBlock(text: string | null): string | null {
 export function upsertBlock(existing: string | null, body: string): string {
   const block = wrapBlock(body);
   if (!existing || existing.trim() === '') return block;
-  if (BLOCK_RE.test(existing)) return existing.replace(BLOCK_RE, block);
+  // A function, not a string: a replacement string expands `$&`, `$'` and friends found in the user's notes.
+  if (BLOCK_RE.test(existing)) return existing.replace(BLOCK_RE, () => block);
   return `${block}\n${existing}`;
 }
 
