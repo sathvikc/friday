@@ -1122,6 +1122,29 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(((await call({ id: 10, method: 'resources/list' })) as any).error.code, -32601);
 });
 
+test('mcp server: a message that is valid JSON but not a request (null, a number, an array) is answered, and the server keeps serving', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  for (const bad of [null, 7, [], 'x']) {
+    const res = (await handleMessage(bad as never, ctx, run, '9.9.9')) as any;
+    assert.deepEqual(res.error, { code: -32600, message: 'Invalid Request' });
+    assert.equal(res.id, null);
+  }
+  // The real server over stdio: after the bad lines it still answers a ping.
+  const { spawnSync } = await import('node:child_process');
+  const cliPath = new URL('../src/cli.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const r = spawnSync(process.execPath, [cliPath, 'mcp'], {
+    input: 'null\n42\n[]\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n',
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, USERPROFILE: home, FRIDAY_HOME: path.join(home, '.friday') },
+    timeout: 20_000,
+  });
+  const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(replies.length, 4, r.stdout + r.stderr);
+  assert.deepEqual(replies.slice(0, 3).map((x) => x.error?.code), [-32600, -32600, -32600]);
+  assert.deepEqual(replies[3], { jsonrpc: '2.0', id: 1, result: {} });
+});
+
 test('mcp registration: through each tool\'s CLI, once, removed on uninstall', { skip: process.platform === 'win32' }, async () => {
   const { ctx, home, read, lines } = sandbox();
   const bin = path.join(home, 'bin');

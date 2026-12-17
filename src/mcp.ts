@@ -141,6 +141,8 @@ export const PROTOCOL_VERSION = '2025-06-18';
 
 /** Handle one JSON-RPC message. Returns the response, or null for notifications. */
 export async function handleMessage(msg: Json, ctx: Ctx, runCli: RunCli, version: string): Promise<Json | null> {
+  // Valid JSON that isn't a request object (null, a number, a batch array) gets an error, never a crash.
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
   const id = msg.id;
   const isRequest = id !== undefined && id !== null;
   const reply = (result: Json) => ({ jsonrpc: '2.0', id, result });
@@ -196,8 +198,13 @@ export function serve(ctx: Ctx, runCli: RunCli, version: string): Promise<void> 
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
           return;
         }
-        const res = await handleMessage(msg, ctx, runCli, version).catch((e: Error) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32603, message: e.message } }));
+        const id = msg && typeof msg === 'object' && !Array.isArray(msg) ? (msg.id ?? null) : null;
+        const res = await handleMessage(msg, ctx, runCli, version).catch((e: Error) => ({ jsonrpc: '2.0', id, error: { code: -32603, message: e.message } }));
         if (res) process.stdout.write(JSON.stringify(res) + '\n');
+      });
+      // Whatever one message does, the next ones are still answered.
+      chain = chain.catch((e: Error) => {
+        process.stderr.write(`friday mcp: ${e.message}\n`);
       });
     });
     rl.on('close', () => void chain.then(resolve));
