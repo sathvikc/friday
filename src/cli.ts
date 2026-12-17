@@ -453,19 +453,41 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         }
         try {
           // Reconcile first (model-free), then the programs that read it, then distillation, then the curator.
-          const a = await pollActivity(ctx, cfg);
-          if (a.polled) out(`Activity: ${a.items} item(s), ${a.logged} new event(s).${Object.keys(a.errors).length ? ` ! ${Object.entries(a.errors).map(([k, v]) => `${k}: ${v}`).join('; ')}` : ''}`);
-          for (const r of runPrograms(ctx, cfg).filter((x) => x.ran)) {
-            out(`Program ${r.name}: ${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.${r.error ? ` ! ${r.error}` : ''}`);
-          }
-          const b = buildQueuedTools(ctx, cfg);
-          const tb = [b.drafted.length ? `drafted ${b.drafted.join(', ')}` : '', b.blocked.length ? `blocked ${b.blocked.join(', ')}` : '', b.error ? `! ${b.error}` : ''].filter(Boolean);
-          if (tb.length) out(`Tools: ${tb.join('; ')}.`);
-          const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
-          out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
-          const c = runCurator(ctx, cfg);
-          if (c.ran) reportCurator(ctx, cfg, c);
-          return s.lastError ? 1 : 0;
+          // Each stage on its own: one that throws is reported, and the ones after it still run.
+          let failed = false;
+          const stage = async (name: string, work: () => unknown) => {
+            try {
+              await work();
+            } catch (e) {
+              failed = true;
+              out(`${name}: ! ${(e as Error).message}`);
+            }
+          };
+          await stage('Activity', async () => {
+            const a = await pollActivity(ctx, cfg);
+            if (a.polled) out(`Activity: ${a.items} item(s), ${a.logged} new event(s).${Object.keys(a.errors).length ? ` ! ${Object.entries(a.errors).map(([k, v]) => `${k}: ${v}`).join('; ')}` : ''}`);
+          });
+          await stage('Programs', () => {
+            for (const r of runPrograms(ctx, cfg).filter((x) => x.ran || x.error)) {
+              out(`Program ${r.name}: ${r.ran ? `${r.raised.length} raised, ${r.resolved} resolved${r.prepared ? `, ${r.prepared} prepared` : ''}.` : 'skipped.'}${r.error ? ` ! ${r.error}` : ''}`);
+            }
+          });
+          await stage('Tools', () => {
+            const b = buildQueuedTools(ctx, cfg);
+            const tb = [b.drafted.length ? `drafted ${b.drafted.join(', ')}` : '', b.blocked.length ? `blocked ${b.blocked.join(', ')}` : '', b.error ? `! ${b.error}` : ''].filter(Boolean);
+            if (tb.length) out(`Tools: ${tb.join('; ')}.`);
+          });
+          let lastError: string | undefined;
+          await stage('Distill', () => {
+            const s = runJob(ctx, cfg, { limit: str(args, 'limit') ? Number(str(args, 'limit')) : undefined });
+            out(`Distilled ${s.distilled} session(s) so far; ${s.pending} waiting.${s.lastError ? ` ! ${s.lastError}` : ''}`);
+            lastError = s.lastError;
+          });
+          await stage('Curator', () => {
+            const c = runCurator(ctx, cfg);
+            if (c.ran) reportCurator(ctx, cfg, c);
+          });
+          return lastError || failed ? 1 : 0;
         } finally {
           releaseLock(ctx, 'run');
         }

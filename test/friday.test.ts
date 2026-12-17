@@ -2047,6 +2047,28 @@ test('programs: stale PRs are raised once, reminded, resolved when they move, an
   assert.equal(runProgram(mon, cfg, prog).raised.length, 0, 'ticked stays ticked');
 });
 
+test('programs: one program file that doesn\'t parse is reported and skipped; the others and distillation still run', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.git = false;
+  saveConfig(ctx, cfg);
+  writeExamplePrograms(home);
+  put(path.join(home, '.friday/programs/broken.md'), '---\nenabled: true\nhours: after lunch\ncheck: stale-prs\n---\n');
+  assert.deepEqual(loadPrograms(ctx).map((p) => p.name), ['review-requests', 'sprint-start', 'stale-prs']);
+  const runs = runPrograms(ctx, cfg);
+  assert.match(runs.find((r) => r.name === 'broken')!.error!, /can't be read: .*hours "after lunch"/);
+  assert.ok(runs.some((r) => r.name === 'stale-prs' && !r.error), 'the good programs still run');
+  assert.ok(describePrograms(ctx).some((l) => l.includes('broken') && l.includes("can't be read")));
+  await assert.rejects(run(['program', 'run', 'broken'], ctx), /can't be read: .*Fix/);
+
+  const lines: string[] = [];
+  const code = await run(['job', 'run'], { ...ctx, out: (l) => lines.push(l) });
+  assert.equal(code, 1);
+  assert.ok(lines.some((l) => /^Program broken: skipped\. ! can't be read/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => l.startsWith('Distilled ')), 'distillation still ran');
+});
+
 test('programs: sprint start prepares a plan per new ticket, within budget, and yields when the user starts it', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');

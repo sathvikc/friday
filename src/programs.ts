@@ -171,17 +171,41 @@ export function parseProgram(name: string, file: string, raw: string): Program {
   };
 }
 
+/** A program file that couldn't be read, and why. */
+export interface BrokenProgram {
+  name: string;
+  file: string;
+  error: string;
+}
+
+/** Every program file: the ones that parse, and the ones that don't (each on its own, so one bad file stops nothing). */
+export function readPrograms(ctx: Ctx): { programs: Program[]; broken: BrokenProgram[] } {
+  const programs: Program[] = [];
+  const broken: BrokenProgram[] = [];
+  for (const f of listDir(programsDir(ctx)).filter((x) => x.endsWith('.md') && x !== 'README.md').sort()) {
+    const name = f.replace(/\.md$/, '');
+    const file = path.join(programsDir(ctx), f);
+    try {
+      programs.push(parseProgram(name, file, readText(file) ?? ''));
+    } catch (e) {
+      broken.push({ name, file, error: (e as Error).message });
+    }
+  }
+  return { programs, broken };
+}
+
+/** The programs that parse, in name order. `readPrograms` also says which files don't. */
 export function loadPrograms(ctx: Ctx): Program[] {
-  return listDir(programsDir(ctx))
-    .filter((f) => f.endsWith('.md') && f !== 'README.md')
-    .sort()
-    .map((f) => parseProgram(f.replace(/\.md$/, ''), path.join(programsDir(ctx), f), readText(path.join(programsDir(ctx), f)) ?? ''));
+  return readPrograms(ctx).programs;
 }
 
 export function getProgram(ctx: Ctx, name: string): Program {
-  const p = loadPrograms(ctx).find((x) => x.name === name || path.basename(x.file, '.md') === name);
-  if (!p) throw new FridayError(`No program "${name}" in ${pretty(programsDir(ctx), ctx)}. \`friday program list\` shows them.`);
-  return p;
+  const { programs, broken } = readPrograms(ctx);
+  const p = programs.find((x) => x.name === name || path.basename(x.file, '.md') === name);
+  if (p) return p;
+  const bad = broken.find((x) => x.name === name);
+  if (bad) throw new FridayError(`Program ${name} can't be read: ${bad.error}. Fix ${pretty(bad.file, ctx)}.`);
+  throw new FridayError(`No program "${name}" in ${pretty(programsDir(ctx), ctx)}. \`friday program list\` shows them.`);
 }
 
 /** Turn a program on or off by rewriting its `enabled:` line. */
@@ -527,13 +551,16 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
 export function runPrograms(ctx: Ctx, cfg: Config, opts: { runner?: Runner } = {}): ProgramRun[] {
   if (!takeLock(ctx, 'programs')) return [];
   try {
-    const runs = loadPrograms(ctx).map((p) => {
+    const { programs, broken } = readPrograms(ctx);
+    const runs = programs.map((p) => {
       try {
         return runProgram(ctx, cfg, p, opts);
       } catch (e) {
         return { name: p.name, ran: false, raised: [], resolved: 0, prepared: 0, error: (e as Error).message };
       }
     });
+    // A file that doesn't parse is reported and skipped; the others, and the rest of the job, still run.
+    for (const b of broken) runs.push({ name: b.name, ran: false, raised: [], resolved: 0, prepared: 0, error: `can't be read: ${b.error}` });
     if (cfg.git && runs.some((r) => r.raised.length || r.resolved)) gitCommit(ctx, `friday: programs ${runs.filter((r) => r.raised.length || r.resolved).map((r) => r.name).join(', ')}`);
     return runs;
   } finally {
@@ -543,13 +570,8 @@ export function runPrograms(ctx: Ctx, cfg: Config, opts: { runner?: Runner } = {
 
 export function describePrograms(ctx: Ctx): string[] {
   const state = loadState(ctx);
-  let progs: Program[];
-  try {
-    progs = loadPrograms(ctx);
-  } catch (e) {
-    return [`Programs: ! ${(e as Error).message}`];
-  }
-  if (!progs.length) return [`Programs: none in ${pretty(programsDir(ctx), ctx)}`];
+  const { programs: progs, broken } = readPrograms(ctx);
+  if (!progs.length && !broken.length) return [`Programs: none in ${pretty(programsDir(ctx), ctx)}`];
   const lines = ['Programs:'];
   for (const p of progs) {
     const s = state[p.name];
@@ -557,6 +579,7 @@ export function describePrograms(ctx: Ctx): string[] {
     const when = [!Number.isFinite(p.every) ? 'once' : `every ${p.every >= 60 && p.every % 60 === 0 ? `${p.every / 60}h` : `${p.every}m`}`, p.hours ? `${p.hours[0]}-${p.hours[1]}h` : '', p.days ? p.days.map((d) => DAYS[d]).join(',') : ''].filter(Boolean).join(' ');
     lines.push(`  ${p.enabled ? 'on ' : 'off'} ${p.name.padEnd(18)} ${p.check}${p.then === 'prepare' ? ' → prepare' : ''}, ${when}; last ${s?.lastRun ?? 'never'}; ${open} open${s?.lastError ? `  ! ${s.lastError}` : ''}`);
   }
+  for (const b of broken) lines.push(`  !   ${b.name.padEnd(18)} can't be read, skipped: ${b.error}`);
   return lines;
 }
 
