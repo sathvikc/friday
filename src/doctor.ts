@@ -6,7 +6,7 @@ import { extractBlock, wrapBlock } from './block.js';
 import { capStatus } from './memory.js';
 import { fileModeContent, instructionTarget, renderInstructions, resolveCommand } from './instructions.js';
 import { detectAdapter, loadAdapters } from './adapters/registry.js';
-import { isRepo } from './git.js';
+import { gitLastError, isRepo } from './git.js';
 
 export interface DoctorResult {
   lines: string[];
@@ -24,6 +24,8 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   };
 
   lines.push(`Friday home  ${pretty(ctx.fridayHome, ctx)}  (history: ${isRepo(ctx) ? 'git' : 'off'})`);
+  const gitError = gitLastError(ctx);
+  if (gitError) warn(`last history commit failed: ${gitError}`);
   lines.push(`Command      ${resolveCommand(ctx, cfg)}`);
   lines.push('');
   lines.push('Always-loaded memory');

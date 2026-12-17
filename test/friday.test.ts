@@ -7,7 +7,7 @@ import { createCtx, type Ctx } from '../src/context.js';
 import { run, parseArgs } from '../src/cli.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { execFileSync } from 'node:child_process';
-import { gitEnv, gitLog } from '../src/git.js';
+import { gitEnv, gitLastError, gitLog } from '../src/git.js';
 import { renderTemplate } from '../src/render.js';
 import { recall, routeTeaching } from '../src/memory.js';
 import { curatorDue, describeCurator, parseMerges, runCurator } from '../src/curator.js';
@@ -181,6 +181,36 @@ test('git: an inherited GIT_DIR or GIT_WORK_TREE never sends Friday\'s commits t
   assert.equal(g('status', '--porcelain').trim(), '', 'nothing staged or written in the work repo');
   assert.ok(fs.existsSync(path.join(home, '.friday', '.git')), 'Friday has its own repo');
   assert.match(gitLog(ctx, 5), /friday: remember/);
+});
+
+test('git: the user\'s commit signing and hooks don\'t stop Friday\'s history, and a failed commit shows in doctor', async () => {
+  const { ctx, home, lines } = sandbox();
+  const hooks = path.join(home, 'hooks');
+  put(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(path.join(hooks, 'pre-commit'), 0o755);
+  // Forward slashes: git reads a backslash in a config value as an escape, so a Windows path would break the file.
+  put(path.join(home, '.gitconfig'), `[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n[core]\n\thooksPath = ${hooks.replace(/\\/g, '/')}\n`);
+  const saved = process.env.HOME;
+  process.env.HOME = home; // git reads the user's global config from $HOME
+  try {
+    await cli(ctx, 'init');
+    await cli(ctx, 'remember', 'ledger tests need docker compose up db first');
+    assert.match(gitLog(ctx, 5), /friday: remember/, 'committed despite gpgsign and a failing pre-commit hook');
+    assert.equal(gitLastError(ctx), null);
+    // A commit that does fail is kept for doctor, not swallowed.
+    put(path.join(home, '.friday', '.git', 'index.lock'), '');
+    await cli(ctx, 'remember', 'staging deploys need the vpn');
+    assert.match(gitLastError(ctx) ?? '', /friday: remember/);
+    lines.length = 0;
+    await cli(ctx, 'doctor');
+    assert.ok(lines.some((l) => l.includes('last history commit failed')), lines.join('\n'));
+    fs.rmSync(path.join(home, '.friday', '.git', 'index.lock'));
+    await cli(ctx, 'remember', 'the vpn profile is corp-east');
+    assert.equal(gitLastError(ctx), null, 'cleared by the next good commit');
+  } finally {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  }
 });
 
 test('template: vars, nested if/else/unless, empty values are falsy', () => {

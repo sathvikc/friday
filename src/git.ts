@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import type { Ctx } from './context.js';
@@ -14,20 +14,36 @@ export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...clean, GIT_TERMINAL_PROMPT: '0' };
 }
 
+const gitDir = (ctx: Ctx) => path.join(ctx.fridayHome, '.git');
+/** Why the last commit failed, kept inside .git so it is never itself committed. */
+const errorFile = (ctx: Ctx) => path.join(gitDir(ctx), 'friday-last-error');
+
+/** Run git on ~/.friday. `ok` is false when git exits non-zero; `err` is its last stderr line. */
+function gitRun(ctx: Ctx, args: string[]): { ok: boolean; out: string; err: string } {
+  // The repo is named outright as well, so nothing in the environment or a parent folder can choose another.
+  // The user's global signing and hooks are for their own commits: a gpg prompt or a failing pre-commit
+  // hook would stop every Friday commit with no one there to see it.
+  const r = spawnSync(
+    'git',
+    [
+      `--git-dir=${gitDir(ctx)}`,
+      `--work-tree=${ctx.fridayHome}`,
+      '-c', 'user.name=friday',
+      '-c', 'user.email=friday@localhost',
+      '-c', 'commit.gpgsign=false',
+      '-c', `core.hooksPath=${path.join(gitDir(ctx), 'friday-no-hooks')}`,
+      ...args,
+    ],
+    { cwd: ctx.fridayHome, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: gitEnv(process.env) },
+  );
+  const err = `${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').filter(Boolean).pop() ?? '';
+  return { ok: r.status === 0, out: r.stdout ?? '', err };
+}
+
 /** ~/.friday is a local git repo so every memory change has history and can be undone. */
 function git(ctx: Ctx, args: string[]): string | null {
-  // The repo is named outright as well, so nothing in the environment or a parent folder can choose another.
-  const where = [`--git-dir=${path.join(ctx.fridayHome, '.git')}`, `--work-tree=${ctx.fridayHome}`];
-  try {
-    return execFileSync('git', [...where, '-c', 'user.name=friday', '-c', 'user.email=friday@localhost', ...args], {
-      cwd: ctx.fridayHome,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf8',
-      env: gitEnv(process.env),
-    });
-  } catch {
-    return null;
-  }
+  const r = gitRun(ctx, args);
+  return r.ok ? r.out : null;
 }
 
 export function gitAvailable(ctx: Ctx): boolean {
@@ -48,10 +64,28 @@ export function gitInit(ctx: Ctx): boolean {
   return git(ctx, ['init', '-q']) !== null;
 }
 
-export function gitCommit(ctx: Ctx, message: string): void {
-  if (ctx.dryRun || !isRepo(ctx)) return;
-  git(ctx, ['add', '-A']);
-  git(ctx, ['commit', '-q', '-m', message]);
+/** Commit everything that changed. A failure is kept for `friday doctor` rather than lost. */
+export function gitCommit(ctx: Ctx, message: string): boolean {
+  if (ctx.dryRun || !isRepo(ctx)) return false;
+  const add = gitRun(ctx, ['add', '-A']);
+  // Nothing staged: not a failure, nothing to record.
+  const commit = add.ok ? (gitRun(ctx, ['diff', '--cached', '--quiet']).ok ? null : gitRun(ctx, ['commit', '-q', '-m', message])) : add;
+  try {
+    if (commit && !commit.ok) fs.writeFileSync(errorFile(ctx), `${ctx.now().toISOString()} ${message}: ${commit.err || 'git failed'}\n`);
+    else fs.rmSync(errorFile(ctx), { force: true });
+  } catch {
+    /* .git unreadable: nothing more to do */
+  }
+  return !commit || commit.ok;
+}
+
+/** The last commit that failed and why, or null when history is being kept. */
+export function gitLastError(ctx: Ctx): string | null {
+  try {
+    return fs.readFileSync(errorFile(ctx), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 export function gitLog(ctx: Ctx, n: number): string {
