@@ -2332,6 +2332,40 @@ test('tool queue: the task agent notes an idea once; background drafts it with t
   void approveTool;
 });
 
+test('tool queue: an idea the model can\'t draft readably is blocked after two tries, so it stops costing calls', async () => {
+  const { ctx } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = loadConfig(ctx);
+  cfg.git = false;
+  cfg.harnesses = ['claude'];
+  wantTool(ctx, 'gl-mr-threads', 'GitLab at gitlab.acme.internal: GET /api/v4/projects/:id/merge_requests/:iid/discussions; keep author and body');
+  wantTool(ctx, 'argo-out-of-sync', 'Argo CD at argo.acme.internal: GET /api/v1/applications; keep name and sync status for apps out of sync');
+  let calls = 0;
+  const garbled = (_c: unknown, _a: unknown, p: string) => {
+    calls++;
+    return p.includes('gl-mr-threads') ? '{"description": "threads", "script": "console.log("unescaped")"}' : JSON.stringify({ description: 'Apps out of sync', system: 'Argo CD', auth: 'none', script: 'console.log(1);' });
+  };
+  const first = buildQueuedTools(ctx, cfg, { runner: garbled });
+  assert.deepEqual([first.drafted, first.blocked], [[], []]);
+  assert.match(first.error!, /claude: /);
+  assert.equal(readQueue(ctx)[0]!.tries, 1, 'counted, still proposed');
+  const second = buildQueuedTools(ctx, cfg, { runner: garbled });
+  assert.deepEqual(second.blocked, ['gl-mr-threads']);
+  assert.match(readQueue(ctx)[0]!.reason!, /no readable draft after 2 tries/);
+  assert.deepEqual(buildQueuedTools(ctx, cfg, { runner: garbled }).drafted, ['argo-out-of-sync'], 'the next idea gets its turn');
+  assert.equal(calls, 3, 'the blocked idea is not tried again');
+
+  // A runner that can't answer at all (quota, login) doesn't count against the idea.
+  wantTool(ctx, 'gl-mr-threads', 'also keep the resolved flag on each thread, from the same discussions endpoint');
+  assert.equal(readQueue(ctx)[0]!.status, 'proposed', 'a new note proposes it again');
+  assert.equal(readQueue(ctx)[0]!.tries, undefined, 'with a fresh count');
+  const down = () => {
+    throw new Error('usage limit reached');
+  };
+  for (let i = 0; i < 3; i++) assert.match(buildQueuedTools(ctx, cfg, { runner: down }).error!, /usage limit/);
+  assert.deepEqual([readQueue(ctx)[0]!.status, readQueue(ctx)[0]!.tries], ['proposed', undefined]);
+});
+
 test('tools as sources: activity and programs read from a saved tool, never one that writes', async () => {
   const { ctx, home, read } = sandbox({ RALLY_TOKEN: 'r' });
   await cli(ctx, 'init');

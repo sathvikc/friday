@@ -31,7 +31,12 @@ export interface QueueItem {
   from?: string;
   count: number;
   reason?: string;
+  /** Drafts the model answered with that couldn't be read; at `DRAFT_TRIES` the idea is blocked. */
+  tries?: number;
 }
+
+/** Unreadable drafts before an idea is blocked, so one idea can't spend a model call on every run. */
+export const DRAFT_TRIES = 2;
 
 const queuePath = (ctx: Ctx) => path.join(ctx.fridayHome, 'inbox', 'tools.md');
 const LINE_RE = /^- \[(proposed|drafted|approved|blocked|rejected)\] ([a-z0-9][a-z0-9-]*): (.*?) <!-- (.*?) -->$/;
@@ -42,7 +47,7 @@ export function readQueue(ctx: Ctx): QueueItem[] {
     const m = LINE_RE.exec(l);
     if (!m) return [];
     const meta = Object.fromEntries(m[4]!.split(';').map((kv) => kv.split('=').map((x) => x.trim()) as [string, string]));
-    return [{ name: m[2]!, status: m[1] as QueueStatus, note: m[3]!, day: meta.day ?? '', count: Number(meta.n ?? 1), ...(meta.from ? { from: meta.from } : {}), ...(meta.why ? { reason: meta.why } : {}) }];
+    return [{ name: m[2]!, status: m[1] as QueueStatus, note: m[3]!, day: meta.day ?? '', count: Number(meta.n ?? 1), ...(meta.from ? { from: meta.from } : {}), ...(meta.why ? { reason: meta.why } : {}), ...(Number(meta.tries) > 0 ? { tries: Number(meta.tries) } : {}) }];
   });
 }
 
@@ -54,7 +59,7 @@ function writeQueue(ctx: Ctx, items: QueueItem[]): void {
     '<!-- Noted by agents while they worked, built in the background as drafts. `friday tool queue` lists them;',
     '     try a draft with `friday tool run <name>`, keep it with `friday tool approve <name>`, drop it with `friday tool reject <name>`. -->',
     '',
-    ...items.map((i) => `- [${i.status}] ${i.name}: ${clean(i.note)} <!-- day=${i.day}; n=${i.count}${i.from ? `; from=${clean(i.from).replace(/;/g, ',')}` : ''}${i.reason ? `; why=${clean(i.reason).replace(/;/g, ',')}` : ''} -->`),
+    ...items.map((i) => `- [${i.status}] ${i.name}: ${clean(i.note)} <!-- day=${i.day}; n=${i.count}${i.from ? `; from=${clean(i.from).replace(/;/g, ',')}` : ''}${i.reason ? `; why=${clean(i.reason).replace(/;/g, ',')}` : ''}${i.tries ? `; tries=${i.tries}` : ''} -->`),
   ];
   writeText(ctx, queuePath(ctx), `${lines.join('\n')}\n`);
 }
@@ -78,6 +83,7 @@ export function wantTool(ctx: Ctx, name: string, note: string): { item: QueueIte
     if (existing.status === 'blocked') {
       existing.status = 'proposed'; // a new note may be what it was missing
       delete existing.reason;
+      delete existing.tries;
     }
     writeQueue(ctx, items);
     return { item: existing, added: false, message: `Noted again (${existing.count}x): ${name}. It's built in the background.` };
@@ -97,6 +103,7 @@ export function setQueueStatus(ctx: Ctx, name: string, status: QueueStatus, reas
     it.status = status;
     if (reason) it.reason = reason;
     else delete it.reason;
+    if (status !== 'blocked') delete it.tries;
   } else items.push({ name, status, note: '(made directly)', day: dayKey(ctx.now()), count: 1 });
   writeQueue(ctx, items);
 }
@@ -194,17 +201,44 @@ export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner;
     if (!spendCall(ctx, cfg)) break;
     let draft: Drafted | { skip: string } | undefined;
     const errors: string[] = [];
+    let unreadable = '';
     for (const r of runners) {
+      let answer: string;
       try {
-        draft = parseDraft((opts.runner ?? runHeadless)(rctx, r.adapter, buildPrompt(item), { model: r.model, effort: r.effort, tier: r.tier }));
-        break;
+        answer = (opts.runner ?? runHeadless)(rctx, r.adapter, buildPrompt(item), { model: r.model, effort: r.effort, tier: r.tier });
       } catch (e) {
         errors.push(`${r.tool}: ${(e as Error).message}`);
+        continue;
+      }
+      try {
+        draft = parseDraft(answer);
+        break;
+      } catch (e) {
+        unreadable = `${r.tool}: ${(e as Error).message}`;
+        errors.push(unreadable);
       }
     }
-    if (!draft) {
+    if (!draft && !unreadable) {
+      // No runner answered (quota, login, network): not this idea's fault; try it again next run.
       res.error = errors.slice(-2).join('; ');
       break;
+    }
+    if (!draft) {
+      // The model answered, but not with a draft that can be read: count it, and block the idea at DRAFT_TRIES.
+      const tries = (item.tries ?? 0) + 1;
+      if (tries >= DRAFT_TRIES) {
+        setQueueStatus(ctx, item.name, 'blocked', `no readable draft after ${tries} tries (${unreadable.slice(0, 160)}); a new note proposes it again`);
+        res.blocked.push(item.name);
+      } else {
+        const items = readQueue(ctx);
+        const it = items.find((i) => i.name === item.name);
+        if (it) {
+          it.tries = tries;
+          writeQueue(ctx, items);
+        }
+      }
+      res.error = unreadable;
+      continue;
     }
     if ('skip' in draft) {
       setQueueStatus(ctx, item.name, 'blocked', draft.skip);
