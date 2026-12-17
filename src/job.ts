@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty } from './context.js';
 import type { Config } from './config.js';
-import { appendText, findBin, readText, removePath, writeText } from './fsx.js';
+import { appendText, findBin, readText, removePath, resolveCmdShim, writeText } from './fsx.js';
 import { dayKey, journalDir, teach, timeKey } from './memory.js';
 import { projectInfo } from './source.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
@@ -79,12 +79,21 @@ export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string, choice?: O
 /** Windows caps a command line at 32,767 characters; a prompt passed as an argument must fit. */
 const ARG_PROMPT_MAX_WIN32 = 30_000;
 
+/** A prompt longer than the tool can take: the batch's fault, not the tool's. */
+export class PromptTooLong extends FridayError {}
+
+/** The longest prompt this tool can take here, when it takes the prompt as an argument on Windows; else none. */
+export function promptLimit(ctx: Ctx, adapter: AdapterSpec): number | undefined {
+  return ctx.platform === 'win32' && adapter.headless?.argv.includes('{prompt}') ? ARG_PROMPT_MAX_WIN32 : undefined;
+}
+
 /** Run the tool headless from an empty folder (no repo instructions load); prompt on stdin unless the argv takes `{prompt}`. */
 export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
   const spec = adapter.headless!;
   const inline = spec.argv.includes('{prompt}');
-  if (inline && ctx.platform === 'win32' && prompt.length > ARG_PROMPT_MAX_WIN32) {
-    throw new FridayError(`the prompt is too long to pass to ${adapter.name} on Windows`);
+  const limit = promptLimit(ctx, adapter);
+  if (inline && limit !== undefined && prompt.length > limit) {
+    throw new PromptTooLong(`the prompt is too long to pass to ${adapter.name} on Windows`);
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-'));
   const out = path.join(work, 'answer.txt');
@@ -99,13 +108,21 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
     const argv = [...spec.argv, ...extra].map(fill);
     const bin = path.isAbsolute(argv[0]!) ? argv[0]! : findBin(argv[0]!, ctx);
     if (!bin) throw new FridayError(`${argv[0]} isn't on PATH for the background job.`);
-    const r = spawnSync(bin, argv.slice(1), {
+    // Never through a shell: the prompt is text from the user's sessions. A Windows shim is run as what it wraps.
+    let command = bin;
+    let args = argv.slice(1);
+    if (/\.(cmd|bat)$/i.test(bin)) {
+      const target = resolveCmdShim(bin);
+      if (!target) throw new FridayError(`${pretty(bin, ctx)} is a script that only runs through a shell, and the job never passes session text through one`);
+      command = target.command;
+      args = [...target.prefix, ...args];
+    }
+    const r = spawnSync(command, args, {
       cwd: work,
       input: inline ? '' : prompt,
       encoding: 'utf8',
       timeout: 10 * 60_000,
       maxBuffer: 16 * 1024 * 1024,
-      shell: /\.(cmd|bat)$/i.test(bin),
       env: { ...ctx.env, FRIDAY_INTERNAL: '1' },
     });
     if (r.status !== 0) throw new FridayError(`${adapter.name} exited ${r.status ?? r.signal}: ${`${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
@@ -712,13 +729,24 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     const errors: string[] = [];
     // A project whose next batch failed this run waits for the next run, so its sessions stay oldest first.
     const held = new Set<string>();
-    for (const batch of batches(p.queue, cfg.job.maxChars, budget)) {
+    // When every runner takes the prompt as a capped argument (Copilot on Windows), batches are cut to fit;
+    // a prompt none of them can take would otherwise stop the job at the same batch every run.
+    const limits = runners.map((r) => promptLimit(ctx, r.adapter));
+    const fit = limits.every((l) => l !== undefined) ? Math.min(...(limits as number[])) : undefined;
+    const maxChars = fit ? Math.min(cfg.job.maxChars, Math.floor(fit * 0.6)) : cfg.job.maxChars;
+    for (const batch of batches(p.queue, maxChars, budget)) {
       const project = batch[0]!.project;
       if (held.has(project ?? '')) continue;
       // A batch holds one oversized session (cut to maxChars) or several that fit together.
-      const convs = batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, cfg.job.maxChars) }));
+      const texts = (max: number) => batch.map((b) => ({ tool: b.source.tool, date: dayKey(b.source.mtime), text: conversationText(b.source, max) }));
+      let convs = texts(maxChars);
       const known = knownFor(ctx, project, batch[0]!.legacy, convs.map((c) => c.text));
-      const prompt = distillPrompt(project, convs, known);
+      let prompt = distillPrompt(project, convs, known);
+      if (fit && prompt.length > fit) {
+        const overhead = prompt.length - convs.reduce((n, c) => n + c.text.length, 0);
+        convs = texts(Math.max(1000, Math.floor((fit - overhead - 500) / batch.length)));
+        prompt = distillPrompt(project, convs, known);
+      }
       let result: Distilled | undefined;
       let unusable = '';
       for (const r of runners) {
@@ -727,6 +755,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
           answer = (opts.runner ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
         } catch (e) {
           errors.push(`${runnerName(r)}: ${(e as Error).message}`);
+          if (e instanceof PromptTooLong) unusable = errors[errors.length - 1]!;
           continue;
         }
         try {
@@ -744,7 +773,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
         // No runner answered at all (quota, login, network): nothing here is this batch's fault. Stop, and
         // leave it first in line for the next run.
         if (!unusable) break;
-        // A runner answered but the answer couldn't be used: this batch's problem. Count it against each of
+        // A runner answered but the answer couldn't be used, or the prompt was too long for it: this batch's problem. Count it against each of
         // its sessions, set them aside after PARK_AFTER, and go on with the other projects.
         let parkedNow = 0;
         for (const b of batch) {

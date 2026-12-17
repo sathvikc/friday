@@ -1570,6 +1570,67 @@ test('job: a batch whose answer can\'t be used never stops learning; it is set a
   assert.ok(plan(ctx, cfg).queue.some((q) => q.source.file === bad));
 });
 
+test('job on Windows: an npm .cmd shim runs without a shell, so prompt text is passed as written and runs nothing', async () => {
+  const { ctx, home } = sandbox();
+  const bin = path.join(home, 'npm');
+  const shim = (name: string, script: string) => {
+    // The shape npm's cmd-shim writes for a package bin.
+    put(path.join(bin, `${name}.cmd`), `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\${script.replace(/\//g, '\\')}" %*\r\n`);
+    put(path.join(bin, 'node_modules', ...script.split('/')), "let input = '';\nprocess.stdin.on('data', (d) => (input += d)).on('end', () => process.stdout.write(JSON.stringify({ argv: process.argv.slice(2), input })));\n");
+  };
+  shim('copilot', '@github/copilot/npm-loader.js');
+  shim('claude', '@anthropic-ai/claude-code/cli.js');
+  const win: Ctx = { ...ctx, platform: 'win32', env: { ...ctx.env, PATH: bin, PATHEXT: '.CMD' } };
+  const { runHeadless } = await import('../src/job.js');
+  const { resolveCmdShim } = await import('../src/fsx.js');
+  assert.deepEqual(resolveCmdShim(path.join(bin, 'copilot.cmd')), { command: process.execPath, prefix: [path.join(bin, 'node_modules', '@github', 'copilot', 'npm-loader.js')] });
+  const prompt = 'Distill this.\nUser: run "make test" & echo PWNED | more\n\nAssistant: done %PATH% ^ <x>';
+  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const c = JSON.parse(runHeadless(win, copilot, prompt));
+  assert.equal(c.argv[c.argv.indexOf('-p') + 1], prompt, 'the prompt arrives whole, newlines and & included');
+  const claude = builtinAdapters.find((a) => a.id === 'claude')!;
+  const k = JSON.parse(runHeadless(win, claude, prompt));
+  assert.equal(k.argv[k.argv.indexOf('--tools') + 1], '', "Claude's empty --tools argument survives");
+  assert.equal(k.input, prompt, 'prompt on stdin');
+  // A shim of another shape is refused rather than run through cmd.exe.
+  put(path.join(bin, 'codex.cmd'), '@echo off\r\ncall somewhere-else %*\r\n');
+  assert.throws(() => runHeadless(win, builtinAdapters.find((a) => a.id === 'codex')!, prompt), /only runs through a shell/);
+});
+
+test('job on Windows: batches for Copilot are cut to fit its prompt argument, so big sessions never stop the job', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'copilot', '--no-mcp', '--backfill', 'all');
+  const win: Ctx = { ...ctx, platform: 'win32' };
+  const cfg = loadConfig(win);
+  cfg.job.runners = [{ tool: 'copilot', model: 'fusion', tier: 'efficiency' }];
+  cfg.job.callsPerRun = 10;
+  cfg.job.callsPerDay = 50;
+  assert.equal(cfg.job.maxChars > 30_000, true, 'the default batch is bigger than Windows lets Copilot take');
+  const long = 'please look at the retry logic in the worker and explain why jobs are getting dropped. '.repeat(250);
+  for (let i = 1; i <= 3; i++) {
+    const f = path.join(home, `.claude/projects/-w-api/s${i}.jsonl`);
+    const rows = [long, long].flatMap((u) => [
+      { type: 'user', cwd: path.join(home, 'w', 'api'), message: { role: 'user', content: u } },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } },
+    ]);
+    put(f, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    fs.utimesSync(f, new Date(2026, 10, i, 10), new Date(2026, 10, i, 10));
+  }
+  cfg.harnesses = ['copilot', 'claude'];
+  const sizes: number[] = [];
+  const { promptLimit } = await import('../src/job.js');
+  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const runner = (c: Ctx, a: typeof copilot, prompt: string) => {
+    sizes.push(prompt.length);
+    if (prompt.length > promptLimit(c, a)!) throw new Error('too long');
+    return '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
+  };
+  const s = runJob(win, cfg, { runner: runner as never });
+  assert.equal(s.distilled, 3, s.lastError);
+  assert.ok(sizes.every((n) => n <= 30_000), sizes.join(', '));
+});
+
 test('models: shipped, discovered from the tool CLI, and the user\'s own; runners take model, effort and tier', { skip: process.platform === 'win32' }, async () => {
   const { ctx, home, read } = sandbox();
   const bin = path.join(home, 'bin');

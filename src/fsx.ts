@@ -97,6 +97,33 @@ export function findBin(name: string, ctx: Ctx): string | null {
   return null;
 }
 
+/**
+ * What a Windows `.cmd`/`.bat` shim really runs, so it can be started without a shell. Running a shim needs
+ * cmd.exe, which takes arguments unquoted: a prompt's `&` or `|` runs as a command, a newline cuts the rest
+ * off, and an empty argument (Claude's `--tools ""`) disappears. npm's shims end in
+ * `"%dp0%\<target>" %*` (after `"%_prog%"` for a script run by node), which names the target outright.
+ * Returns null for a shim of any other shape.
+ */
+export function resolveCmdShim(bin: string, nodeBin = process.execPath): { command: string; prefix: string[] } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(bin, 'utf8');
+  } catch {
+    return null;
+  }
+  const m = /"%~?dp0%?\\?([^"%]+)"\s+%\*/.exec(text);
+  if (!m) return null;
+  const dir = path.dirname(bin);
+  const target = path.join(dir, ...m[1]!.split(/[\\/]/).filter(Boolean));
+  if (!fs.existsSync(target)) return null;
+  if (/\.(c|m)?js$/i.test(target)) {
+    const local = path.join(dir, 'node.exe');
+    return { command: fs.existsSync(local) ? local : nodeBin, prefix: [target] };
+  }
+  if (/\.exe$/i.test(target)) return { command: target, prefix: [] };
+  return null;
+}
+
 /** Move a file or folder, creating the destination's parent. */
 export function movePath(ctx: Ctx, from: string, to: string): void {
   if (ctx.dryRun) {
