@@ -99,6 +99,15 @@ test('mcp registration: through each tool\'s CLI, once, removed on uninstall', {
   assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp remove friday$/m);
   assert.deepEqual(Object.keys(JSON.parse(read('.friday/friday.json')!).mcp), ['devin']);
 
+  // Added without MCP, a tool stays without it: a later sync doesn't slip the server in.
+  await cli(c, 'install', 'codex', '--no-mcp');
+  fs.writeFileSync(log, '');
+  await cli(c, 'sync');
+  assert.equal(fs.readFileSync(log, 'utf8'), '');
+  await cli(c, 'install', 'codex');
+  assert.match(fs.readFileSync(log, 'utf8'), /^codex mcp add friday/m);
+  await cli(c, 'uninstall', 'codex');
+
   // Abilities for every tool: browser use from the preset, any other server by its command.
   fs.writeFileSync(log, '');
   await cli(c, 'server', 'add', 'browser');

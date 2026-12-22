@@ -141,6 +141,8 @@ export interface Config {
   models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
+  /** Tools added with --no-mcp: `sync` doesn't add servers there either, until they are added without it. */
+  noMcp?: string[];
   /**
    * MCP servers Friday registers in every installed tool besides its own, so they all can do the same things:
    * `{ "browser": ["npx", "-y", "@playwright/mcp@latest"] }`. `friday server add|remove` edits this.

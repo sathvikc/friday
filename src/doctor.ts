@@ -81,7 +81,7 @@ function checkTool(ctx: Ctx, cfg: Config, a: AdapterSpec, good: (s: string) => v
   if (actual !== (own ? fileModeContent(a, body) : wrapBlock(body))) return bad(`${a.name} has an older copy of your memory: \`friday sync\``);
   const registered = cfg.mcp?.[a.id];
   // Without the tool's command its MCP server can't be added; the AI there uses Friday from the terminal, so that's fine.
-  if (command && a.capabilities.mcp && !registered && findBin(command, ctx)) return bad(`${a.name} doesn't have Friday's MCP server yet: \`friday sync\``);
+  if (command && a.capabilities.mcp && !registered && !cfg.noMcp?.includes(a.id) && findBin(command, ctx)) return bad(`${a.name} doesn't have Friday's MCP server yet: \`friday sync\``);
   if (registered && registered.join('\0') !== serverCommand(ctx).join('\0')) return bad(`${a.name} starts Friday's MCP server from an old place: \`friday sync\``);
   const bytes = Buffer.byteLength(text ?? '');
   if (a.instructions.maxBytes && bytes > a.instructions.maxBytes * 0.75) return bad(`${pretty(target, ctx)} is nearly at the ${Math.round(a.instructions.maxBytes / 1000)} KB ${a.name} reads, and what's after that is ignored.`);

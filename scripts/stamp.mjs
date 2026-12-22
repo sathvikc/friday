@@ -14,6 +14,11 @@ const git = (...args) => {
   }
 };
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const branch = process.env.FRIDAY_REF ?? git('symbolic-ref', '--short', '-q', 'HEAD');
+// Checked out by hand without a branch (`git checkout --detach origin/main`): the branch of origin that is at this commit.
+const at = () => {
+  const names = (git('for-each-ref', '--points-at', 'HEAD', '--format=%(refname:lstrip=3)', 'refs/remotes/origin') ?? '').split('\n').filter((n) => n && n !== 'HEAD');
+  return names.includes('main') ? 'main' : names[0];
+};
+const branch = process.env.FRIDAY_REF ?? (git('symbolic-ref', '--short', '-q', 'HEAD') || at());
 const info = { version, commit: git('rev-parse', '--short=7', 'HEAD'), branch: branch || undefined, dirty: git('status', '--porcelain', '--untracked-files=no') ? true : undefined, built: new Date().toISOString() };
 writeFileSync(new URL('../dist/src/build.json', import.meta.url), `${JSON.stringify(info, null, 2)}\n`);

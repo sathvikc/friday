@@ -382,6 +382,8 @@ export function applySetup(ctx: Ctx, c: Choices): void {
 /** Put Friday into one tool, with a line saying what it got. */
 export function addTool(ctx: Ctx, cfg: Config, a: AdapterSpec, mcp = true): void {
   // MCP first, so the instructions already point at the MCP tools.
+  const without = (cfg.noMcp ?? []).filter((id) => id !== a.id);
+  cfg.noMcp = mcp ? without : [...without, a.id];
   const servers = mcp ? registerMcp(ctx, cfg, a) : [];
   const r = describeInstall(ctx, installAdapter(ctx, cfg, a), servers);
   say(ctx, `  ✓ ${a.name}: ${r.did}`);
