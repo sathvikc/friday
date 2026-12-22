@@ -167,7 +167,7 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday init [--name N]` | Create `~/.friday`. Safe to re-run: only missing files are created. |
 | `friday install [tool…] [--all\|--yes]` | Add Friday to tools. Asks which ones (found tools pre-selected); `--yes` takes every found tool. |
 | `friday uninstall [tool…] [--all]` | Remove cleanly. |
-| `friday update` | In the clone Friday runs from: `git pull --ff-only`, `npm install`, `npm run build`, then `friday sync`. |
+| `friday update` | In the clone Friday runs from: `git pull --ff-only origin <current branch>`, `npm ci`, `npm run build`, then `friday sync`. |
 | `friday version` | The version and the branch and commit this build came from; says when the clone moved on since the last build. `friday sync` prints it first. |
 | `friday sync [--diff]` | Re-render after editing files in `~/.friday` by hand. Lists what changed in each tool by kind (instructions, skills, hooks, subagents, MCP) with line counts; `--diff` adds the changed lines. |
 | `friday diff` | What a sync would change in each tool, line by line. Writes nothing. |

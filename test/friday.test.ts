@@ -3728,9 +3728,9 @@ test('launcher: runs Friday with any Node, is never written over a foreign file,
   const calls: string[] = [];
   const u = updateSelf(ctx, root, (cmd, args, cwd) => {
     calls.push(`${cmd} ${args.join(' ')} @ ${cwd === root}`);
-    return { ok: true, output: '' };
+    return { ok: true, output: args[0] === 'rev-parse' ? 'feat/x\n' : '' };
   });
-  assert.deepEqual(calls, ['git pull --ff-only @ true', 'npm install --no-audit --no-fund @ true', 'npm run build @ true']);
+  assert.deepEqual(calls, ['git rev-parse --abbrev-ref HEAD @ true', 'git pull --ff-only origin feat/x @ true', 'npm ci --no-audit --no-fund @ true', 'npm run build @ true']);
   assert.equal(u.before, 'aaaaaaa');
   assert.throws(() => updateSelf(ctx, home), /isn't a git clone/);
 });

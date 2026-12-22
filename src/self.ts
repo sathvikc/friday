@@ -141,9 +141,15 @@ export function updateSelf(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec)
   }
   const before = buildInfo(root).commit;
   const steps: string[] = [];
+  // Pull the current branch from origin by name: a clone made with --single-branch, or a branch checked out
+  // without an upstream, has nothing for a bare `git pull` to follow.
+  const head = exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], root);
+  const branch = head.ok ? head.output.trim().split('\n').pop()! : '';
+  if (!branch || branch === 'HEAD') throw new FridayError(`${pretty(root, ctx)} isn't on a branch, so there is nothing to pull. Check out the branch you want first.`);
+  // `npm ci` installs exactly what package-lock.json says and never rewrites it, so the clone stays clean for the next pull.
   for (const [cmd, args] of [
-    ['git', ['pull', '--ff-only']],
-    ['npm', ['install', '--no-audit', '--no-fund']],
+    ['git', ['pull', '--ff-only', 'origin', branch]],
+    ['npm', ['ci', '--no-audit', '--no-fund']],
     ['npm', ['run', 'build']],
   ] as Array<[string, string[]]>) {
     const line = `${cmd} ${args.join(' ')}`;
