@@ -588,7 +588,7 @@ test('git history: every change is committed and undo reverts it', async (t) => 
 
 test('install picker: Enter takes found tools, numbers and names work, q cancels', async () => {
   const { ctx, home, read } = sandbox();
-  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.codex', 'sessions'), { recursive: true });
   await cli(ctx, 'init');
   const answers = ['', 'n', '', '1, copilot', 'y', '', '', 'q'];
   const shown: string[] = [];
@@ -1840,11 +1840,18 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   fake('copilot', `if [ "$1" = help ]; then printf '  \\140model\\140: AI model\\n    - "claude-sonnet-5.5"\\n    - "gpt-6-luna"\\n\\n  \\140contextTier\\140: x\\n'; exit 0; fi\nprintf '%s\\n' "$@" > "${home}/copilot.args"; echo 'not json'`);
   const pctx = { ...ctx, env: { PATH: bin } };
   await cli(pctx, 'init');
-  await cli(pctx, 'install', 'copilot', 'codex', 'claude', '--no-mcp', '--backfill', '30');
-
+  await cli(pctx, 'install', 'copilot', 'codex', 'devin', '--no-mcp', '--backfill', '30');
+  fake('claude', 'echo ok');
   const lines: string[] = [];
   await run(['models'], { ...pctx, out: (l) => lines.push(l) });
+  assert.ok(!lines.some((l) => l.startsWith('Claude Code')), 'only tools Friday is installed in, though claude is on PATH');
+  lines.length = 0;
+  await cli(pctx, 'install', 'claude', '--no-mcp');
+  await run(['models'], { ...pctx, out: (l) => lines.push(l) });
   const text = lines.join('\n');
+  assert.match(text, /Devin: can't do background work here: `devin` isn't installed or isn't on PATH/, 'an installed tool whose CLI is missing offers no models');
+  assert.match(text, /Friday's built-in list: this tool has no command that lists its models/, "Claude's list is shipped, and says so");
+  assert.match(text, /listed by `copilot help config` on this machine/);
   assert.match(text, /GitHub Copilot: recommended for background work \(fusion, balance tier\)/);
   assert.match(text, /fusion\s+routed\s+tiers balance\/intelligence/);
   assert.match(text, /claude-sonnet-5\.5/, 'Copilot list read from `copilot help config`');

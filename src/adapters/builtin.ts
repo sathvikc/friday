@@ -235,7 +235,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     name: 'Codex',
     priority: 30,
     detect: {
-      paths: ['${CODEX_HOME:-~/.codex}'],
+      // Sessions, not the folder: other tools create ~/.codex (VS Code's Codex integration on a work Mac with no Codex).
+      paths: ['${CODEX_HOME:-~/.codex}/sessions'],
       bins: ['codex'],
     },
     instructions: {
@@ -312,7 +313,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     name: 'Claude Code',
     priority: 40,
     detect: {
-      paths: ['${CLAUDE_CONFIG_DIR:-~/.claude}'],
+      // Its transcripts, not the folder: VS Code and Devin read ~/.claude, so it can exist with no Claude Code.
+      paths: ['${CLAUDE_CONFIG_DIR:-~/.claude}/projects'],
       bins: ['claude'],
     },
     instructions: {

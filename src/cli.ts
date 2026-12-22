@@ -23,14 +23,14 @@ import { BASE_TEMPLATE } from './templates.js';
 import { listFacts, scanRepeats } from './facts.js';
 import { spawnSync } from 'node:child_process';
 import { CURATED, curatedPath } from './memory.js';
-import { isWriteDenied, readText, removePath, writeText } from './fsx.js';
+import { findBin, isWriteDenied, readText, removePath, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
 import { describeMcp, registerMcp, SERVER_PRESETS, unregisterMcp } from './mcp-register.js';
 import { serve } from './mcp.js';
 import { type ImportReport, importFrom } from './import.js';
-import { describeJob, type JobRunner, jobRunners, proposals, releaseLock, review, runJob, takeLock } from './job.js';
+import { describeJob, type JobRunner, jobRunners, proposals, releaseLock, review, runJob, runnerCtx, takeLock } from './job.js';
 import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from './curator.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from './models.js';
 import { installSchedule, removeSchedule } from './schedule.js';
@@ -847,23 +847,39 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
 
     case 'models': {
       const cfg = loadConfig(ctx);
-      const ids = args.pos.length ? args.pos : loadAdapters(ctx).filter((a) => a.headless && (cfg.harnesses.includes(a.id) || detectAdapter(ctx, a).detected)).map((a) => a.id);
+      // The tools Friday is installed in, unless named: a tool you don't have has no models to offer.
+      const ids = args.pos.length ? args.pos : loadAdapters(ctx).filter((a) => a.headless && cfg.harnesses.includes(a.id)).map((a) => a.id);
+      if (!ids.length) {
+        out('No installed tool can do background work. `friday install` adds one.');
+        return 0;
+      }
+      const rctx = runnerCtx(ctx, cfg);
       const all = ids.map((id) => {
         const adapter = getAdapter(ctx, id);
-        return { adapter, models: modelsFor(ctx, cfg, adapter, { refresh: !!args.flags.refresh }) };
+        const bin = adapter.headless ? findBin(adapter.headless.argv[0]!, rctx) : null;
+        return { adapter, bin, models: bin ? modelsFor(ctx, cfg, adapter, { refresh: !!args.flags.refresh }) : [] };
       });
       if (args.flags.json) {
         out(JSON.stringify(Object.fromEntries(all.map((x) => [x.adapter.id, x.models])), null, 2));
         return 0;
       }
-      for (const { adapter, models } of all) {
+      const usable: string[] = [];
+      for (const { adapter, bin, models } of all) {
+        if (!bin) {
+          out(`${adapter.name}: can't do background work here: \`${adapter.headless?.argv[0] ?? adapter.id}\` isn't installed or isn't on PATH.`);
+          out('');
+          continue;
+        }
         const rec = adapter.headless?.recommended;
+        usable.push(rec ? `${adapter.id}/${[rec.model, rec.tier ?? rec.effort].filter(Boolean).join('/')}` : adapter.id);
         out(`${adapter.name}${rec ? `: recommended for background work ${describeRunner({ tool: adapter.id, ...rec }, '').trim()}` : ''}`);
-        out(models.length ? `  ${'model'.padEnd(22)} ${'context'.padEnd(7)} ${'effort / tiers'.padEnd(34)} ${'$/M in/out'.padEnd(12)} about` : '  (no list: the tool picks its default model; set one in friday.json `models`)');
+        const listed = adapter.models?.discover ? `listed by \`${adapter.models.discover.argv.join(' ')}\` on this machine, cached a day` : "Friday's built-in list: this tool has no command that lists its models";
+        if (models.length) out(`  ${listed}`);
+        out(models.length ? `  ${'model'.padEnd(22)} ${'context'.padEnd(7)} ${'effort / tiers'.padEnd(34)} ${'$/M in/out'.padEnd(12)} about` : "  (no list: the tool uses its default model; name one with `friday job use`, or add it under `models` in friday.json)");
         for (const l of modelRows(models)) out(l);
         out('');
       }
-      out('Use one: `friday job use copilot/fusion/balance claude/haiku/low`. Add prices or private models under `models` in friday.json.');
+      if (usable.length) out(`Use one or more, tried in order: \`friday job use ${usable.join(' ')}\`. Add prices or private models under \`models\` in friday.json.`);
       return 0;
     }
 

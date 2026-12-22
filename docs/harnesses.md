@@ -159,6 +159,7 @@ Verified: a real Claude Code session records `[claude · payments]`; inside `cod
 | Codex | `~/.codex/` | `%USERPROFILE%\.codex\` |
 | Claude Code | `~/.claude/` | `%USERPROFILE%\.claude\` |
 | Shared skills | `~/.agents/skills/` | `%USERPROFILE%\.agents\skills\` |
+| Claude Code and Codex detection (2026-12-22) | On a work Mac with neither installed, `~/.claude` and `~/.codex` existed (VS Code reads `~/.claude/rules`; VS Code's Codex integration and Devin touch these folders), so install offered both. Detection now needs `~/.claude/projects` (Claude Code's transcripts) or `~/.codex/sessions`, or the binary on PATH. |
 | VS Code user data (detection only) | `~/Library/Application Support/Code/User` (mac), `~/.config/Code/User` | `%APPDATA%\Code\User` |
 
 ## Activity sources (2026-12-14)
