@@ -21,29 +21,23 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm test
-  # The one-line installers, against this commit instead of GitHub.
-  installer:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    env:
-      FRIDAY_REPO: ${{ github.workspace }}
-      FRIDAY_BRANCH: under-test
-      FRIDAY_DIR: ${{ github.workspace }}/../friday-installed
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: git checkout -b under-test
-      - if: runner.os != 'Windows'
+      # The one-line installers, against this commit instead of GitHub. In the same job, so a push needs fewer Mac machines.
+      - if: matrix.node == 22
+        run: git checkout -b under-test
+      - if: matrix.node == 22 && runner.os != 'Windows'
+        env:
+          FRIDAY_REPO: ${{ github.workspace }}
+          FRIDAY_BRANCH: under-test
+          FRIDAY_DIR: ${{ github.workspace }}/../friday-installed
         run: |
-          cat install.sh | bash -s -- claude --yes
+          cat install.sh | bash -s -- claude --yes --anyway
           node "$FRIDAY_DIR/dist/src/cli.js" doctor
-      - if: runner.os == 'Windows'
+      - if: matrix.node == 22 && runner.os == 'Windows'
+        env:
+          FRIDAY_REPO: ${{ github.workspace }}
+          FRIDAY_BRANCH: under-test
+          FRIDAY_DIR: ${{ github.workspace }}/../friday-installed
         shell: powershell
         run: |
-          .\install.ps1 claude --yes
+          .\install.ps1 claude --yes --anyway
           node "$env:FRIDAY_DIR\dist\src\cli.js" doctor
