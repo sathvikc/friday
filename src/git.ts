@@ -90,7 +90,19 @@ export function gitLastError(ctx: Ctx): string | null {
 
 export function gitLog(ctx: Ctx, n: number): string {
   if (!isRepo(ctx)) return '';
-  return git(ctx, ['log', `-${n}`, '--date=format:%Y-%m-%d %H:%M', '--pretty=format:%h  %ad  %s']) ?? '';
+  return git(ctx, ['log', `-${n}`, '--date=format:%Y-%m-%d %H:%M', '--pretty=format:%ad  %s'])?.replace(/^(.{16}  )friday: /gm, '$1') ?? '';
+}
+
+/** How many changes the history holds to each file under a folder, uncommitted ones included. */
+export function gitChanges(ctx: Ctx, folder: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!isRepo(ctx)) return out;
+  const files = [
+    ...(git(ctx, ['log', '--format=', '--name-only', '--', folder]) ?? '').split('\n'),
+    ...(git(ctx, ['status', '--porcelain', '--', folder]) ?? '').split('\n').map((l) => l.slice(3)),
+  ];
+  for (const f of files) if (f.trim()) out.set(f.trim(), (out.get(f.trim()) ?? 0) + 1);
+  return out;
 }
 
 export function gitUndo(ctx: Ctx): string | null {

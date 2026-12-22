@@ -7,9 +7,11 @@ import { dayKey } from './memory.js';
 import { activitySnapshotPath, activityState, type Item } from './activity.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { getTool, runTool } from './tools.js';
-import { jobRunners, type Runner, refundCall, runHeadless, runnerCtx, ToolMissing, releaseLock, spendCall, takeLock } from './job.js';
+import { releaseLock, takeLock } from './job.js';
+import { askOnBudget, jobRunners, type Runner } from './runner.js';
 import { gitCommit } from './git.js';
 import { prepDir } from './layout.js';
+import { ago, style, table, title } from './ui.js';
 
 /**
  * Programs (R20): standing orders the background job runs on a schedule.
@@ -492,30 +494,20 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
     });
 
     const runners = p.then === 'prepare' ? jobRunners(ctx, cfg) : [];
-    const rctx: Ctx = runnerCtx(ctx, cfg);
     for (const it of due.slice(0, p.max)) {
       const version = it.version ?? it.text;
       let text = it.text;
       let prep = st.items[it.key]?.prep;
       if (p.then === 'prepare' && !(prep && st.items[it.key]?.version === version)) {
-        if (!runners.length) throw new FridayError('no tool can run headless to prepare work (job.runners)');
+        if (!runners.length) throw new FridayError('no tool is picked for background work: `friday job use`');
         // The daily budget is shared with distillation; what doesn't fit waits for tomorrow.
-        if (!spendCall(ctx, cfg)) break;
-        let answer: string | undefined;
-        const errors: string[] = [];
-        let started = false;
-        for (const r of runners) {
-          try {
-            answer = (opts.runner ?? runHeadless)(rctx, r.adapter, preparePrompt(p, it), { model: r.model, effort: r.effort, tier: r.tier }).trim();
-            started = true;
-            if (answer) break;
-          } catch (e) {
-            if (!(e instanceof ToolMissing)) started = true;
-            errors.push(`${r.tool}: ${(e as Error).message}`);
-          }
-        }
-        if (!started) refundCall(ctx);
-        if (!answer) throw new FridayError(errors.slice(-2).join('; ') || 'the runner answered nothing');
+        const asked = askOnBudget(ctx, cfg, runners, preparePrompt(p, it), (a) => {
+          if (!a.trim()) throw new FridayError('answered nothing');
+          return a.trim();
+        }, opts.runner);
+        if (!asked) break;
+        const answer = asked.value;
+        if (!answer) throw new FridayError(asked.errors.slice(-2).join('; '));
         prep = path.join(prepDir(ctx), `${safeName(it.key)}.md`);
         writeText(
           ctx,
@@ -572,18 +564,34 @@ export function runPrograms(ctx: Ctx, cfg: Config, opts: { runner?: Runner } = {
   }
 }
 
+const weekdays = (days: number[]): string => {
+  const name = (d: number) => DAYS[d]![0]!.toUpperCase() + DAYS[d]!.slice(1);
+  const row = days.length > 2 && days.every((d, i) => !i || d === days[i - 1]! + 1);
+  return row ? `${name(days[0]!)} to ${name(days.at(-1)!)}` : days.map(name).join(' ');
+};
+
+/** When a program runs, in words: `every 2 hours, 8:00 to 18:00, Mon to Fri`. */
+function schedule(p: Program): string {
+  const every = !Number.isFinite(p.every) ? 'once' : p.every === 1440 ? 'every day' : p.every >= 60 && p.every % 60 === 0 ? `every ${p.every === 60 ? 'hour' : `${p.every / 60} hours`}` : `every ${p.every} minutes`;
+  return [every, p.hours ? `${p.hours[0]}:00 to ${p.hours[1]}:00` : '', p.days ? weekdays(p.days) : ''].filter(Boolean).join(', ');
+}
+
 export function describePrograms(ctx: Ctx): string[] {
   const state = loadState(ctx);
-  const { programs: progs, broken } = readPrograms(ctx);
-  if (!progs.length && !broken.length) return [`Programs: none in ${pretty(programsDir(ctx), ctx)}`];
-  const lines = ['Programs:'];
-  for (const p of progs) {
-    const s = state[p.name];
-    const open = Object.values(s?.items ?? {}).filter((i) => i.status === 'open').length;
-    const when = [!Number.isFinite(p.every) ? 'once' : `every ${p.every >= 60 && p.every % 60 === 0 ? `${p.every / 60}h` : `${p.every}m`}`, p.hours ? `${p.hours[0]}-${p.hours[1]}h` : '', p.days ? p.days.map((d) => DAYS[d]).join(',') : ''].filter(Boolean).join(' ');
-    lines.push(`  ${p.enabled ? 'on ' : 'off'} ${p.name.padEnd(18)} ${p.check}${p.then === 'prepare' ? ' → prepare' : ''}, ${when}; last ${s?.lastRun ?? 'never'}; ${open} open${s?.lastError ? `  ! ${s.lastError}` : ''}`);
+  const { programs, broken } = readPrograms(ctx);
+  const lines = [title(ctx, 'Programs', pretty(programsDir(ctx), ctx))];
+  if (!programs.length && !broken.length) {
+    return [...lines, '  None yet. Ask any of your tools for one, like "every morning, list what waits for my review".'];
   }
-  for (const b of broken) lines.push(`  !   ${b.name.padEnd(18)} can't be read, skipped: ${b.error}`);
+  if (programs.length) {
+    lines.push(...table(ctx, ['Name', '', 'Runs', 'Last run', 'Open'], programs.map((p) => {
+      const s = state[p.name];
+      const open = Object.values(s?.items ?? {}).filter((i) => i.status === 'open').length;
+      return [p.name, p.enabled ? 'on' : style(ctx, 'dim', 'off'), schedule(p), ago(ctx, s?.lastRun), open ? String(open) : '-'];
+    })));
+  }
+  for (const p of programs) if (state[p.name]?.lastError) lines.push(`  ! ${p.name}: ${state[p.name]!.lastError}`);
+  for (const b of broken) lines.push(`  ! ${b.name} can't be read, so it doesn't run: ${b.error}`);
   return lines;
 }
 

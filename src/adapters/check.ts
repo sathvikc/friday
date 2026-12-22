@@ -96,9 +96,9 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   const lines: string[] = [];
   let problems = 0;
   let warnings = 0;
-  const problem = (s: string) => (problems++, lines.push(`  problem  ${s}`));
-  const warn = (s: string) => (warnings++, lines.push(`  check    ${s}`));
-  const ok = (s: string) => lines.push(`  ok       ${s}`);
+  const problem = (s: string) => (problems++, lines.push(`  ✗ ${s}`));
+  const warn = (s: string) => (warnings++, lines.push(`  ! ${s}`));
+  const ok = (s: string) => lines.push(`  ✓ ${s}`);
 
   const asFile = idOrFile.endsWith('.json') ? path.resolve(ctx.cwd, idOrFile) : path.join(customAdapterDir(ctx), `${idOrFile}.json`);
   let spec: AdapterSpec & { _todo?: unknown };
@@ -109,7 +109,7 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
     try {
       spec = JSON.parse(text);
     } catch (e) {
-      return { lines: [`${source}`, `  problem  not valid JSON: ${(e as Error).message}`], problems: 1, warnings: 0 };
+      return { lines: [`${source}`, `  ✗ not valid JSON: ${(e as Error).message}`], problems: 1, warnings: 0 };
     }
     try {
       validateAdapter(spec, source);

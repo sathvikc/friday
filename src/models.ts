@@ -5,6 +5,7 @@ import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import { findBin, readText, writeText } from './fsx.js';
 import type { AdapterSpec, ModelInfo } from './adapters/types.js';
+import { style, table } from './ui.js';
 
 /**
  * The models each tool can run, so the user can pick who does background work and with what: context
@@ -134,15 +135,12 @@ export function describeRunner(r: RunnerChoice, adapterName = r.tool): string {
 const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);
 
 /** One table row per model, for `friday models`. */
-export function modelRows(models: ModelInfo[]): string[] {
-  return models.map((m) => {
-    const cols = [
-      m.id.padEnd(22),
-      (m.context ? k(m.context) : m.router ? 'routed' : '—').padEnd(7),
-      (m.tiers ? `tiers ${m.tiers.join('/')}` : m.efforts ? m.efforts.join('/') : '—').padEnd(34),
-      (m.price ? `$${m.price.input}/$${m.price.output}` : '—').padEnd(12),
-      [m.name && m.name !== m.id ? m.name : '', m.note ?? ''].filter(Boolean).join(': '),
-    ];
-    return `  ${cols.join(' ')}`.trimEnd();
-  });
+export function modelRows(ctx: Ctx, models: ModelInfo[]): string[] {
+  return table(ctx, ['Model', 'Context', 'Effort or profile', 'Price in / out', ''], models.map((m) => [
+    m.id,
+    m.context ? k(m.context) : m.router ? 'varies' : '-',
+    (m.tiers ?? m.efforts)?.join(', ') ?? '-',
+    m.price ? `$${m.price.input} / $${m.price.output}` : '-',
+    style(ctx, 'dim', [m.name && m.name !== m.id ? m.name : '', m.note ?? ''].filter(Boolean).join(': ')),
+  ]));
 }

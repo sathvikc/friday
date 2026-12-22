@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { scrub } from './scrub.js';
 import { type Ctx, FridayError } from './context.js';
-import { type Config, scrubEnabled } from './config.js';
+import { type Config, tryConfig } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
 import { noteUse } from './usage.js';
+import { fitLearned, joinLearned, splitLearned } from './learned.js';
 import { activityDir, importsDir, journalDir, projectsDir, savedDir, topicsDir } from './layout.js';
 
 export { journalDir };
@@ -27,6 +28,7 @@ export function cleanForPrompt(raw: string): string {
   return raw
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/^\s*# .*\r?\n/, '')
+    .replace(/^## Learned from your chats\s*$/m, 'Learned from earlier chats. Where one of these and a line above it disagree, the line above wins:')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -136,20 +138,21 @@ export function teach(ctx: Ctx, cfg: Config, text: string, opts: { as?: string; 
   const target = normalizeTarget(opts.as, line);
   const file = curatedPath(ctx, target);
   const raw = readText(file) ?? `# ${target[0]!.toUpperCase()}${target.slice(1)}\n`;
-  const clean = cleanForPrompt(raw);
+  // The user's own words go in their part of the file, above what Friday learned, and take over a learned line that says the same.
+  const { own, learned } = splitLearned(raw);
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  if (clean.split('\n').some((l) => norm(l.replace(/^-\s*/, '')) === norm(line))) {
+  if (cleanForPrompt(own).split('\n').some((l) => norm(l.replace(/^-\s*/, '')) === norm(line))) {
     return { target, file, status: 'exists' };
   }
-  const cap = cfg.caps[target === 'rules' ? 'rules' : target];
-  const projected = clean.length + line.length + 3;
+  const cap = cfg.caps[target];
+  const projected = cleanForPrompt(own).length + line.length + 3;
   if (projected > cap && !opts.force) {
     throw new FridayError(
-      `${CURATED[target]} would grow to ${projected}/${cap} chars. Tighten it first (edit the file, or \`friday forget\`), raise caps.${target} in friday.json, or pass --force.`,
+      `${CURATED[target]} would grow to ${projected}/${cap} chars. Tighten it first (edit the file, or \`friday forget\`), raise the cap with \`friday config caps.${target} <n>\`, or pass --force.`,
     );
   }
-  const sep = raw.endsWith('\n') ? '' : '\n';
-  writeText(ctx, file, `${raw}${sep}- ${line}\n`);
+  const mine = `${own.trimEnd()}\n- ${line}\n`;
+  writeText(ctx, file, joinLearned(mine, fitLearned(mine, learned.filter((l) => norm(l) !== norm(line)), cap)));
   journalAppend(ctx, `${formatSource(detectSource(ctx, opts.from))} taught (${CURATED[target]}): ${line}`);
   return { target, file, status: 'added' };
 }
@@ -201,7 +204,7 @@ export function conversationsDir(ctx: Ctx): string {
  */
 export function saveConversation(ctx: Ctx, body: string, opts: { title?: string; from?: string; copiedFrom?: string[] } = {}): string {
   const raw = body.replace(/\r\n/g, '\n').trim();
-  const text = scrubEnabled(ctx) ? scrub(raw) : raw;
+  const text = tryConfig(ctx)?.scrub ? scrub(raw) : raw;
   if (!text) throw new FridayError('The conversation is empty. Pass it on stdin with "-", or with --file <path>.');
   const now = ctx.now();
   const src = detectSource(ctx, opts.from);

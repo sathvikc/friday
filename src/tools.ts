@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError } from './context.js';
-import { exists, findBin, isDir, listDir, readText, writeText } from './fsx.js';
+import { exists, findBin, isDir, listDir, readText, writeText, readJson } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { scrubSecrets } from './scrub.js';
 import { envValue } from './envfile.js';
+import { ago, style } from './ui.js';
 
 /**
  * Tools: small scripts the user's agents write once and reuse, in `~/.friday/tools/<name>/`.
@@ -195,12 +196,7 @@ function recordRun(ctx: Ctx, name: string, r: ToolRun): void {
 }
 
 export function describeTools(ctx: Ctx): string[] {
-  let state: Record<string, { lastRun: string; lastError?: string }> = {};
-  try {
-    state = JSON.parse(readText(statePath(ctx)) ?? '{}');
-  } catch {
-    /* none */
-  }
+  const state = readJson<Record<string, { lastRun: string; lastError?: string }>>(statePath(ctx), {});
   const lines: string[] = [];
   for (const d of listDir(toolsDir(ctx)).filter((x) => isDir(path.join(toolsDir(ctx), x))).sort()) {
     const file = path.join(toolsDir(ctx), d, 'TOOL.md');
@@ -208,10 +204,17 @@ export function describeTools(ctx: Ctx): string[] {
     try {
       const t = parseTool(d, path.dirname(file), readText(file) ?? '');
       const s = state[d];
-      lines.push(`  ${t.name.padEnd(22)} ${t.description}`);
-      lines.push(`  ${''.padEnd(22)} ${[t.status === 'draft' ? 'DRAFT' : '', t.system, t.auth !== 'none' ? `auth: ${t.auth}` : '', t.writes ? 'writes' : 'read-only', s ? `last run ${s.lastRun.slice(0, 16).replace('T', ' ')}` : 'never run'].filter(Boolean).join(' · ')}${s?.lastError ? `  ! ${s.lastError.split('\n')[0]}` : ''}`);
+      const facts = [
+        t.status === 'draft' ? 'a draft, waiting for you' : '',
+        t.system ? `asks ${t.system}` : '',
+        t.auth !== 'none' ? `signs in with a ${t.auth === 'cli' ? 'command' : t.auth}` : '',
+        t.writes ? 'can change things' : 'only reads',
+        s ? `last used ${ago(ctx, s.lastRun)}` : 'never used',
+      ].filter(Boolean);
+      lines.push(`  ${style(ctx, 'bold', t.name)}  ${t.description}`, `    ${style(ctx, 'dim', facts.join(', '))}`);
+      if (s?.lastError) lines.push(`    ! ${s.lastError.split('\n')[0]}`);
     } catch (e) {
-      lines.push(`  ${d.padEnd(22)} ! ${(e as Error).message}`);
+      lines.push(`  ! ${d}: ${(e as Error).message}`);
     }
   }
   return lines;

@@ -1,11 +1,12 @@
-import { selfArgv } from './self.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import type { Ctx } from './context.js';
-import type { Config } from './config.js';
+import { type Config, saveConfig } from './config.js';
 import { findBin, readText, removePath, writeText } from './fsx.js';
+import { activitySources } from './activity.js';
+import { loadPrograms } from './programs.js';
+import { selfArgv } from './self.js';
 
 /**
  * Runs `friday job run` every `job.every` minutes with the operating system's own scheduler, so no
@@ -23,7 +24,7 @@ const UNIT = 'friday-job';
 const CRON_MARK = '# friday-job';
 
 export function jobArgv(ctx: Ctx): string[] {
-  const argv = [...selfArgv(ctx), 'job', 'run'];
+  const argv = [...selfArgv(ctx), 'job', 'run', '--scheduled'];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.push('--home', ctx.fridayHome);
   return argv;
 }
@@ -143,4 +144,26 @@ export function removeSchedule(ctx: Ctx): ScheduleReport {
     if (run(ctx, ['schtasks', '/Delete', '/F', '/TN', UNIT]).ok) files.push(`Task Scheduler: ${UNIT}`);
   }
   return { status: files.length ? 'removed' : 'none', files };
+}
+
+/** Something the user turned on has to run by itself: background learning, a program, or a source to look at. */
+function needsSchedule(ctx: Ctx, cfg: Config): boolean {
+  if (!cfg.harnesses.length) return false;
+  return cfg.job.enabled || (cfg.activity.enabled && activitySources(cfg).length > 0) || loadPrograms(ctx).some((p) => p.enabled);
+}
+
+/**
+ * Make the scheduler match friday.json: running when there is background work, gone when there isn't. The first time it
+ * is on, sessions from now on count as live, and `backfill` says how far back it reads besides.
+ */
+export function applySchedule(ctx: Ctx, cfg: Config, backfill?: number | 'all'): ScheduleReport {
+  if (backfill !== undefined) cfg.job.backfillDays = backfill;
+  if (!needsSchedule(ctx, cfg)) {
+    if (backfill !== undefined) saveConfig(ctx, cfg);
+    return removeSchedule(ctx);
+  }
+  if (cfg.job.enabled) cfg.job.liveFrom ??= ctx.now().toISOString();
+  cfg.job.path = ctx.env.PATH ?? ctx.env.Path ?? cfg.job.path;
+  saveConfig(ctx, cfg);
+  return installSchedule(ctx, cfg);
 }

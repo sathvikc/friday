@@ -1,0 +1,318 @@
+import path from 'node:path';
+import type { Handler } from '../args.js';
+import { FridayError, pretty } from '../context.js';
+import { loadConfig } from '../config.js';
+import { archiveSessions, searchArchive, sessionsDir } from '../archive.js';
+import { openEditor } from '../editor.js';
+import { listFacts, scanRepeats } from '../facts.js';
+import { isWriteDenied, readText, writeText } from '../fsx.js';
+import { gitCommit, gitLog, gitUndo } from '../git.js';
+import { syncAll } from '../install.js';
+import { proposals, review } from '../job.js';
+import { CURATED, curatedPath, dayKey, forget, type Hit, recall, remember, saveConversation, teach, teachSkill } from '../memory.js';
+import { confirm, pickOne } from '../prompts.js';
+import { ensureTopic, listTopics, readTopic, teachProject, teachTopic, topicContext, topicName } from '../scopes.js';
+import { detectSource, projectInfo } from '../source.js';
+import { BASE_TEMPLATE } from '../templates.js';
+import { searchTranscripts, sessionConversation } from '../transcripts.js';
+import { list, plural, style, title } from '../ui.js';
+import { afterChange } from './shared.js';
+
+/** Longest line `recall` prints; the file and line it names hold the rest. Every character costs an agent context. */
+const RECALL_LINE_MAX = 400;
+
+const rememberNote: Handler = (c) => {
+  const cfg = loadConfig(c.ctx);
+  if (!c.pos.length) return c.usage('Say what to remember.');
+  const file = remember(c.ctx, c.text(), { from: c.str('from'), tags: c.args.multi.tag });
+  afterChange(c.ctx, cfg, 'friday: remember');
+  c.say(`✓ Added to today's journal, ${pretty(file, c.ctx)}`);
+  return 0;
+};
+
+const recallNotes: Handler = (c) => {
+  const { ctx } = c;
+  loadConfig(ctx);
+  if (!c.pos.length) return c.usage('Say what to look for.');
+  const limit = Number(c.str('limit') ?? 20);
+  const query = c.text();
+  const hits = recall(ctx, query, limit);
+  const clip = (t: string) => (t.length > RECALL_LINE_MAX ? `${t.slice(0, RECALL_LINE_MAX - 1).trimEnd()}…` : t);
+  const at = (h: Hit) => style(ctx, 'dim', `${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}`);
+  for (const h of hits) c.out(`${at(h)}  ${clip(h.text)}`);
+  // Then past chats, when asked, or when memory only half matches: a stray word in SOUL.md shouldn't hide the answer.
+  if (hits.some((h) => h.matched >= h.total) && !c.flag('deep')) return 0;
+  let chats;
+  try {
+    archiveSessions(ctx);
+    chats = searchArchive(ctx, query, Math.min(limit, 10));
+  } catch (e) {
+    // A sandbox that can't write ~/.friday still gets an answer, straight from the tools' own files.
+    if (!isWriteDenied(e)) throw e;
+    chats = searchTranscripts(ctx, query, Math.min(limit, 10));
+  }
+  if (chats.length) c.say(hits.length ? `\n${title(ctx, 'In past chats')}` : `${title(ctx, 'In past chats')}  Friday's notes don't have it.`);
+  for (const h of chats) {
+    c.out(`[${h.tool} · ${dayKey(h.mtime)}] ${h.role}: ${h.snippet}`);
+    c.out(`  ${style(ctx, 'dim', `${pretty(h.file, ctx)}:${h.line}`)}`);
+  }
+  if (hits.length || chats.length) return 0;
+  c.say('Nothing found. Fewer or other words may match.');
+  return 1;
+};
+
+const teachAny: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  if (!c.pos.length) return c.usage('Say what to teach.');
+  const skill = c.str('skill');
+  if (skill) {
+    const r = teachSkill(ctx, skill, c.str('description') ?? '', c.text());
+    afterChange(ctx, cfg, `friday: teach skill ${r.name}`);
+    c.say(`✓ Skill ${r.name} is in ${cfg.harnesses.length ? 'all your tools' : 'Friday; `friday install` brings it to your tools'}`);
+    c.say(`  ${pretty(r.file, ctx)}`);
+    return 0;
+  }
+  const topic = c.str('topic');
+  if (c.flag('project') && topic) return c.usage('Pick one: --project or --topic.');
+  if (topic) {
+    const r = teachTopic(ctx, topic, c.text());
+    if (r.status === 'exists') c.say(`Friday already knows that, in ${pretty(r.file, ctx)}`);
+    else {
+      if (cfg.git) gitCommit(ctx, `friday: teach topic ${topicName(topic)}`);
+      c.say(`✓ Added to the topic ${topicName(topic)}. It comes in when a prompt is about it.`);
+    }
+    return 0;
+  }
+  if (c.flag('project')) {
+    const project = projectInfo(ctx.cwd, ctx.home)?.name;
+    if (!project) throw new FridayError("This folder isn't in a repo. Run it from the repo it's for, or use --topic.");
+    const r = teachProject(ctx, cfg.facts.confirmAfter, project, c.text());
+    if (r.status === 'exists') c.say(`Friday already knows that, in ${pretty(r.file, ctx)}`);
+    else {
+      if (cfg.git) gitCommit(ctx, `friday: teach ${project}`);
+      c.say(`✓ Added for ${project}. Every chat in this repo starts with it.`);
+    }
+    return 0;
+  }
+  const r = teach(ctx, cfg, c.text(), { as: c.str('as'), from: c.str('from'), force: c.flag('force') });
+  if (r.status === 'exists') {
+    c.say(`Friday already knows that, in ${path.basename(r.file)}`);
+    return 0;
+  }
+  afterChange(ctx, cfg, `friday: teach ${r.target}`);
+  c.say(`✓ Added to ${path.basename(r.file)}. New chats in every tool have it.`);
+  return 0;
+};
+
+const forgetLines: Handler = async (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  if (!c.pos.length) return c.usage('Say what to forget.');
+  const query = c.text();
+  const show = (hits: Hit[]) => hits.forEach((h) => c.out(`  ${style(ctx, 'dim', `${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}`)}  ${h.text}`));
+  const hits = forget(ctx, query, false);
+  if (!hits.length) {
+    c.say('Nothing matches. Every word has to be in the line.');
+    return 1;
+  }
+  show(hits);
+  if (ctx.dryRun) return 0;
+  if (!c.flag('yes')) {
+    if (!ctx.interactive) {
+      c.say(`\n${plural(hits.length, 'line')} match${hits.length === 1 ? 'es' : ''}. Add --yes to delete ${hits.length === 1 ? 'it' : 'them'}.`);
+      return 0;
+    }
+    if (!(await confirm(ctx, `\nDelete ${plural(hits.length, 'line')}?`, false))) {
+      c.say('Nothing was deleted.');
+      return 0;
+    }
+  }
+  forget(ctx, query, true);
+  afterChange(ctx, cfg, `friday: forget ${hits.length} line(s)`);
+  c.say(`✓ Forgot ${plural(hits.length, 'line')}. \`friday undo\` brings ${hits.length === 1 ? 'it' : 'them'} back.`);
+  return 0;
+};
+
+const reviewRules: Handler = async (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const all = proposals(ctx);
+  if (!all.length) {
+    c.say('Nothing to review.');
+    return 0;
+  }
+  const picked = (v: string | undefined) => (v === 'all' ? all.map((_p, i) => i + 1) : (v ?? '').split(',').map(Number).filter((n) => n > 0));
+  const reject = picked(c.str('reject'));
+  const accept = picked(c.str('accept')).filter((n) => !reject.includes(n));
+  if (!accept.length && !reject.length) {
+    c.say(title(ctx, 'Rules from your chats', 'kept ones reach every tool'));
+    const show = (i: number) => {
+      const p = all[i]!;
+      c.say(`\n  ${i + 1}. ${p.text}`);
+      if (p.said) c.say(`     ${style(ctx, 'dim', `You said: "${p.said}"`)}`);
+    };
+    if (!ctx.interactive) {
+      all.forEach((_p, i) => show(i));
+      c.say('\nKeep or drop them: `friday review --accept 1,2 --reject 3`, or "all".');
+      return 0;
+    }
+    for (let i = 0; i < all.length; i++) {
+      show(i);
+      const next = await pickOne(ctx, [
+        { label: 'Keep', value: 'keep', on: true },
+        { label: 'Drop', value: 'drop' },
+        { label: 'Decide later', value: 'later' },
+      ]);
+      if (next === 'keep') accept.push(i + 1);
+      else if (next === 'drop') reject.push(i + 1);
+    }
+  }
+  const r = review(ctx, cfg, accept, reject);
+  if (r.accepted.length) afterChange(ctx, cfg, `friday: review (${r.accepted.length} kept)`);
+  else if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: review');
+  c.say(`✓ Kept ${r.accepted.length}, dropped ${r.rejected.length}`);
+  return 0;
+};
+
+const edit: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const typed = (c.pos[0] ?? '').toLowerCase().replace(/\.md$/, '');
+  if (typed === 'config') return c.usage('Settings have their own command: `friday config edit`');
+  let file: string;
+  if (typed === 'template') {
+    file = path.join(ctx.fridayHome, 'instructions', 'base.md');
+    if (readText(file) === null) writeText(ctx, file, BASE_TEMPLATE);
+  } else {
+    const key = Object.keys(CURATED).find((k) => k === typed) as keyof typeof CURATED | undefined;
+    if (!key) return c.usage(typed ? `There's no memory file "${typed}".` : 'Say which file.');
+    file = curatedPath(ctx, key);
+  }
+  const before = readText(file);
+  openEditor(ctx, file);
+  if (readText(file) === before) {
+    c.say('No changes.');
+    return 0;
+  }
+  afterChange(ctx, cfg, `friday: edit ${path.basename(file)}`);
+  c.say(`✓ Saved ${pretty(file, ctx)}. New chats in every tool have it.`);
+  return 0;
+};
+
+const topic: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const part = c.part(['list', 'show', 'new'], 'list');
+  if (part === 'list') {
+    const all = listTopics(ctx);
+    c.say(title(ctx, 'Topics', 'brought in when a prompt is about them'));
+    if (!all.length) c.say('  None yet. Start one: `friday teach --topic <name> "<what>"`');
+    for (const t of all) {
+      const known = t.doc.preferences.length + t.doc.learned.filter((x) => x.state === 'confirmed').length;
+      c.say(`  ${style(ctx, 'bold', t.name)}${t.description ? `  ${t.description}` : ''}`);
+      c.say(`    ${style(ctx, 'dim', `${plural(known, 'note')}; comes in with ${list(t.when.map((w) => `"${w}"`))}${t.projects.length ? `, and in every chat in ${list(t.projects)}` : ''}`)}`);
+    }
+    return 0;
+  }
+  if (!c.pos[1]) return c.usage('Name the topic.');
+  const name = topicName(c.pos[1]);
+  const have = readTopic(ctx, name);
+  if (part === 'show') {
+    if (!have) throw new FridayError(`There's no topic "${name}". \`friday topic\` lists them.`);
+    c.out(topicContext(ctx, have, 20_000));
+    return 0;
+  }
+  if (have) throw new FridayError(`There already is a topic "${name}", in ${pretty(have.file, ctx)}`);
+  const words = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  const t = ensureTopic(ctx, name, { description: c.str('description'), when: words(c.str('when')), projects: words(c.str('projects')) });
+  if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: topic ${name}`);
+  c.say(`✓ Topic ${name}, in ${pretty(t.file, ctx)}`);
+  c.say(`  Prompts with ${list(t.when.map((w) => `"${w}"`))} bring it in.`);
+  return 0;
+};
+
+const facts: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  if (c.part(['list', 'scan'], 'list') === 'scan') {
+    const r = scanRepeats(ctx, cfg);
+    c.say(`✓ ${plural(r.facts, 'repeated command')} in ${plural(r.projects, 'project')}${r.tools.length ? `. Worth a tool: ${list(r.tools)}` : ''}`);
+    if ((r.facts || r.tools.length) && cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: count repeated commands');
+    return 0;
+  }
+  c.say(title(ctx, 'What Friday learned about your projects'));
+  let any = false;
+  for (const { project, facts: f } of listFacts(ctx)) {
+    const learned = f.learned.filter((x) => c.flag('all') || x.state !== 'dropped');
+    if (!learned.length && !f.counted.length && !f.summary.length && !f.preferences.length) continue;
+    any = true;
+    c.say(`\n  ${style(ctx, 'bold', project)}`);
+    for (const l of f.summary) c.say(`    ${l}`);
+    for (const p of f.preferences) c.say(`    - ${p} ${style(ctx, 'dim', '(from you)')}`);
+    for (const x of learned) c.say(`    - ${x.text}${x.state === 'confirmed' ? '' : style(ctx, 'dim', x.state === 'dropped' ? ' (dropped)' : ` (seen in ${x.seen} of ${cfg.facts.confirmAfter} chats, not used yet)`)}`);
+    for (const x of f.counted) c.say(`    - ${x} ${style(ctx, 'dim', '(counted)')}`);
+  }
+  if (!any) c.say(`  Nothing yet. Background learning finds them; one is used once ${plural(cfg.facts.confirmAfter, 'chat')} show it.`);
+  return 0;
+};
+
+const history: Handler = (c) => {
+  loadConfig(c.ctx);
+  const n = Number(c.str('n') ?? c.pos[0] ?? 20);
+  const log = gitLog(c.ctx, Number.isInteger(n) && n > 0 ? n : 20);
+  c.say(title(c.ctx, 'Changes to your memory', 'newest first'));
+  c.say(log ? log.split('\n').map((l) => `  ${l}`).join('\n') : '  None kept. Friday keeps them with git: is it installed, and `git` on in `friday config`?');
+  if (log) c.say('\nTake back the newest: `friday undo`');
+  return 0;
+};
+
+const undo: Handler = (c) => {
+  loadConfig(c.ctx);
+  const undone = gitUndo(c.ctx);
+  if (!undone) {
+    c.say('Nothing to undo.');
+    return 1;
+  }
+  // Read again: the change taken back may have been a setting.
+  if (!c.ctx.dryRun) syncAll(c.ctx, loadConfig(c.ctx));
+  c.say(`✓ Took back: ${undone.replace(/^friday: /, '')}`);
+  return 0;
+};
+
+const archive: Handler = (c) => {
+  const r = archiveSessions(c.ctx);
+  c.say(`✓ ${plural(r.total, 'chat')} in ${pretty(sessionsDir(c.ctx), c.ctx)}: ${r.created} new, ${r.updated} changed`);
+  return 0;
+};
+
+const save: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const given = c.str('file');
+  let from = c.str('from');
+  let copiedFrom: string[] = [];
+  let body: string;
+  if (c.flag('session')) {
+    const s = sessionConversation(ctx, detectSource(ctx, from).tool);
+    if (!s) throw new FridayError('Friday can\'t find this session\'s transcript, so write the conversation out word for word instead: `friday save-conversation --title "<title>" -`');
+    ({ markdown: body, files: copiedFrom } = s);
+    from ??= s.tool;
+  } else if (given) {
+    const text = readText(path.resolve(ctx.cwd, given));
+    if (text === null) throw new FridayError(`There's no file ${given}`);
+    body = text;
+  } else {
+    if (!c.pos.length) return c.usage('Say where the conversation is: --session, --file <file>, or - to read what is piped in.');
+    body = c.text();
+  }
+  const file = saveConversation(ctx, body, { title: c.str('title'), from, copiedFrom: copiedFrom.map((f) => pretty(f, ctx)) });
+  afterChange(ctx, cfg, 'friday: save conversation');
+  c.say(`✓ Saved to ${pretty(file, ctx)}`);
+  return 0;
+};
+
+export const memoryCommands: Record<string, Handler> = {
+  remember: rememberNote, recall: recallNotes, teach: teachAny, forget: forgetLines, review: reviewRules,
+  edit, topic, facts, history, undo, archive, 'save-conversation': save,
+};

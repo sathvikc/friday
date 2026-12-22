@@ -80,11 +80,6 @@ export interface AdapterSpec {
   };
   skills?: { dir: PathSpec };
   /**
-   * The tool runs commands in a sandbox that can't write to ~/.friday by default, so `remember`
-   * from inside it would fail. Friday adds ~/.friday as a writable root in the tool's config.
-   * `codex-toml`: `[sandbox_workspace_write].writable_roots` in Codex's config.toml.
-   */
-  /**
    * Where the tool keeps local session transcripts. `match` is a regex for file names under `dir`
    * (searched recursively); `include` and `exclude` are regexes on the full path. `sources` adds
    * other locations and formats for the same tool.
@@ -108,6 +103,11 @@ export interface AdapterSpec {
    * `backup: false`, for files that also hold unrelated live state, like ~/.claude.json).
    */
   mcp?: { add: string[]; remove: string[]; config: PathSpec; backup?: boolean };
+  /**
+   * The tool runs commands in a sandbox that can't write to ~/.friday by default, so `remember`
+   * from inside it would fail. Friday adds ~/.friday as a writable root in the tool's config.
+   * `codex-toml`: `[sandbox_workspace_write].writable_roots` in Codex's config.toml.
+   */
   sandbox?: { format: 'codex-toml'; config: PathSpec };
   /**
    * Lifecycle hooks Friday installs: `start` adds project notes to the session's context, `end` and
@@ -148,9 +148,7 @@ export interface AdapterSpec {
    */
   import?: { files: PathSpec[] };
   /**
-   * How the background job runs this tool non-interactively to distill sessions: the prompt goes to
-   * stdin; `{out}` in the argv is a file the tool writes its final answer to (else stdout is read).
-   * Runs must use no tools and must not be saved as sessions.
+   * How the background job runs this tool non-interactively. Runs must use no tools and must not be saved as sessions.
    */
   headless?: {
     /**
@@ -170,6 +168,8 @@ export interface AdapterSpec {
     /** A command that prints the model catalog without a login, and the shape of its output. */
     discover?: { argv: string[]; format: 'codex-catalog' | 'copilot-config-help' };
     known?: ModelInfo[];
+    /** Where a person finds the names of this tool's models, said when they pick one. */
+    find?: string;
   };
   /** Extra lines appended to this tool's rendered instructions. */
   overlay?: string;

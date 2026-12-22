@@ -6,7 +6,7 @@ import { projectName } from './source.js';
 import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
 import { queryTerms, rank, recencyWeight } from './search.js';
 import { scrubSecrets } from './scrub.js';
-import { scrubEnabled } from './config.js';
+import { tryConfig } from './config.js';
 import { sessionsDir } from './layout.js';
 
 /**
@@ -116,7 +116,7 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
 export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { created: number; updated: number; total: number } {
   const root = sessionsDir(ctx);
   const index = loadIndex(ctx);
-  const scrub = scrubEnabled(ctx);
+  const scrub = !!tryConfig(ctx)?.scrub;
   const groups = new Map<string, TranscriptSource[]>();
   for (const src of transcriptSources(ctx, Infinity, opts.tool)) {
     // Sessions the background job ran (Copilot and Devin save them) are Friday's own, not the user's.

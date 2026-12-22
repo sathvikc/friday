@@ -1,89 +1,85 @@
-import { serverCommand } from './mcp-register.js';
 import { type Ctx, pretty } from './context.js';
-import type { Config } from './config.js';
-import { readText } from './fsx.js';
-import { extractBlock, wrapBlock } from './block.js';
-import { capStatus } from './memory.js';
-import { fileModeContent, instructionTarget, renderInstructions, resolveCommand } from './instructions.js';
+import { type Config, configPath, configProblems, editedByHand } from './config.js';
 import { detectAdapter, loadAdapters } from './adapters/registry.js';
+import type { AdapterSpec } from './adapters/types.js';
+import { extractBlock, wrapBlock } from './block.js';
+import { findBin, readText } from './fsx.js';
 import { gitLastError, isRepo } from './git.js';
+import { fileModeContent, instructionTarget, renderInstructions } from './instructions.js';
+import { serverCommand } from './mcp-register.js';
+import { capStatus } from './memory.js';
+import { jobRunners } from './runner.js';
+import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, staleBuild } from './self.js';
+import { list, plural, title } from './ui.js';
 
+/** `friday doctor`: is everything set up right, and if not, the command that fixes it. */
 export interface DoctorResult {
   lines: string[];
   problems: number;
 }
 
-const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-
 export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   const lines: string[] = [];
   let problems = 0;
-  const warn = (s: string) => {
+  const good = (s: string) => lines.push(`  ✓ ${s}`);
+  const bad = (s: string) => {
     lines.push(`  ! ${s}`);
     problems++;
   };
+  const section = (name: string) => lines.push('', title(ctx, name));
 
-  lines.push(`Friday home  ${pretty(ctx.fridayHome, ctx)}  (history: ${isRepo(ctx) ? 'git' : 'off'})`);
-  const gitError = gitLastError(ctx);
-  if (gitError) warn(`last history commit failed: ${gitError}`);
-  lines.push(`Command      ${resolveCommand(ctx, cfg)}`);
-  lines.push('');
-  lines.push('Always-loaded memory');
+  lines.push(title(ctx, 'Friday', `${buildInfo().version}${buildOrigin() ? `, ${buildOrigin()}` : ''}`));
+  const stale = staleBuild(ctx);
+  if (stale) bad(stale);
+  const command = pathCommand(ctx);
+  if (cfg.harnesses.length && !isOurLauncher(ctx)) bad(`No \`friday\` command at ${pretty(launcherPath(ctx), ctx)}: \`friday sync\` puts it there.`);
+  else if (command && cfg.harnesses.length) lines.push(`  · To run \`friday\` from any terminal, add its folder to your PATH: ${command}`);
+  else if (cfg.harnesses.length) good('The `friday` command works from any terminal.');
+
+  section('Settings');
+  const wrong = configProblems(ctx);
+  for (const p of wrong) bad(p);
+  if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
+  if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
+  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no tool is picked for it: `friday job use`');
+
+  section('Memory');
   for (const c of capStatus(ctx, cfg)) {
-    const over = c.used > c.cap;
-    lines.push(`  ${over ? '!' : ' '} ${c.file.padEnd(12)} ${String(c.used).padStart(5)} / ${c.cap} chars${over ? '  over cap: trim it, it costs tokens in every session' : ''}`);
-    if (over) problems++;
+    const used = `${c.file}: ${c.used.toLocaleString('en-US')} of ${c.cap.toLocaleString('en-US')} characters`;
+    if (c.used > c.cap) bad(`${used}. Every chat starts with it, so shorten it: \`friday edit ${c.file.replace('.md', '').toLowerCase()}\``);
+    else good(used);
   }
+  const gitError = gitLastError(ctx);
+  if (gitError) bad(`The last change couldn't be saved to your memory's history: ${gitError}`);
+  else if (isRepo(ctx)) good('Every change is kept: `friday history`');
 
-  lines.push('');
-  lines.push('Tools');
-  const adapters = loadAdapters(ctx);
-  for (const a of adapters) {
-    const installed = cfg.harnesses.includes(a.id);
-    const det = detectAdapter(ctx, a);
-    const label = `${a.id.padEnd(8)} ${a.name.padEnd(38)}`;
-    if (!installed) {
-      lines.push(det.detected ? `  + ${label} found, not installed → friday install ${a.id}` : `  · ${label} not found`);
-      continue;
-    }
-    const target = instructionTarget(ctx, a);
-    const text = readText(target);
-    const body = renderInstructions(ctx, cfg, a);
-    const expected = a.instructions.mode === 'file' ? fileModeContent(a, body) : wrapBlock(body);
-    const actual = a.instructions.mode === 'file' ? text : extractBlock(text);
-    let state: string;
-    if (actual === null) {
-      state = 'MISSING → friday install ' + a.id;
-      problems++;
-    } else if (actual !== expected) {
-      state = 'stale → friday sync';
-      problems++;
-    } else state = 'current';
-    lines.push(`  ✓ ${label} ${pretty(target, ctx)} · ${state} · ~${k(Math.ceil(body.length / 4))} tokens`);
-    if (a.mcp && a.capabilities.mcp) {
-      const reg = cfg.mcp?.[a.id];
-      const now = serverCommand(ctx);
-      lines.push(
-        !reg
-          ? `      mcp: not registered → friday sync (needs the ${a.mcp.add[0]} CLI on PATH)`
-          : reg.join('\0') === now.join('\0')
-            ? '      mcp: registered as "friday"'
-            : '      mcp: registered with an old command (Friday or Node moved) → friday sync',
-      );
-    }
-    if (a.instructions.maxBytes && text && Buffer.byteLength(text) > a.instructions.maxBytes * 0.75) {
-      warn(`${pretty(target, ctx)} is ${k(Buffer.byteLength(text))}B; ${a.name} stops reading at ${k(a.instructions.maxBytes)}B (shared with project files).`);
-    }
+  section('Tools');
+  const all = loadAdapters(ctx);
+  for (const a of all.filter((x) => cfg.harnesses.includes(x.id))) checkTool(ctx, cfg, a, good, bad);
+  if (!cfg.harnesses.length) bad("Friday isn't in any tool yet: `friday install`");
+  const others = all.filter((a) => !cfg.harnesses.includes(a.id) && detectAdapter(ctx, a).detected);
+  if (others.length) lines.push(`  · Also on this computer: ${list(others.map((a) => a.name))}. Add one: \`friday install ${others[0]!.id}\``);
+  if (cfg.harnesses.includes('copilot') && cfg.harnesses.includes('claude')) {
+    lines.push("  · VS Code can also read Claude Code's rules. If Copilot shows Friday twice there, keep it in one of the two: `friday uninstall claude`");
   }
-
-  const has = (id: string) => cfg.harnesses.includes(id);
-  if (has('copilot') && has('claude')) {
-    lines.push('');
-    lines.push('  note: VS Code can also load ~/.claude/rules. If Copilot in VS Code shows Friday twice, uninstall one of them there.');
-  }
-  if (!cfg.harnesses.length) {
-    lines.push('');
-    lines.push('  Nothing installed yet. Run `friday install` to add Friday to every tool found on this machine.');
-  }
+  lines.push('', problems ? `${plural(problems, 'thing')} to fix.` : 'Everything is set up right.');
   return { lines, problems };
+}
+
+function checkTool(ctx: Ctx, cfg: Config, a: AdapterSpec, good: (s: string) => void, bad: (s: string) => void): void {
+  const command = a.mcp?.add[0];
+  const target = instructionTarget(ctx, a);
+  const text = readText(target);
+  const body = renderInstructions(ctx, cfg, a);
+  const own = a.instructions.mode === 'file';
+  const actual = own ? text : extractBlock(text);
+  if (actual === null) return bad(`${a.name}: Friday's part is gone from ${pretty(target, ctx)}: \`friday install ${a.id}\``);
+  if (actual !== (own ? fileModeContent(a, body) : wrapBlock(body))) return bad(`${a.name} has an older copy of your memory: \`friday sync\``);
+  const registered = cfg.mcp?.[a.id];
+  // Without the tool's command its MCP server can't be added; the AI there uses Friday from the terminal, so that's fine.
+  if (command && a.capabilities.mcp && !registered && findBin(command, ctx)) return bad(`${a.name} doesn't have Friday's MCP server yet: \`friday sync\``);
+  if (registered && registered.join('\0') !== serverCommand(ctx).join('\0')) return bad(`${a.name} starts Friday's MCP server from an old place: \`friday sync\``);
+  const bytes = Buffer.byteLength(text ?? '');
+  if (a.instructions.maxBytes && bytes > a.instructions.maxBytes * 0.75) return bad(`${pretty(target, ctx)} is nearly at the ${Math.round(a.instructions.maxBytes / 1000)} KB ${a.name} reads, and what's after that is ignored.`);
+  good(`${a.name}: up to date, about ${(Math.ceil(body.length / 400) * 100).toLocaleString('en-US')} tokens in each chat`);
 }

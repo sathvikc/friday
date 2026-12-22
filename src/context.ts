@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { processAncestors } from './source.js';
+import { type Look, lookFor } from './ui.js';
 
 /** Everything that touches the outside world goes through Ctx, so tests can run against a fake home. */
 export interface Ctx {
@@ -15,6 +16,14 @@ export interface Ctx {
   /** True when a person is at the terminal (enables pickers and prompts). */
   interactive: boolean;
   prompt: (question: string) => Promise<string>;
+  /** Color, width and symbols for what's printed (ui.ts). */
+  look: Look;
+  /** Lists can be picked with the arrow keys: a person at a terminal that reports single keys. */
+  keys: boolean;
+  /** Write without a newline, for a line that is redrawn; unset when output isn't a terminal. */
+  write?: (text: string) => void;
+  /** A line beside the command's output, on stderr: errors and the new-version notice. */
+  note: (line: string) => void;
   /** Where the command ran (used to tag notes with the project). */
   cwd: string;
   /** Ancestor process command lines, nearest first (used to detect which tool called Friday). */
@@ -36,16 +45,23 @@ export function createCtx(over: Partial<Ctx> = {}): Ctx {
   const home = over.home ?? os.homedir();
   const fridayHome =
     over.fridayHome ?? (env.FRIDAY_HOME ? path.resolve(expandHome(env.FRIDAY_HOME, home)) : path.join(home, '.friday'));
+  const platform = over.platform ?? process.platform;
+  const interactive = over.interactive ?? (!!process.stdin.isTTY && !!process.stdout.isTTY);
   return {
     home,
     env,
     fridayHome,
-    platform: over.platform ?? process.platform,
+    platform,
     dryRun: over.dryRun ?? false,
     out: over.out ?? ((line) => process.stdout.write(line + '\n')),
     now: over.now ?? (() => new Date()),
-    interactive: over.interactive ?? (!!process.stdin.isTTY && !!process.stdout.isTTY),
+    interactive,
     prompt: over.prompt ?? askTerminal,
+    // A caller that takes the output itself (tests, the MCP server) gets it plain.
+    look: over.look ?? (over.out ? { color: false } : lookFor(env, process.stdout, platform)),
+    keys: over.keys ?? (interactive && !over.prompt && typeof process.stdin.setRawMode === 'function' && env.TERM !== 'dumb'),
+    write: over.write ?? (over.out || !process.stdout.isTTY ? undefined : (text) => process.stdout.write(text)),
+    note: over.note ?? ((line) => process.stderr.write(line + '\n')),
     cwd: over.cwd ?? process.cwd(),
     ancestors: over.ancestors ?? processAncestors,
   };
@@ -89,9 +105,24 @@ export class FridayError extends Error {
 
 async function askTerminal(question: string): Promise<string> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  // Ctrl-C and a closed terminal end the question; without this the process would just stop answering.
+  const gone = new Promise<never>((_resolve, reject) => {
+    const cancel = () => reject(new Cancelled());
+    rl.once('SIGINT', cancel);
+    rl.once('close', cancel);
+  });
+  gone.catch(() => {});
   try {
-    return await rl.question(question);
+    return await Promise.race([rl.question(question), gone]);
   } finally {
     rl.close();
+  }
+}
+
+/** The person pressed Ctrl-C at a question, or the terminal went away. */
+export class Cancelled extends FridayError {
+  constructor() {
+    super('Cancelled.');
+    this.name = 'Cancelled';
   }
 }

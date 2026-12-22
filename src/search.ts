@@ -1,6 +1,6 @@
 /**
  * Ranked search for `recall`: BM25 over individual lines (one note, rule or transcript turn each),
- * with light stemming, a few developer synonyms and prefix matches. Zero dependencies.
+ * with light stemming, a few common synonyms and prefix matches. Zero dependencies.
  *
  * BM25 with k1 = 1.2 and b = 0.75; synonyms count at 0.7 and prefix matches at 0.5. Memory is a few
  * thousand lines of markdown, so there is no persistent index: each query scores everything in one pass.
@@ -19,8 +19,17 @@ const STOP = new Set([
   'what', 'how', 'did', 'does', 'do', 'we', 'i', 'my', 'me', 'our', 'you', 'your', 'about', 'with', 'from', 'by', 'at', 'as',
 ]);
 
+/** Stems already worked out: text repeats its words, and stemming them again was most of a search over every session. */
+const STEMS = new Map<string, string>();
+
 /** Light English stemmer: plurals, -ed, -ing, -ly and a few derivational endings. Same input, same stem, everywhere. */
 export function stem(word: string): string {
+  let s = STEMS.get(word);
+  if (s === undefined) STEMS.set(word, (s = stemOf(word)));
+  return s;
+}
+
+function stemOf(word: string): string {
   let w = word;
   if (w.length <= 3 || /\d/.test(w)) return w;
   if (w.endsWith('sses')) w = w.slice(0, -2);

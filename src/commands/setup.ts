@@ -1,0 +1,400 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import type { Call, Handler } from '../args.js';
+import { type Ctx, FridayError, pretty } from '../context.js';
+import {
+  appliedConfig, configPath, configProblems, DEFAULT_CONFIG, editedByHand, getSetting, loadConfig, markApplied, parseSetting, saveConfig,
+  setSetting, SETTINGS, tryConfig, type Config,
+} from '../config.js';
+import type { AdapterSpec } from '../adapters/types.js';
+import { getAdapter, loadAdapters } from '../adapters/registry.js';
+import { findBackup, listBackups, restoreBackup, withBackup } from '../backup.js';
+import { describeChanges } from '../changes.js';
+import { openEditor } from '../editor.js';
+import { isDir, removePath } from '../fsx.js';
+import { gitCommit } from '../git.js';
+import { closest } from '../help.js';
+import { initHome } from '../home.js';
+import { importFrom } from '../import.js';
+import { installWarnings, syncAll } from '../install.js';
+import { mcpChanges, mcpWarnings, registerMcp } from '../mcp-register.js';
+import { dayKey } from '../memory.js';
+import { noteUpdate } from '../notice.js';
+import { confirm, pickOne } from '../prompts.js';
+import { findTool, parseRunner, settle } from './shared.js';
+import { applySchedule, removeSchedule } from '../schedule.js';
+import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
+import { addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
+import { ago, list, plural, say, step, style, title } from '../ui.js';
+
+// ---------- install ----------
+
+/** Setup answers given as options, for people and scripts that don't want the questions. */
+function choicesFrom(c: Call): Choices {
+  const d = defaultChoices(c.ctx);
+  if (c.flag('all')) d.tools = loadAdapters(c.ctx);
+  d.name = c.str('name') ?? d.name;
+  d.about = c.str('about') ?? d.about;
+  if (c.flag('import')) d.notes = true;
+  if (c.flag('no-import')) d.notes = false;
+  if (c.flag('old-chats')) d.oldChats = true;
+  if (c.flag('no-old-chats')) d.oldChats = false;
+  d.mcp = !c.flag('no-mcp');
+  const learn = (c.args.multi.learn ?? []).flatMap((x) => x.split(',')).filter(Boolean);
+  if (learn.length) {
+    const cfg = tryConfig(c.ctx) ?? DEFAULT_CONFIG;
+    d.learn = { ...d.learn, on: true, runners: learn.map((x) => parseRunner(c.ctx, cfg, x)) };
+  }
+  const back = c.str('backfill');
+  if (back !== undefined && !d.learn.on) c.usage('--backfill needs --learn <tool>: it says how far back that tool reads.');
+  if (back !== undefined) d.learn.backfill = parseBackfill(back) ?? c.usage(`--backfill takes a number of days or "all", not "${back}".`);
+  return d;
+}
+
+const install: Handler = async (c) => {
+  const { ctx } = c;
+  // `friday install codex`: just that, no questions.
+  const tools = c.pos.map((id) => findTool(ctx, id));
+  const settings = ['about', 'old-chats', 'no-old-chats', 'learn', 'backfill'].some((f) => c.args.flags[f] !== undefined);
+  if (tools.length && !settings) {
+    const cfg = ensureHome(ctx, c.str('name'));
+    ensureLauncher(ctx);
+    withBackup(ctx, cfg, 'install', tools, () => tools.forEach((a) => addTool(ctx, cfg, a, !c.flag('no-mcp'))));
+    if (c.flag('import')) for (const a of tools) describeImport(c, a);
+    applySchedule(ctx, cfg);
+    if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: install ${tools.map((a) => a.id).join(', ')}`);
+    const path = pathCommand(ctx);
+    if (path) c.say(`\nTo run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
+    if (!ctx.dryRun) c.say(`\nStart a new chat in ${list(tools.map((a) => a.name))} to use it. \`friday install\` alone walks through the other settings.`);
+    return 0;
+  }
+  const choices = choicesFrom(c);
+  if (tools.length) choices.tools = loadAdapters(ctx).filter((a) => tools.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id));
+  if (tools.length || c.flag('yes') || c.flag('all')) {
+    if (!choices.tools.length) {
+      throw new FridayError(`None of the tools Friday works with is on this computer. Name one to add it anyway: \`friday install ${loadAdapters(ctx).map((a) => a.id).join('|')}\``);
+    }
+    applySetup(ctx, choices);
+    return 0;
+  }
+  if (!ctx.interactive) throw new FridayError('Setup asks questions, and nobody is at this terminal. `friday install --yes` sets it up with the defaults; `friday install --help` lists the options.');
+  const answers = await askSetup(ctx, choices);
+  if (!answers) {
+    c.say('\nStopped. Nothing was changed. Start again with `friday install`.');
+    return 0;
+  }
+  c.say();
+  applySetup(ctx, answers);
+  return 0;
+};
+
+function describeImport(c: Call, a: AdapterSpec): void {
+  const r = importFrom(c.ctx, a);
+  const fresh = r.files.filter((f) => f.status !== 'same');
+  c.say(r.files.length ? `  ✓ ${a.name}: ${plural(r.files.length, 'file')}${fresh.length < r.files.length ? `, ${fresh.length || 'none'} changed since the last time` : ' copied'}` : `  · ${a.name}: nothing of yours to copy`);
+  for (const f of fresh) c.say(`      ${pretty(f.source, c.ctx)}`);
+  for (const f of r.removed) c.say(`      ${pretty(f, c.ctx)} removed, because its original is gone`);
+}
+
+const importTools: Handler = (c) => {
+  const cfg = loadConfig(c.ctx);
+  const tools = c.pos.length ? c.pos.map((id) => findTool(c.ctx, id)) : cfg.harnesses.map((id) => getAdapter(c.ctx, id));
+  if (!tools.length) c.usage('Friday isn\'t in any tool yet, so name the ones to copy from.');
+  c.say(title(c.ctx, 'What your tools know'));
+  for (const a of tools) describeImport(c, a);
+  if (!c.ctx.dryRun && cfg.git) gitCommit(c.ctx, `friday: import ${tools.map((a) => a.id).join(', ')}`);
+  return 0;
+};
+
+const init: Handler = (c) => {
+  const r = initHome(c.ctx, { name: c.str('name') });
+  c.say(r.created.length ? `✓ Created ${pretty(c.ctx.fridayHome, c.ctx)}` : `${pretty(c.ctx.fridayHome, c.ctx)} is already there.`);
+  c.say('Next: `friday install` adds it to your tools.');
+  return 0;
+};
+
+// ---------- uninstall ----------
+
+const uninstall: Handler = async (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const purge = c.flag('purge');
+  const tools = c.pos.length && !purge ? c.pos.map((id) => findTool(ctx, id)) : loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
+  if (!tools.length && !purge) {
+    c.say("Friday isn't in any tool.");
+    return 0;
+  }
+  if (ctx.interactive && !c.flag('yes') && !ctx.dryRun) {
+    c.say(tools.length ? `This takes Friday out of ${list(tools.map((a) => a.name))}. Your own settings in them stay.` : 'Friday is in no tool.');
+    c.say(purge ? `Your memory in ${pretty(ctx.fridayHome, ctx)} is moved aside, not deleted.` : `Your memory in ${pretty(ctx.fridayHome, ctx)} stays.`);
+    if (!(await confirm(ctx, 'Go ahead?', false))) {
+      c.say('Nothing was changed.');
+      return 0;
+    }
+  }
+  const { backup } = withBackup(ctx, cfg, 'uninstall', tools, () => {
+    for (const a of tools) {
+      const r = takeOut(ctx, cfg, a);
+      c.say(`  ✓ ${a.name}: ${r.files.length ? `taken out of ${plural(r.files.length, 'file')}` : 'nothing of Friday was there'}`);
+      for (const w of r.warnings) c.say(`    ! ${w}`);
+    }
+  });
+  const last = !cfg.harnesses.length || purge;
+  if (last) {
+    if (removeSchedule(ctx).files.length) c.say('  ✓ Background learning: stopped');
+    for (const f of removeFromPath(ctx)) c.say(`  ✓ PATH: line removed from ${pretty(f, ctx)}`);
+    if (isOurLauncher(ctx) && removePath(ctx, launcherPath(ctx))) c.say(`  ✓ ${pretty(launcherPath(ctx), ctx)}: removed`);
+  }
+  if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: uninstall ${tools.map((a) => a.id).join(', ')}`);
+  if (purge && !ctx.dryRun) {
+    const aside = asideFolder(ctx);
+    fs.renameSync(ctx.fridayHome, aside);
+    c.say(`  ✓ Your memory: moved to ${pretty(aside, ctx)}`);
+    c.say('\nTo start fresh: `friday install`');
+    c.say(`To get your old memory back, before a new install: mv ${pretty(aside, ctx)} ${pretty(ctx.fridayHome, ctx)}`);
+    return 0;
+  }
+  if (backup) c.say('\n`friday backup restore` puts it back.');
+  return 0;
+};
+
+/** A free name beside ~/.friday for the memory set aside. */
+function asideFolder(ctx: Ctx): string {
+  const base = `${ctx.fridayHome}-removed-${dayKey(ctx.now())}`;
+  let aside = base;
+  for (let i = 2; isDir(aside); i++) aside = `${base}-${i}`;
+  return aside;
+}
+
+// ---------- sync and settings ----------
+
+/** Put everything friday.json and ~/.friday say into the tools and the scheduler, a line per tool that changed. */
+function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean } = {}): boolean {
+  const cfg = loadConfig(c.ctx);
+  const ctx: Ctx = { ...c.ctx, dryRun: c.ctx.dryRun || !!opts.preview, changes: [] };
+  const all = loadAdapters(ctx);
+  // Tools the user took out of `harnesses` by hand leave as if uninstalled.
+  const leaving = all.filter((a) => appliedConfig(ctx).harnesses?.includes(a.id) && !cfg.harnesses.includes(a.id));
+  const tools = all.filter((a) => cfg.harnesses.includes(a.id));
+  let any = false;
+  const launcher = ensureLauncher(ctx);
+  withBackup(ctx, cfg, 'sync', [...tools, ...leaving], () => {
+    for (const a of leaving) {
+      takeOut(ctx, cfg, a);
+      any = true;
+      c.say(`  ✓ ${a.name}: Friday taken out, as friday.json says`);
+    }
+    for (const a of tools) {
+      const from = ctx.changes!.length;
+      // MCP first: the instructions mention the MCP tools only once they're registered.
+      const mcp = registerMcp(ctx, cfg, a);
+      const reports = syncAll(ctx, { ...cfg, harnesses: [a.id] });
+      const files = describeChanges(ctx, a, ctx.changes!.slice(from));
+      const lines = [...files.summary, ...mcpChanges(mcp).map((m) => `MCP server     ${m}`)];
+      any ||= lines.length > 0;
+      c.say(lines.length ? `  ${opts.preview ? '·' : '✓'} ${a.name}` : `  · ${a.name}: ${opts.preview ? 'nothing would change' : 'already up to date'}`);
+      for (const l of lines) c.say(`    ${l}`);
+      if (opts.diff) for (const l of files.diff) c.out(`      ${l.startsWith('+ ') ? style(ctx, 'green', l) : l.startsWith('- ') ? style(ctx, 'red', l) : style(ctx, 'dim', l)}`);
+      for (const w of [...reports.flatMap((r) => installWarnings(ctx, r)), ...mcpWarnings(mcp, { sync: true })]) c.say(`    ! ${w}`);
+    }
+  });
+  if (launcher.status === 'written') any = true;
+  if (!opts.preview && !c.ctx.dryRun) {
+    const s = applySchedule(c.ctx, cfg);
+    if (s.manual) c.say(`  ! Your computer's scheduler couldn't be set up. To start background learning yourself:\n      ${s.manual}`);
+    markApplied(c.ctx);
+    if (cfg.git) gitCommit(c.ctx, 'friday: sync');
+  }
+  return any;
+}
+
+const sync: Handler = (c) => {
+  const cfg = loadConfig(c.ctx);
+  c.say(title(c.ctx, 'Sync', `Friday ${buildInfo().version}${buildOrigin() ? `, ${buildOrigin()}` : ''}`));
+  const stale = staleBuild(c.ctx);
+  if (stale) c.say(`  ! ${stale}`);
+  for (const p of configProblems(c.ctx)) c.say(`  ! friday.json: ${p}`);
+  if (!cfg.harnesses.length && !appliedConfig(c.ctx).harnesses?.length) {
+    c.say("  Friday isn't in any tool yet. Start with `friday install`.");
+    return 0;
+  }
+  applyAll(c, { diff: c.flag('diff') });
+  return 0;
+};
+
+const diff: Handler = (c) => {
+  loadConfig(c.ctx);
+  c.say(title(c.ctx, 'What `friday sync` would change'.replace(/`/g, '')));
+  const any = applyAll(c, { diff: true, preview: true });
+  c.say(any ? '\nNothing was changed. `friday sync` applies it.' : '\nEverything is up to date.');
+  return 0;
+};
+
+const shown = (v: unknown): string => (v === true ? 'on' : v === false ? 'off' : Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.join(', ') || 'none' : typeof v === 'string' ? v : v === undefined ? 'none' : JSON.stringify(v) === '[]' || JSON.stringify(v) === '{}' ? 'none' : JSON.stringify(v));
+
+const config: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const [first, second] = c.pos;
+  if (first === 'path') {
+    c.out(configPath(ctx));
+    return 0;
+  }
+  if (c.flag('json')) {
+    c.out(JSON.stringify(first ? getSetting(cfg, first) : cfg, null, 2));
+    return 0;
+  }
+  if (!first || first === 'list') {
+    c.say(title(ctx, 'Settings', pretty(configPath(ctx), ctx)));
+    for (const p of configProblems(ctx)) c.say(`  ! ${p}`);
+    const keys = SETTINGS.map((s) => s.key.length);
+    let section = '';
+    for (const s of SETTINGS) {
+      const v = getSetting(cfg, s.key);
+      const changed = JSON.stringify(v) !== JSON.stringify(getSetting(DEFAULT_CONFIG, s.key));
+      const group = s.key.includes('.') ? s.key.split('.')[0]! : 'general';
+      if (group !== section) c.say();
+      section = group;
+      const value = shown(v);
+      c.say(`  ${s.key.padEnd(Math.max(...keys))}  ${changed ? style(ctx, 'green', value) : value}`);
+      c.say(`  ${' '.repeat(Math.max(...keys))}  ${style(ctx, 'dim', `${s.about}${s.command ? `. Set with ${s.command}` : ''}`)}`);
+    }
+    c.say(`\nChange one: \`friday config <setting> <value>\`. Edit the file: \`friday config edit\`.${ctx.look.color ? ' Green values are yours, the rest are defaults.' : ''}`);
+    return 0;
+  }
+  if (first === 'edit') {
+    openEditor(ctx, configPath(ctx));
+    loadConfig(ctx); // says what's wrong when it can't be read, before anything is applied
+    if (!editedByHand(ctx)) {
+      c.say('No changes.');
+      return 0;
+    }
+    for (const p of configProblems(ctx)) c.say(`! ${p}`);
+    c.say(title(ctx, 'Applying your settings'));
+    applyAll(c);
+    return 0;
+  }
+  const reset = first === 'reset' || first === 'unset';
+  // `config set key value` and `config get key` work too: other tools' commands are written that way.
+  const key = reset || first === 'set' || first === 'get' ? second : first;
+  const value = reset ? undefined : (first === 'set' ? c.pos.slice(2) : first === 'get' ? [] : c.pos.slice(1)).join(' ');
+  if (!key) return c.usage(`\`friday config ${first}\` needs the name of a setting.`);
+  const s = SETTINGS.find((x) => x.key === key);
+  if (!s) {
+    const near = closest(key, SETTINGS.map((x) => x.key));
+    throw new FridayError(`There's no setting "${key}".${near ? ` Did you mean ${near}?` : ''} \`friday config\` lists them.`);
+  }
+  if (!reset && !value) {
+    if (first === 'set') return c.usage(`Give the value too: \`friday config ${key} <value>\``);
+    c.say(`${style(ctx, 'bold', key)}  ${shown(getSetting(cfg, key))}`);
+    c.say(`  ${s.about}. Default: ${shown(getSetting(DEFAULT_CONFIG, key))}.${s.choices ? ` Takes ${s.choices.join(' or ')}.` : ''}`);
+    return 0;
+  }
+  if (key === 'harnesses') throw new FridayError('`friday install <tool>` and `friday uninstall <tool>` change which tools Friday is in.');
+  const before = shown(getSetting(cfg, key));
+  setSetting(cfg, key, reset ? structuredClone(getSetting(DEFAULT_CONFIG, key)) : parseSetting(key, value!));
+  saveConfig(ctx, cfg);
+  c.say(`✓ ${key}: ${shown(getSetting(cfg, key))}${before === shown(getSetting(cfg, key)) ? ' (as it was)' : ` (was ${before})`}`);
+  if (key === 'job.enabled' && cfg.job.enabled && !cfg.job.runners.length) c.say('! No model is called until you pick a tool: `friday job use`');
+  settle(ctx, cfg);
+  return 0;
+};
+
+// ---------- update ----------
+
+const update: Handler = async (c) => {
+  const { ctx } = c;
+  const cfg = tryConfig(ctx);
+  const build = buildInfo();
+  const back = c.flag('default');
+  let branch = c.args.flags.branch;
+  if (back && branch) c.usage('Pick one: --branch or --default.');
+  if (branch === true) {
+    step(ctx, 'Looking for branches', () => fetchOrigin(ctx), () => 'Branches, newest first');
+    const all = remoteBranches();
+    if (!ctx.interactive) {
+      for (const b of all) c.out(b);
+      c.say('\nSwitch to one: `friday update --branch <name>`');
+      return 0;
+    }
+    branch = await pickOne(ctx, all.slice(0, 15).map((b, i) => ({ label: b, hint: b === cfg?.update.branch ? 'you follow this one' : '', value: b, on: i === 0 })));
+  }
+  const follow: Follow = back ? { channel: 'release' } : typeof branch === 'string' ? { channel: 'branch', branch } : { channel: cfg?.update.channel ?? 'release', branch: cfg?.update.branch };
+  const r = updateSelf(ctx, follow, { switching: back || !!branch, check: c.flag('check'), step: (label, work, done) => step(ctx, label, work, () => done ?? label) });
+  const where = r.release ? r.target.slice(1) : r.target;
+  const following = follow.channel === 'branch';
+  if (!c.flag('check') && !ctx.dryRun && cfg) {
+    cfg.update = { check: cfg.update.check, ...(following ? { channel: 'branch' as const, branch: r.target } : { channel: 'release' as const }) };
+    saveConfig(ctx, cfg);
+  }
+  noteUpdate(ctx, c.flag('check') || ctx.dryRun ? r : undefined);
+  const wayBack = 'Go back to the released version any time: `friday update --default`';
+  if (c.flag('check') || ctx.dryRun) {
+    c.say(r.newer ? `\n${r.release ? `Version ${where} is out; you have ${build.version}.` : r.commits ? `${plural(r.commits, 'new change')} on ${where}.` : `This would switch to ${where}.`} \`friday update\` gets it.` : `\nYou have the newest ${r.release ? 'version' : `of ${where}`}: ${build.version}.`);
+    if (following && !branch) c.say(wayBack);
+    return 0;
+  }
+  if (!r.newer) {
+    c.say(`\n✓ You have the newest ${r.release ? 'version' : `of ${where}`}: ${build.version}${buildOrigin() ? ` (${buildOrigin()})` : ''}`);
+    if (following) c.say(`  You follow ${where}. ${wayBack}`);
+    return 0;
+  }
+  const next = buildInfo();
+  c.say(`\n✓ Friday is now ${next.version}${buildOrigin(next) ? ` (${buildOrigin(next)})` : ''}, from ${build.version}${build.commit ? ` (${build.commit})` : ''}`);
+  if (following) c.say(`  \`friday update\` follows ${where} from now on. ${wayBack}`);
+  if (!following && !r.release) c.say(`  There's no release yet, so Friday follows ${where}.`);
+  if (!cfg) return 0;
+  c.say();
+  // The new build writes the tools' files, so they match what it does.
+  return spawnSync(process.execPath, [cliPath(), 'sync', '--home', ctx.fridayHome], { stdio: 'inherit' }).status ?? 1;
+};
+
+const version: Handler = (c) => {
+  const cfg = tryConfig(c.ctx);
+  const b = buildInfo();
+  c.say(`friday ${b.version}${buildOrigin(b) ? ` (${buildOrigin(b)})` : ''}`);
+  const stale = staleBuild(c.ctx);
+  if (stale) c.say(`! ${stale}`);
+  if (cfg?.update.channel === 'branch') c.say(`Follows ${cfg.update.branch ?? 'the branch its clone tracks'}. Back to the released version: \`friday update --default\``);
+  return 0;
+};
+
+// ---------- backups ----------
+
+const backup: Handler = (c) => {
+  const { ctx } = c;
+  const cfg = loadConfig(ctx);
+  const part = c.part(['list', 'create', 'restore'], 'list');
+  if (part === 'list') {
+    const sets = listBackups(ctx);
+    c.say(title(ctx, 'Backups', `of your tools' files; the last ${cfg.backups.keep} are kept`));
+    if (!sets.length) c.say('  None yet. Friday makes one before it changes your tools.');
+    sets.forEach((b, i) => c.say(`  ${String(i + 1).padStart(2)}  ${ago(ctx, b.created).padEnd(16)}  ${(b.reason === 'manual' ? 'made by you' : `before a${/^[aeiou]/.test(b.reason) ? 'n' : ''} ${b.reason}`).padEnd(19)}  ${style(ctx, 'dim', list(b.tools.map((id) => loadAdapters(ctx).find((a) => a.id === id)?.name ?? id)))}`));
+    if (sets.length) c.say('\nPut one back: `friday backup restore <number>`. Your memory has its own history: `friday history`.');
+    return 0;
+  }
+  if (part === 'create') {
+    const tools = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
+    if (!tools.length) throw new FridayError("Friday isn't in any tool, so there is nothing to back up.");
+    const made = withBackup(ctx, cfg, 'manual', tools, () => undefined, { always: true }).backup;
+    c.say(made ? `✓ Backed up the files of ${list(tools.map((a) => a.name))}` : 'Nothing to back up.');
+    return 0;
+  }
+  const set = findBackup(ctx, c.pos[1]);
+  const tools = loadAdapters(ctx).filter((a) => set.tools.includes(a.id) || cfg.harnesses.includes(a.id));
+  // The restore is backed up too, so it can be undone the same way.
+  const { result, backup: undo } = withBackup(ctx, cfg, 'restore', tools, () => restoreBackup(ctx, set));
+  if (!ctx.dryRun) {
+    cfg.harnesses = [...set.harnesses];
+    if (set.mcp) cfg.mcp = { ...set.mcp };
+    saveConfig(ctx, cfg);
+    if (cfg.git) gitCommit(ctx, `friday: restore backup ${set.id}`);
+  }
+  c.say(result.length ? `✓ Put back ${plural(result.length, 'file or folder', 'files and folders')} from before that ${set.reason}` : 'Nothing was different, so nothing changed.');
+  for (const p of result) c.say(`    ${pretty(p, ctx)}`);
+  if (undo) c.say('  Changed your mind? `friday backup restore` undoes this one.');
+  return 0;
+};
+
+export const setupCommands: Record<string, Handler> = { install, import: importTools, init, uninstall, sync, diff, config, update, version, backup };

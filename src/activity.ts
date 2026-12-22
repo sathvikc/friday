@@ -8,7 +8,8 @@ import { dayKey, timeKey } from './memory.js';
 import { gitCommit } from './git.js';
 import { envValue } from './envfile.js';
 import { activityDir } from './layout.js';
-import { runnerCtx } from './job.js';
+import { runnerCtx } from './runner.js';
+import { ago, plural, rows, title } from './ui.js';
 
 /**
  * The activity log (R21): what happened in the user's GitHub and Jira, kept without a model.
@@ -413,12 +414,20 @@ export function activityLines(ctx: Ctx, days: number): string[] {
 export function describeActivity(ctx: Ctx, cfg: Config): string[] {
   const s = activityState(ctx);
   const sources = activitySources(cfg);
-  const lines = [
-    `Activity log: ${cfg.activity.enabled ? `every ${cfg.activity.every} min` : 'off'}, ${sources.length ? sources.join(', ') : 'no sources'}; last poll ${s.lastPoll ?? 'never'}, ${Object.keys(s.items).length} item(s) tracked`,
-  ];
-  for (const [src, err] of Object.entries(s.errors)) lines.push(`  ! ${src}: ${err}`);
   if (!sources.length) {
-    lines.push('  Add a source: ask an agent to make a tool for your tracker or code host (skill friday-create-tool), then list it in activity.sources in friday.json.');
+    return [
+      title(ctx, 'Activity', 'no sources'),
+      '  Friday can keep a log of what happens in your trackers and code hosts, without a model.',
+      '  Ask any of your tools to make a tool for one, then add it to `activity.sources` in friday.json.',
+    ];
   }
-  return lines;
+  return [
+    title(ctx, 'Activity', cfg.activity.enabled ? `on, every ${plural(cfg.activity.every, 'minute')}` : 'off'),
+    ...rows(ctx, [
+      ['Looks at', sources.join(', ')],
+      ['Last look', ago(ctx, s.lastPoll)],
+      ['Follows', plural(Object.keys(s.items).length, 'item')],
+    ]),
+    ...Object.entries(s.errors).map(([src, err]) => `  ! ${src}: ${err}`),
+  ];
 }

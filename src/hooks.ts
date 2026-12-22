@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { selfArgv } from './self.js';
-import { appendText, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
+import { appendText, cacheFile, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir } from './memory.js';
 import { detectSource, formatSource, projectInfo, projectNames, type ProjectInfo } from './source.js';
@@ -321,18 +321,11 @@ export interface HookInput {
   [k: string]: unknown;
 }
 
-/** ~/.friday/.cache holds hook state; it ignores itself so it never reaches memory's git history. */
-function cache(ctx: Ctx, ...parts: string[]): string {
-  const root = path.join(ctx.fridayHome, '.cache');
-  if (readText(path.join(root, '.gitignore')) === null) writeText(ctx, path.join(root, '.gitignore'), '*\n');
-  return path.join(root, ...parts);
-}
-
 const safeId = (id: string) => id.replace(/[^\w.-]/g, '_').slice(0, 120);
 
 /** True the first time it's called for this key; later calls (and a concurrent one) get false. */
 function once(ctx: Ctx, key: string): boolean {
-  const dir = cache(ctx, 'hooks');
+  const dir = cacheFile(ctx, 'hooks');
   ensureDir(ctx, dir);
   try {
     fs.closeSync(fs.openSync(path.join(dir, safeId(key)), 'wx'));
@@ -519,7 +512,7 @@ const TRACE_LINES = 200;
  */
 export function traceHook(ctx: Ctx, line: string): void {
   try {
-    const file = cache(ctx, 'hook-runs.log');
+    const file = cacheFile(ctx, 'hook-runs.log');
     const lines = (readText(file) ?? '').split('\n').filter(Boolean);
     lines.push(`${ctx.now().toISOString()} ${line}`);
     writeText(ctx, file, `${lines.slice(-TRACE_LINES).join('\n')}\n`);
@@ -530,7 +523,7 @@ export function traceHook(ctx: Ctx, line: string): void {
 
 export function logHookError(ctx: Ctx, e: unknown): void {
   try {
-    appendText(ctx, cache(ctx, 'hooks.log'), `${ctx.now().toISOString()} ${(e as Error)?.stack ?? String(e)}\n`);
+    appendText(ctx, cacheFile(ctx, 'hooks.log'), `${ctx.now().toISOString()} ${(e as Error)?.stack ?? String(e)}\n`);
   } catch {
     /* nothing left to do */
   }

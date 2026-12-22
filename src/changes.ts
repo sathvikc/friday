@@ -63,8 +63,8 @@ export function hunks(c: FileChange, context = 2): string[] {
   let last = -2;
   d.forEach(([k, t], i) => {
     if (!keep.has(i)) return;
-    if (i !== last + 1 && out.length) out.push('  @@');
-    out.push(`  ${k} ${t}`);
+    if (i !== last + 1 && out.length) out.push('@@');
+    out.push(`${k} ${t}`);
     last = i;
   });
   return out;
@@ -92,11 +92,12 @@ const signed = (c: FileChange) => {
 };
 
 /**
- * One tool's changes, a line per kind: files with their line counts, skills and subagents by name and what
- * happened to each. With `diff`, the changed lines of each file follow.
+ * One tool's changes: a line per kind, files with their line counts, skills and subagents by name and what
+ * happened to each; and the changed lines of each file, for whoever asks to see them.
  */
-export function describeChanges(ctx: Ctx, adapter: AdapterSpec, changes: FileChange[], opts: { diff?: boolean } = {}): string[] {
+export function describeChanges(ctx: Ctx, adapter: AdapterSpec, changes: FileChange[]): { summary: string[]; diff: string[] } {
   const out: string[] = [];
+  const diff: string[] = [];
   const by = new Map<Kind, Array<FileChange & { root?: string }>>();
   for (const c of changes) {
     const { kind, root } = kindOf(ctx, adapter, c.path);
@@ -104,7 +105,7 @@ export function describeChanges(ctx: Ctx, adapter: AdapterSpec, changes: FileCha
     if (path.basename(c.path) === '.friday-managed') continue; // Friday's own marker, not content
     (by.get(kind) ?? by.set(kind, []).get(kind)!).push({ ...c, root });
   }
-  const label = (k: string) => `  ${k.padEnd(13)}`;
+  const label = (k: string) => k.padEnd(15);
   for (const kind of ['instructions', 'hooks', 'sandbox'] as const) {
     for (const c of by.get(kind) ?? []) out.push(`${label(kind)}${pretty(c.path, ctx)} (${signed(c)})`);
   }
@@ -123,14 +124,8 @@ export function describeChanges(ctx: Ctx, adapter: AdapterSpec, changes: FileCha
     });
     out.push(`${label(kind)}${pretty(list[0]!.root!, ctx)}: ${what.join(', ')}`);
   }
-  if (opts.diff) {
-    for (const kind of ['instructions', 'hooks', 'sandbox', 'skills', 'subagents'] as const) {
-      for (const c of by.get(kind) ?? []) {
-        if (c.dir) continue;
-        out.push(`  --- ${pretty(c.path, ctx)}`);
-        out.push(...hunks(c));
-      }
-    }
+  for (const kind of ['instructions', 'hooks', 'sandbox', 'skills', 'subagents'] as const) {
+    for (const c of by.get(kind) ?? []) if (!c.dir) diff.push(`--- ${pretty(c.path, ctx)}`, ...hunks(c));
   }
-  return out;
+  return { summary: out, diff };
 }

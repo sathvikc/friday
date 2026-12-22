@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, FridayError, pretty } from './context.js';
-import { exists, readText, writeText } from './fsx.js';
+import { exists, findBin, readText, writeText } from './fsx.js';
+import { closest } from './help.js';
 
 /**
  * Friday's own install: which build is running, a launcher outside any Node version manager, and
@@ -57,13 +58,23 @@ export function checkoutCommit(root = sourceRoot()): string | undefined {
   }
 }
 
-/** `0.2.0 (feat/x @ 899c9fa)`, with a note when the checkout moved since the build. */
+/** Where a build came from: `main @ 899c9fa`, or only the commit for a release. */
+export function buildOrigin(b = buildInfo()): string {
+  return b.commit ? `${b.branch && b.branch !== 'HEAD' ? `${b.branch} @ ` : ''}${b.commit}${b.dirty ? ', local changes' : ''}` : '';
+}
+
+/** `friday 0.4.0 (main @ 899c9fa)`. */
 export function versionLine(root = sourceRoot()): string {
   const b = buildInfo(root);
-  const at = b.commit ? ` (${b.branch && b.branch !== 'HEAD' ? `${b.branch} @ ` : ''}${b.commit}${b.dirty ? ', local changes' : ''})` : '';
+  const from = buildOrigin(b);
+  return `friday ${b.version}${from ? ` (${from})` : ''}`;
+}
+
+/** The source folder moved on since this build, so what runs isn't what's there: how to fix it. */
+export function staleBuild(ctx: Ctx, root = sourceRoot()): string | undefined {
+  const built = buildInfo(root).commit;
   const now = checkoutCommit(root);
-  const stale = b.commit && now && now !== b.commit ? `. The source is at ${now} but this build is from ${b.commit}: run \`friday update\` or \`npm run build\` in ${root}` : '';
-  return `friday ${b.version}${at}${stale}`;
+  return built && now && !built.startsWith(now) ? `This build is from ${built}, but ${pretty(root, ctx)} is at ${now} now. \`friday update\` builds it.` : undefined;
 }
 
 // ---------- launcher ----------
@@ -96,8 +107,6 @@ export function isOurLauncher(ctx: Ctx): boolean {
 export interface LauncherReport {
   path: string;
   status: 'written' | 'current' | 'foreign';
-  /** The launcher's folder isn't on PATH: the line to add to the shell profile. */
-  pathHint?: string;
 }
 
 /** Write or refresh the launcher. A file there that Friday didn't write is left alone. */
@@ -107,10 +116,7 @@ export function ensureLauncher(ctx: Ctx): LauncherReport {
   if (prev !== null && !prev.includes(LAUNCHER_MARK)) return { path: file, status: 'foreign' };
   const changed = writeText(ctx, file, launcherText(ctx));
   if (changed && !ctx.dryRun && ctx.platform !== 'win32') fs.chmodSync(file, 0o755);
-  const dir = path.dirname(file);
-  const onPath = (ctx.env.PATH ?? ctx.env.Path ?? '').split(path.delimiter).some((d) => path.resolve(d) === dir);
-  const pathHint = onPath ? undefined : ctx.platform === 'win32' ? `setx PATH "%PATH%;${dir}"` : `export PATH="${dir.replace(ctx.home, '$HOME')}:$PATH"`;
-  return { path: file, status: changed ? 'written' : 'current', ...(pathHint ? { pathHint } : {}) };
+  return { path: file, status: changed ? 'written' : 'current' };
 }
 
 /**
@@ -122,12 +128,57 @@ export function selfArgv(ctx: Ctx): string[] {
   return [process.execPath, cliPath()];
 }
 
+// ---------- the PATH ----------
+
+const PATH_START = '# friday:start';
+const PATH_END = '# friday:end';
+
+/** The shell startup file Friday can add its folder to, for the shells whose file and syntax it knows. */
+export function shellProfile(ctx: Ctx): string | undefined {
+  if (ctx.platform === 'win32') return undefined;
+  const shell = path.basename(ctx.env.SHELL ?? '');
+  if (shell === 'zsh') return path.join(ctx.env.ZDOTDIR || ctx.home, '.zshrc');
+  if (shell === 'bash') return path.join(ctx.home, ctx.platform === 'darwin' ? '.bash_profile' : '.bashrc');
+  return undefined;
+}
+
+/** What to run so `friday` works in any terminal, when it doesn't yet. */
+export function pathCommand(ctx: Ctx): string | undefined {
+  if (findBin('friday', ctx)) return undefined;
+  const dir = path.dirname(launcherPath(ctx));
+  // `setx PATH "%PATH%;…"` would write the system's PATH into the user's and cut it at 1,024 characters.
+  if (ctx.platform === 'win32') return `[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';${dir}', 'User')`;
+  if (path.basename(ctx.env.SHELL ?? '') === 'fish') return `fish_add_path ${dir}`;
+  return `export PATH="${dir.replace(ctx.home, '$HOME')}:$PATH"`;
+}
+
+const pathBlock = new RegExp(`\\n?${PATH_START}\\n[\\s\\S]*?${PATH_END}\\n?`);
+
+/** Add the launcher's folder to PATH in the user's shell startup file, between Friday's marks. */
+export function addToPath(ctx: Ctx, file: string): boolean {
+  const text = readText(file) ?? '';
+  const line = pathCommand(ctx);
+  if (!line || pathBlock.test(text)) return false;
+  return writeText(ctx, file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}\n${PATH_START}\n${line}\n${PATH_END}\n`);
+}
+
+/** The startup files that have Friday's PATH lines. */
+export function pathFiles(ctx: Ctx): string[] {
+  return ['.zshrc', '.bashrc', '.bash_profile'].map((f) => path.join(f === '.zshrc' ? ctx.env.ZDOTDIR || ctx.home : ctx.home, f)).filter((f) => pathBlock.test(readText(f) ?? ''));
+}
+
+export function removeFromPath(ctx: Ctx): string[] {
+  const files = pathFiles(ctx);
+  for (const f of files) writeText(ctx, f, readText(f)!.replace(pathBlock, ''));
+  return files;
+}
+
 // ---------- update ----------
 
-export type Exec = (cmd: string, args: string[], cwd: string) => { ok: boolean; output: string };
+export type Exec = (cmd: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv) => { ok: boolean; output: string };
 
-const realExec: Exec = (cmd, args, cwd) => {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' && cmd === 'npm' });
+const realExec: Exec = (cmd, args, cwd, env) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' && cmd === 'npm', env: { ...process.env, ...env } });
   return { ok: r.status === 0, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}`.trim() };
 };
 
@@ -144,89 +195,108 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export interface UpdatePlan {
-  /** `release`: the newest `vX.Y.Z` tag on origin. `branch`: the newest commit of the branch the clone tracks. */
+/** What `friday update` follows: releases, or one branch the user is trying out. */
+export interface Follow {
   channel: 'release' | 'branch';
-  /** The tag or branch it moves to. */
-  target: string;
-  /** False when the build already is the newest release or the branch has nothing new. */
-  newer: boolean;
-  before?: string;
-  after?: string;
-  steps: string[];
-  note?: string;
+  branch?: string;
 }
 
-/**
- * `friday update`, in the clone Friday runs from. By default it follows releases, the way installers of git-hosted
- * CLIs do: fetch tags, and when a `vX.Y.Z` newer than this build exists, check that tag out, install and build.
- * With no releases yet, or with `channel: 'branch'`, it pulls what the branch tracks (else the branch of the same
- * name on origin). `check` only says what it would do. The caller then runs `sync` with the new build.
- */
-export function updateSelf(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec, opts: { channel?: 'release' | 'branch'; check?: boolean } = {}): UpdatePlan {
-  if (!exists(path.join(root, '.git'))) {
-    throw new FridayError(`${pretty(root, ctx)} isn't a git clone, so Friday can't update itself there. Reinstall it the way you installed it.`);
-  }
-  const git = (...args: string[]) => exec('git', args, root);
-  const last = (r: { output: string }) => r.output.trim().split('\n').pop() ?? '';
-  const dirty = git('status', '--porcelain', '--untracked-files=no');
-  if (dirty.ok && dirty.output.trim()) throw new FridayError(`${pretty(root, ctx)} has local changes (${dirty.output.trim().split('\n').length} file(s)), so Friday won't move it. Commit, stash or discard them first.`);
-  const build = buildInfo(root);
-  const before = build.commit;
-  const steps: string[] = [];
-  let channel = opts.channel ?? 'release';
-  let note: string | undefined;
-  let move: string[];
-  let target: string;
-  let newer: boolean;
+export interface UpdateResult {
+  /** What it moved to or would move to: a release (`v0.4.0`) or a branch name. */
+  target: string;
+  /** The target is a release, not a branch. */
+  release: boolean;
+  /** There is something to move to or build. */
+  newer: boolean;
+  /** Commits the build doesn't have yet, when following a branch. */
+  commits?: number;
+}
 
-  if (channel === 'release') {
-    const fetched = git('fetch', '--tags', '--force', 'origin');
-    if (!fetched.ok) throw new FridayError(`\`git fetch --tags origin\` failed in ${pretty(root, ctx)}: ${fetched.output.split('\n').slice(-2).join(' ')}`);
-    steps.push('git fetch --tags origin');
-    const tags = git('tag', '--list', 'v*');
-    const releases = (tags.ok ? tags.output.split('\n') : []).map((t) => t.trim()).filter((t) => parseVersion(t));
-    releases.sort((a, b) => compareVersions(b, a));
-    if (releases.length) {
-      target = releases[0]!;
-      newer = compareVersions(target, build.version) > 0;
-      move = ['checkout', '--detach', target];
-    } else {
-      channel = 'branch';
-      note = 'no releases (vX.Y.Z tags) on origin yet, so it follows the branch';
+/** Shows a step while it runs; the caller decides how. */
+type Step = <T>(label: string, work: () => T, done?: string) => T;
+
+/** Branches on origin, the most recently changed first. */
+export function remoteBranches(root = sourceRoot(), exec: Exec = realExec): string[] {
+  const r = exec('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=3)', 'refs/remotes/origin'], root);
+  return r.ok ? r.output.split('\n').map((l) => l.trim()).filter((l) => l && l !== 'HEAD') : [];
+}
+
+/** Bring what origin has (every branch and release) into the clone, without changing the files. */
+export function fetchOrigin(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec): void {
+  if (!exists(path.join(root, '.git'))) throw new FridayError(`${pretty(root, ctx)} isn't a git clone, so Friday can't update itself there. Install it again the way you did the first time.`);
+  // Named outright: a clone made with --single-branch only knows its own branch.
+  const r = exec('git', ['fetch', '--quiet', '--tags', '--force', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], root);
+  if (!r.ok) throw new FridayError(`Couldn't reach Friday's repository: ${lastLines(r, 2)}`);
+}
+
+const lastLines = (r: { output: string }, n: number) => r.output.trim().split('\n').slice(-n).join(' ');
+
+/**
+ * `friday update`, in the clone Friday runs from. It follows releases (the newest `vX.Y.Z` tag; `main` while
+ * there is none) or the branch the user picked. `switching` moves there even when it is older, because the user
+ * asked for it by name; without it, an update only ever goes forward. If a step fails the clone goes back to
+ * where it was, and the build in use is only replaced by one that compiled.
+ */
+export function updateSelf(ctx: Ctx, follow: Follow, opts: { switching?: boolean; check?: boolean; step?: Step; root?: string; exec?: Exec } = {}): UpdateResult {
+  const { root = sourceRoot(), exec = realExec, step = (_label, work) => work() } = opts;
+  const git = (...args: string[]) => exec('git', args, root);
+  const one = (...args: string[]) => {
+    const r = git(...args);
+    return r.ok ? r.output.trim().split('\n')[0]!.trim() : '';
+  };
+  step('Looking for updates', () => fetchOrigin(ctx, root, exec), 'Looked for updates');
+
+  const releases = one('tag', '--list', 'v*') ? git('tag', '--list', 'v*').output.split('\n').map((t) => t.trim()).filter((t) => parseVersion(t)) : [];
+  releases.sort((a, b) => compareVersions(b, a));
+  const release = follow.channel === 'release' && releases.length > 0;
+  let target: string;
+  if (release) target = releases[0]!;
+  else if (follow.channel === 'branch') target = follow.branch ?? (one('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}').replace(/^origin\//, '') || 'main');
+  else target = one('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, '') || 'main';
+  const ref = release ? `refs/tags/${target}` : `refs/remotes/origin/${target}`;
+
+  const wanted = one('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  if (!wanted) {
+    const near = closest(target, remoteBranches(root, exec));
+    throw new FridayError(`There's no branch "${target}" in Friday's repository.${near ? ` Did you mean \`${near}\`?` : ''} \`friday update --branch\` lists them.`);
+  }
+  const head = one('rev-parse', 'HEAD');
+  const build = buildInfo(root);
+  const commits = Number(one('rev-list', '--count', `HEAD..${ref}`) || 0);
+  const move = opts.switching ? head !== wanted : release ? compareVersions(target, build.version) > 0 : commits > 0;
+  // Someone pulled without building: nothing to move, but the build in use is behind the files.
+  const unbuilt = !!build.commit && !head.startsWith(build.commit);
+  const result: UpdateResult = { target, release, newer: move || unbuilt, ...(release ? {} : { commits }) };
+  if (opts.check || ctx.dryRun || !result.newer) return result;
+
+  const dirty = git('status', '--porcelain', '--untracked-files=no').output.trim();
+  if (dirty) {
+    throw new FridayError(`${pretty(root, ctx)} has changes of its own in ${dirty.split('\n').length} file(s), so Friday won't move it. Commit or discard them, then try again:\n  git -C ${pretty(root, ctx)} status`);
+  }
+  const local = one('symbolic-ref', '--short', '-q', 'HEAD');
+  // A branch that already follows the target moves along with it; anything else is left alone and the files are
+  // checked out beside it, so a branch of the user's own never changes.
+  const along = !!local && one('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}') === `origin/${target}` && git('merge-base', '--is-ancestor', 'HEAD', ref).ok;
+  const run = (label: string, done: string, cmd: string, args: string[], env?: NodeJS.ProcessEnv) =>
+    step(
+      label,
+      () => {
+        const r = exec(cmd, args, root, env);
+        if (!r.ok) throw new FridayError(`\`${cmd} ${args.join(' ')}\` failed: ${lastLines(r, 3)}`);
+      },
+      done,
+    );
+  try {
+    if (move) {
+      const where = release ? target.slice(1) : target;
+      run(`Getting ${where}`, `Got ${where}`, 'git', along ? ['merge', '--quiet', '--ff-only', ref] : ['checkout', '--quiet', '--detach', ref]);
     }
+    // `npm ci` installs exactly what package-lock.json says and never rewrites it, so the clone stays clean.
+    run('Installing packages', 'Installed packages', 'npm', ['ci', '--no-audit', '--no-fund']);
+    run('Building', 'Built', 'npm', ['run', 'build'], { FRIDAY_REF: release ? '' : target });
+  } catch (e) {
+    if (move) along ? git('reset', '--quiet', '--keep', head) : git('checkout', '--quiet', ...(local ? [local] : ['--detach', head]));
+    throw new FridayError(`${(e as Error).message}\nNothing changed: Friday still runs ${build.version}.`);
   }
-  if (channel === 'branch') {
-    const local = last(git('rev-parse', '--abbrev-ref', 'HEAD'));
-    if (!local || local === 'HEAD') throw new FridayError(`${pretty(root, ctx)} is on a release, not a branch. \`friday update\` follows releases; check out a branch to follow it instead.`);
-    // What the branch tracks (a local `main` can track another branch), else the branch of the same name on origin.
-    const up = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}');
-    const tracked = up.ok ? last(up) : '';
-    const slash = tracked.indexOf('/');
-    const [remote, branch] = slash > 0 ? [tracked.slice(0, slash), tracked.slice(slash + 1)] : ['origin', local];
-    target = `${remote}/${branch}`;
-    const fetched = git('fetch', remote, branch);
-    if (!fetched.ok) throw new FridayError(`\`git fetch ${remote} ${branch}\` failed in ${pretty(root, ctx)}: ${fetched.output.split('\n').slice(-2).join(' ')}`);
-    steps.push(`git fetch ${remote} ${branch}`);
-    const behind = git('rev-list', '--count', 'HEAD..FETCH_HEAD');
-    newer = !behind.ok || Number(last(behind)) > 0;
-    move = ['merge', '--ff-only', 'FETCH_HEAD'];
-  }
-  if (opts.check || !newer!) return { channel, target: target!, newer: newer!, before, after: before, steps, note };
-  // `npm ci` installs exactly what package-lock.json says and never rewrites it, so the clone stays clean.
-  for (const [cmd, args] of [
-    ['git', move!],
-    ['npm', ['ci', '--no-audit', '--no-fund']],
-    ['npm', ['run', 'build']],
-  ] as Array<[string, string[]]>) {
-    const line = `${cmd} ${args.join(' ')}`;
-    if (ctx.dryRun) {
-      steps.push(`[dry-run] ${line}`);
-      continue;
-    }
-    const r = exec(cmd, args, root);
-    if (!r.ok) throw new FridayError(`\`${line}\` failed in ${pretty(root, ctx)}: ${r.output.split('\n').slice(-3).join(' ')}`);
-    steps.push(line);
-  }
-  return { channel, target: target!, newer: true, before, after: ctx.dryRun ? before : buildInfo(root).commit, steps, note };
+  return result;
 }

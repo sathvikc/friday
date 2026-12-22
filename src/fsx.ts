@@ -143,3 +143,20 @@ export function movePath(ctx: Ctx, from: string, to: string): void {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.renameSync(from, to);
 }
+
+/** A JSON file's value, or `fallback` when it is missing or can't be read. */
+export function readJson<T>(file: string, fallback: T): T {
+  try {
+    return JSON.parse(readText(file) ?? '') as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** A path in ~/.friday/.cache: Friday's own state, which ignores itself in git so it never reaches memory's history. */
+export function cacheFile(ctx: Ctx, ...parts: string[]): string {
+  const root = path.join(ctx.fridayHome, '.cache');
+  // Only in a home that is there: looking something up before setup leaves no folder behind.
+  if (exists(ctx.fridayHome) && !exists(path.join(root, '.gitignore'))) writeText(ctx, path.join(root, '.gitignore'), '*\n');
+  return path.join(root, ...parts);
+}

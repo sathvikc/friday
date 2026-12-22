@@ -7,6 +7,7 @@ import { gitCommit, gitInit } from './git.js';
 import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';
 import { LAYOUT_VERSION } from './layout.js';
+import { recordSkills } from './upgrade.js';
 
 export interface InitResult {
   created: string[];
@@ -49,6 +50,7 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
   if (!exists(configPath(ctx))) {
     saveConfig(ctx, DEFAULT_CONFIG);
     created.push('friday.json');
+    if (!ctx.dryRun) recordSkills(ctx);
   }
 
   const git = DEFAULT_CONFIG.git && gitInit(ctx);

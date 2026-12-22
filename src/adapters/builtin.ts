@@ -109,6 +109,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     // Devin on a work Mac, 2026-12-21: `-p` with no prompt no longer reads stdin; it prints usage naming
     // `devin -p --prompt-file prompt.txt`, so the prompt goes in a file.
     headless: { argv: ['devin', '-p', '--prompt-file', '{promptFile}', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'], model: ['--model', '{model}'] },
+    // docs.devin.ai/cli/reference/commands: `devin models list` (needs a login, so Friday doesn't run it); /model in a session.
+    models: { find: 'Run `devin models list` in another terminal, or type /model in a Devin session. A family name like `swe` or `sonnet` means its newest model.' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -202,6 +204,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     models: {
       discover: { argv: ['copilot', 'help', 'config'], format: 'copilot-config-help' },
+      find: 'Run `copilot help config` in another terminal and look under `model`, or type /model in a Copilot CLI session.',
       known: [
         {
           id: 'fusion',
@@ -273,7 +276,10 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       recommended: { model: 'gpt-6-luna', effort: 'low' },
     },
     // codex 0.174: `codex debug models` prints the catalog (context, effort levels) as JSON, no login needed.
-    models: { discover: { argv: ['codex', 'debug', 'models'], format: 'codex-catalog' } },
+    models: {
+      discover: { argv: ['codex', 'debug', 'models'], format: 'codex-catalog' },
+      find: 'Run `codex debug models` in another terminal, or type /model in a Codex session.',
+    },
     // Local memories (off by default in Codex) live in memories/ or, in newer homes, memories_v2/.
     import: {
       files: [
@@ -343,6 +349,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     },
     // Claude Code has no command that lists models; these are the aliases it takes, at API list prices.
     models: {
+      find: 'Type /model in a Claude Code session. `haiku`, `sonnet` and `opus` always mean the newest of each.',
       known: [
         { id: 'haiku', name: 'Claude Haiku 5.5', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'medium', price: { input: 0.1, output: 0.5 }, note: 'prompts up to 100K tokens; $0.50 / $2.50 beyond' },
         { id: 'sonnet', name: 'Claude Sonnet 5.5', context: 1_000_000, efforts: CLAUDE_EFFORTS, defaultEffort: 'high', price: { input: 2, output: 10 } },

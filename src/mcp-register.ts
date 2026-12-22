@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Ctx } from './context.js';
 import { type Config, saveConfig } from './config.js';
 import { findBin } from './fsx.js';
@@ -112,22 +111,18 @@ export function unregisterMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpR
     .flatMap((k) => unregisterOne(ctx, cfg, adapter, k.split('/')[1] ?? MCP_NAME) ?? []);
 }
 
-export function describeMcp(reports: McpReport[]): string[] {
+/** What changed, a line per server. */
+export function mcpChanges(reports: McpReport[]): string[] {
+  const did = { registered: 'added', removed: 'removed', 'dry-run': 'would run' } as const;
+  return reports.flatMap((r) => (r.status === 'registered' || r.status === 'removed' ? [`${r.name} ${did[r.status]}`] : r.status === 'dry-run' ? [`would run: ${r.manual}`] : []));
+}
+
+/** Servers Friday couldn't add, with the command that does. A sync leaves out the ones already said at install. */
+export function mcpWarnings(reports: McpReport[], opts: { sync?: boolean } = {}): string[] {
   return reports.flatMap((r) => {
-    const what = r.name === MCP_NAME ? '"friday" (tools: recall, remember, teach, save_conversation, run_tool, want_tool)' : `"${r.name}"`;
-    switch (r.status) {
-      case 'registered':
-        return [`  mcp        registered ${what}`];
-      case 'removed':
-        return [`  mcp        removed "${r.name}"`];
-      case 'current':
-        return [];
-      case 'dry-run':
-        return [`  [dry-run] ${r.manual}`];
-      case 'no-cli':
-        return [`  mcp        skipped "${r.name}": its CLI isn't on PATH. Run later: ${r.manual}`];
-      case 'failed':
-        return [`  ! mcp      "${r.name}": ${r.detail || 'failed'}. Run by hand: ${r.manual}`];
-    }
+    const what = r.name === MCP_NAME ? "Friday's MCP server" : `MCP server ${r.name}`;
+    if (r.status === 'no-cli') return opts.sync ? [] : [`${what} wasn't added, because the \`${r.manual!.split(' ')[0]}\` command isn't on this computer. Your AI uses Friday from the terminal instead.`];
+    if (r.status === 'failed') return [`${what} wasn't added: ${r.detail || 'the tool refused it'}. To try by hand: ${r.manual}`];
+    return [];
   });
 }

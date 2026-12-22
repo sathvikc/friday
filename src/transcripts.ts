@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
+import { chatsSince } from './config.js';
 import { listDir } from './fsx.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
@@ -486,11 +487,13 @@ export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   return out;
 }
 
-/** Every tool's transcripts, newest first; subagent threads are left out before the cap applies. */
+/** Every tool's transcripts the user lets Friday read (`chats.since`), newest first; subagent threads are left out before the cap applies. */
 export function transcriptSources(ctx: Ctx, max = Infinity, tool?: string): TranscriptSource[] {
+  const since = chatsSince(ctx)?.getTime() ?? 0;
   return loadAdapters(ctx)
     .filter((a) => !tool || a.id === tool)
     .flatMap((a) => adapterSources(ctx, a))
+    .filter((s) => s.mtime.getTime() >= since)
     .sort((x, y) => y.mtime.getTime() - x.mtime.getTime())
     .slice(0, max);
 }

@@ -1,8 +1,13 @@
 import type { ModelInfo } from './adapters/types.js';
 import path from 'node:path';
-import { type Ctx, FridayError } from './context.js';
-import { readText, writeText } from './fsx.js';
+import { type Ctx, FridayError, pretty } from './context.js';
+import { cacheFile, readText, writeText } from './fsx.js';
 import { protectHome } from './home.js';
+
+/**
+ * friday.json holds every setting. The user edits it by hand or with `friday config`; both do the same thing,
+ * and `friday sync` applies what the tools and the scheduler need to know. SETTINGS below says what each one is.
+ */
 
 /** One activity source: a saved tool with its arguments, or a plain command. */
 export interface ActivitySource {
@@ -13,7 +18,8 @@ export interface ActivitySource {
 }
 
 export interface Config {
-  version: 1;
+  /** 2: background work runs only on tools the user picked (`upgradeConfig`). */
+  version: 1 | 2;
   /** Adapters Friday is installed into, in priority order. */
   harnesses: string[];
   /** Command agents run to reach Friday. Auto-detected when unset. */
@@ -47,16 +53,23 @@ export interface Config {
   facts: { confirmAfter: number; repeatSessions: number; failSessions: number };
   /** Tools (ids) whose instruction file holds only the core; the others also get the longer guidance. */
   lean: { harnesses: string[] };
-  /** The background job that distills finished sessions into memory (see job.ts). */
+  /**
+   * Which sessions Friday reads and keeps: "all", or only those used since a date (2026-12-22), for someone who
+   * doesn't want older chats in their memory.
+   */
+  chats: { since: string };
+  /** The background job that distills finished sessions into memory (see job.ts). Off until the user turns it on. */
   job: {
     enabled: boolean;
     /**
      * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
      * "tier": "balance" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
-     * the tool's own default; `friday models` lists what each tool takes. Empty: every installed tool
-     * that can run headless, with its recommended setting.
+     * the tool's own default; `friday models` lists what each tool takes. Empty: no model is called, because
+     * whose quota it spends is the user's choice.
      */
     runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
+    /** How several runners share the work: the first does it and the next steps in when it fails, or they take turns. */
+    order: 'in-order' | 'take-turns';
     /** Minutes between runs. */
     every: number;
     /** How far back the first runs reach, in days before `liveFrom`, or "all" for every transcript on disk. */
@@ -119,8 +132,11 @@ export interface Config {
     pinned: string[];
     runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
   };
-  /** What `friday update` follows: `release` (default) the newest vX.Y.Z tag, `branch` the branch the clone tracks. */
-  update?: { channel: 'release' | 'branch' };
+  /**
+   * What `friday update` follows: releases (the newest vX.Y.Z tag, or `main` while there is none), or a branch the
+   * user is trying out. `check`: say when there is something newer, looking at most once a day.
+   */
+  update: { channel: 'release' | 'branch'; branch?: string; check: boolean };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
@@ -133,7 +149,7 @@ export interface Config {
 }
 
 export const DEFAULT_CONFIG: Config = {
-  version: 1,
+  version: 2,
   harnesses: [],
   caps: { soul: 3000, user: 2000, rules: 2500, memory: 3000 },
   recent: { days: 3, maxChars: 1500 },
@@ -145,9 +161,11 @@ export const DEFAULT_CONFIG: Config = {
   context: { maxChars: 1500 },
   facts: { confirmAfter: 3, repeatSessions: 3, failSessions: 2 },
   lean: { harnesses: ['claude', 'codex'] },
+  chats: { since: 'all' },
   job: {
-    enabled: true,
+    enabled: false,
     runners: [],
+    order: 'in-order',
     every: 15,
     backfillDays: 90,
     callsPerRun: 3,
@@ -159,59 +177,193 @@ export const DEFAULT_CONFIG: Config = {
   },
   activity: { enabled: true, every: 60, days: 14, github: false, sources: [] },
   curator: { enabled: true, everyDays: 7, idleHours: 2, staleDays: 60, archiveDays: 120, merge: true, pinned: [], runners: [] },
+  update: { channel: 'release', check: true },
 };
 
 export function configPath(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'friday.json');
 }
 
-export function loadConfig(ctx: Ctx): Config {
-  const raw = readText(configPath(ctx));
-  if (raw === null) throw new FridayError(`No Friday home at ${ctx.fridayHome}. Run \`friday init\` first.`);
-  protectHome(ctx); // homes created before this existed get closed on their next use
-  let parsed: Partial<Config>;
-  try {
-    parsed = JSON.parse(raw) as Partial<Config>;
-  } catch (e) {
-    throw new FridayError(`Could not parse ${configPath(ctx)}: ${(e as Error).message}`);
-  }
-  return {
-    ...DEFAULT_CONFIG,
-    ...parsed,
-    caps: { ...DEFAULT_CONFIG.caps, ...(parsed.caps ?? {}) },
-    recent: { ...DEFAULT_CONFIG.recent, ...(parsed.recent ?? {}) },
-    backups: { ...DEFAULT_CONFIG.backups, ...(parsed.backups ?? {}) },
-    context: { ...DEFAULT_CONFIG.context, ...(parsed.context ?? {}) },
-    facts: { ...DEFAULT_CONFIG.facts, ...(parsed.facts ?? {}) },
-    lean: { ...DEFAULT_CONFIG.lean, ...(parsed.lean ?? {}) },
-    job: migrateJob({ ...DEFAULT_CONFIG.job, ...(parsed.job ?? {}) }),
-    activity: { ...DEFAULT_CONFIG.activity, ...(parsed.activity ?? {}) },
-    curator: { ...DEFAULT_CONFIG.curator, ...(parsed.curator ?? {}) },
-    harnesses: parsed.harnesses ?? [],
-  };
+// ---------- what each setting is ----------
+
+type Kind = 'on/off' | 'number' | 'text' | 'list' | 'other';
+
+export interface Setting {
+  key: string;
+  kind: Kind;
+  about: string;
+  /** The values it takes, when only some make sense. */
+  choices?: string[];
+  /** The command that edits it, for settings that aren't one value. */
+  command?: string;
 }
 
-/** Whether `scrub` is on, for code that runs without a loaded config; false when there is none. */
-export function scrubEnabled(ctx: Ctx): boolean {
+/** Every setting a person would change, as `friday config` lists them. */
+export const SETTINGS: Setting[] = [
+  { key: 'harnesses', kind: 'list', about: 'Tools Friday is in', command: 'friday install' },
+  { key: 'git', kind: 'on/off', about: 'Keep the history of your memory, so `friday undo` works' },
+  { key: 'hooks', kind: 'on/off', about: 'Give each session notes about its project, and capture it at the end' },
+  { key: 'capture', kind: 'text', choices: ['full', 'pointer', 'off'], about: 'What to keep of a session: its messages, one line pointing at it, or nothing' },
+  { key: 'chats.since', kind: 'text', about: 'Chats Friday may read: "all", or only those used since a date like 2026-12-22' },
+  { key: 'scrub', kind: 'on/off', about: 'Replace keys, tokens and passwords in copied chats' },
+  { key: 'servers', kind: 'other', about: 'MCP servers every tool gets', command: 'friday server' },
+  { key: 'job.enabled', kind: 'on/off', about: 'Learn from finished chats in the background' },
+  { key: 'job.runners', kind: 'other', about: 'Tools and models that do background work', command: 'friday job use' },
+  { key: 'job.order', kind: 'text', choices: ['in-order', 'take-turns'], about: 'How several share it: the next only when the first fails, or taking turns' },
+  { key: 'job.every', kind: 'number', about: 'Minutes between background runs' },
+  { key: 'job.callsPerDay', kind: 'number', about: 'Most model calls a day' },
+  { key: 'job.callsPerRun', kind: 'number', about: 'Most model calls a run' },
+  { key: 'job.backfillDays', kind: 'other', about: 'Days of older chats to learn from, or "all"', command: 'friday job on --backfill <days|all>' },
+  { key: 'curator.enabled', kind: 'on/off', about: 'Set aside skills, tools and topics nobody uses, once a week' },
+  { key: 'curator.staleDays', kind: 'number', about: 'Days unused before one is called stale' },
+  { key: 'curator.archiveDays', kind: 'number', about: 'Days unused before one is set aside' },
+  { key: 'activity.enabled', kind: 'on/off', about: 'Log what happens in your trackers and code hosts' },
+  { key: 'activity.every', kind: 'number', about: 'Minutes between looks at them' },
+  { key: 'activity.sources', kind: 'other', about: 'The saved tools or commands that report it', command: 'friday config edit' },
+  { key: 'facts.confirmAfter', kind: 'number', about: 'Chats that must show a project fact before it is used' },
+  { key: 'recent.days', kind: 'number', about: 'Days of notes every session starts with' },
+  { key: 'context.maxChars', kind: 'number', about: 'Characters of project notes a session starts with' },
+  { key: 'caps.soul', kind: 'number', about: 'Most characters in SOUL.md' },
+  { key: 'caps.user', kind: 'number', about: 'Most characters in USER.md' },
+  { key: 'caps.rules', kind: 'number', about: 'Most characters in RULES.md' },
+  { key: 'caps.memory', kind: 'number', about: 'Most characters in MEMORY.md' },
+  { key: 'lean.harnesses', kind: 'list', about: 'Tools that get the short instructions' },
+  { key: 'backups.keep', kind: 'number', about: "Backups to keep of your tools' files" },
+  { key: 'update.check', kind: 'on/off', about: 'Say when a new version is out, looking once a day' },
+  { key: 'update.channel', kind: 'text', choices: ['release', 'branch'], about: 'What `friday update` follows', command: 'friday update --branch <name>' },
+];
+
+type Tree = Record<string, unknown>;
+const isTree = (v: unknown): v is Tree => !!v && typeof v === 'object' && !Array.isArray(v);
+
+export function getSetting(cfg: object, key: string): unknown {
+  return key.split('.').reduce<unknown>((o, k) => (isTree(o) ? o[k] : undefined), cfg);
+}
+
+function setIn(cfg: Tree, key: string, value: unknown): void {
+  const parts = key.split('.');
+  const last = parts.pop()!;
+  let at = cfg;
+  for (const p of parts) at = (isTree(at[p]) ? at[p] : (at[p] = {})) as Tree;
+  at[last] = value;
+}
+
+/** What's wrong with a value for a setting, in words, or nothing. */
+function problemWith(s: Setting, v: unknown): string | undefined {
+  if (s.choices && !s.choices.includes(v as string)) return `takes ${s.choices.map((c) => `"${c}"`).join(', ')}`;
+  if (s.kind === 'on/off' && typeof v !== 'boolean') return 'takes true or false';
+  if (s.kind === 'number' && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) return 'takes a number';
+  if (s.kind === 'text' && typeof v !== 'string') return 'takes text';
+  if (s.kind === 'list' && !(Array.isArray(v) && v.every((x) => typeof x === 'string'))) return 'takes a list, like ["copilot"]';
+  if (s.key === 'chats.since' && v !== 'all' && Number.isNaN(Date.parse(String(v)))) return 'takes "all" or a date like 2026-12-22';
+  if (s.key === 'job.runners' && !(Array.isArray(v) && v.every((r) => isTree(r) && typeof r.tool === 'string'))) return 'takes a list, like [{ "tool": "copilot" }]';
+  if (s.key === 'job.backfillDays' && v !== 'all' && !(typeof v === 'number' && v >= 0)) return 'takes a number of days or "all"';
+  return undefined;
+}
+
+/** Turn what was typed after `friday config <key>` into the setting's value. */
+export function parseSetting(key: string, raw: string): unknown {
+  const s = SETTINGS.find((x) => x.key === key);
+  if (!s) throw new FridayError(`No setting "${key}". \`friday config\` lists them.`);
+  let v: unknown = raw;
+  if (s.kind === 'on/off') v = /^(true|on|yes)$/i.test(raw) ? true : /^(false|off|no)$/i.test(raw) ? false : raw;
+  else if (s.kind === 'number') v = raw.trim() === '' ? raw : Number(raw);
+  else if (s.kind === 'list') v = raw.split(/[\s,]+/).filter(Boolean);
+  else if (s.kind === 'other') {
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      /* a plain word, like all */
+    }
+  }
+  const problem = problemWith(s, v);
+  if (problem) throw new FridayError(`${key} ${problem.replace('true or false', 'on or off')}, not "${raw}".${s.command ? ` \`${s.command}\` sets it for you.` : ''}`);
+  return v;
+}
+
+export function setSetting(cfg: Config, key: string, value: unknown): void {
+  setIn(cfg as unknown as Tree, key, value);
+}
+
+// ---------- reading and writing the file ----------
+
+function parseFile(ctx: Ctx): Tree | null {
+  const raw = readText(configPath(ctx));
+  if (raw === null) return null;
   try {
-    return loadConfig(ctx).scrub === true;
-  } catch {
-    return false;
+    const v: unknown = JSON.parse(raw);
+    if (!isTree(v)) throw new Error('it should start with {');
+    return v;
+  } catch (e) {
+    throw new FridayError(`${pretty(configPath(ctx), ctx)} isn't valid JSON: ${(e as Error).message}\nFix it with \`friday config edit\`; the usual cause is a missing or extra comma.`);
   }
 }
+
+/** Values the user typed that a setting can't take. Friday uses the default for those and says so, rather than stop. */
+export function configProblems(ctx: Ctx): string[] {
+  const parsed = parseFile(ctx);
+  if (!parsed) return [];
+  return SETTINGS.flatMap((s) => {
+    const v = getSetting(parsed, s.key);
+    const problem = v === undefined ? undefined : problemWith(s, v);
+    return problem ? [`${s.key} ${problem}, not ${JSON.stringify(v)}, so the default is used: ${JSON.stringify(getSetting(DEFAULT_CONFIG, s.key))}`] : [];
+  });
+}
+
+export function loadConfig(ctx: Ctx): Config {
+  const parsed = parseFile(ctx);
+  if (!parsed) throw new FridayError('Friday isn\'t set up yet. Run `friday install` to start.');
+  protectHome(ctx); // homes created before this existed get closed on their next use
+  for (const s of SETTINGS) {
+    const v = getSetting(parsed, s.key);
+    if (v !== undefined && problemWith(s, v)) setIn(parsed, s.key, structuredClone(getSetting(DEFAULT_CONFIG, s.key)));
+  }
+  // Each section on its own, so a file with one key in it keeps the rest of that section's defaults.
+  const cfg: Tree = { ...structuredClone(DEFAULT_CONFIG), ...parsed };
+  for (const [k, v] of Object.entries(DEFAULT_CONFIG)) if (isTree(v)) cfg[k] = { ...structuredClone(v), ...(isTree(parsed[k]) ? parsed[k] : {}) };
+  return cfg as unknown as Config;
+}
+
+/** The config when there is one that can be read, for code that must not stop without it. */
+export function tryConfig(ctx: Ctx): Config | undefined {
+  try {
+    return loadConfig(ctx);
+  } catch {
+    return undefined;
+  }
+}
+
+const seenFile = (ctx: Ctx) => cacheFile(ctx, 'friday.json');
 
 export function saveConfig(ctx: Ctx, cfg: Config): void {
-  writeText(ctx, configPath(ctx), JSON.stringify(cfg, null, 2) + '\n');
+  const edited = editedByHand(ctx);
+  writeText(ctx, configPath(ctx), `${JSON.stringify(cfg, null, 2)}\n`);
+  // Unless there's a hand edit still to apply, this is the file as Friday last saw it.
+  if (!edited) markApplied(ctx);
 }
 
-/** Earlier configs named one `tool` and a `since` cutoff; keep their meaning. */
-function migrateJob(job: Config['job'] & { tool?: string; since?: string; perRun?: number }): Config['job'] {
-  const { tool, since, perRun, ...rest } = job;
-  if (tool && !rest.runners.length) rest.runners = [{ tool }];
-  if (since && !rest.liveFrom) {
-    rest.liveFrom = since;
-    rest.backfillDays = 0;
+/** The user changed friday.json since Friday last wrote or applied it. */
+export function editedByHand(ctx: Ctx): boolean {
+  const seen = readText(path.join(ctx.fridayHome, '.cache', 'friday.json'));
+  return seen !== null && seen !== readText(configPath(ctx));
+}
+
+/** Remember friday.json as it is now: everything in it has reached the tools and the scheduler. */
+export function markApplied(ctx: Ctx): void {
+  if (!ctx.dryRun) writeText(ctx, seenFile(ctx), readText(configPath(ctx)) ?? '');
+}
+
+/** What was in force when friday.json was last applied, to undo what the user took out of it. */
+export function appliedConfig(ctx: Ctx): Partial<Config> {
+  try {
+    return JSON.parse(readText(path.join(ctx.fridayHome, '.cache', 'friday.json')) ?? '{}') as Partial<Config>;
+  } catch {
+    return {};
   }
-  void perRun;
-  return rest;
+}
+
+/** The day Friday may read chats from, or undefined for all of them. */
+export function chatsSince(ctx: Ctx): Date | undefined {
+  const since = tryConfig(ctx)?.chats.since ?? 'all';
+  return since === 'all' ? undefined : new Date(/^\d{4}-\d{2}-\d{2}$/.test(since) ? `${since}T00:00:00` : since);
 }

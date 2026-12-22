@@ -168,7 +168,7 @@ export async function handleMessage(msg: Json, ctx: Ctx, runCli: RunCli, version
       let isError = false;
       try {
         const argv = tool.argv((params.arguments ?? {}) as Json);
-        const code = await runCli(argv, { ...ctx, out: (l) => lines.push(l), interactive: false });
+        const code = await runCli(argv, { ...ctx, out: (l) => lines.push(l), look: { color: false }, write: undefined, interactive: false });
         isError = code !== 0 && tool.name !== 'recall'; // recall exits 1 for "nothing found", which isn't an error
       } catch (e) {
         isError = true;

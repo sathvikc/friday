@@ -9,13 +9,13 @@ import { getAdapter, loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-sandbox.js';
 import { scheduleFiles } from './schedule.js';
-import { isOurLauncher, launcherPath } from './self.js';
+import { isOurLauncher, launcherPath, pathFiles } from './self.js';
 import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './hooks.js';
+import { type McpReport, mcpWarnings } from './mcp-register.js';
+import { plural } from './ui.js';
 import { type SubagentReport, installSubagents, installedSubagents, removeSubagents } from './subagents.js';
 
 export const MANAGED_MARKER = '.friday-managed';
-
-const HOOK_LABELS = { start: 'project notes at session start', prompt: 'topics a prompt names', end: 'capture at session end', compact: 'capture before compaction' } as const;
 
 export interface InstallReport {
   id: string;
@@ -174,7 +174,7 @@ export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean 
       adapter = getAdapter(ctx, id);
     } catch (e) {
       if (e instanceof FridayError) {
-        ctx.out(`  ! skipped "${id}": adapter not found (removed from ~/.friday/adapters?)`);
+        ctx.out(`  ! ${id} was skipped: Friday doesn't know this tool. Its file in ~/.friday/adapters may be gone.`);
         continue;
       }
       throw e;
@@ -197,21 +197,27 @@ export function pendingSync(ctx: Ctx): string[] {
   return (readText(path.join(ctx.fridayHome, PENDING_SYNC)) ?? '').split('\n').filter(Boolean);
 }
 
-export function describeReport(ctx: Ctx, r: InstallReport): string[] {
-  const lines = [`  ${r.changed ? 'wrote' : 'up to date'}  ${pretty(r.target, ctx)}`];
-  if (r.skillsDir) lines.push(`  skills     ${pretty(r.skillsDir, ctx)}: ${r.skills.join(', ') || '(none)'}`);
-  for (const s of r.skippedSkills) lines.push(`  ! skipped skill "${s}": a skill with that name already exists and isn't Friday's`);
-  if (r.sandbox?.status === 'added') lines.push(`  sandbox    ${pretty(r.sandbox.file, ctx)}: ${pretty(ctx.fridayHome, ctx)} is now writable from the sandbox`);
-  if (r.hooks?.status === 'written') lines.push(`  hooks      ${pretty(r.hooks.file, ctx)}: ${[...r.hooks.events.map((e) => HOOK_LABELS[e]), ...r.hooks.user.map((n) => `your hook ${n}`)].join(', ')}`);
-  if (r.agents?.written.length) lines.push(`  subagents  ${pretty(r.agents.dir, ctx)}: ${r.agents.written.join(', ')}`);
-  for (const a of r.agents?.skipped ?? []) lines.push(`  ! skipped subagent "${a}": an agent with that name already exists and isn't Friday's`);
-  if (r.hooks?.status === 'unreadable') lines.push(`  ! hooks: ${pretty(r.hooks.file, ctx)} isn't valid JSON, so Friday left it alone. Fix it, then run \`friday sync\`.`);
-  if (r.hooks?.notice) lines.push(`  ! hooks: ${r.hooks.notice}`);
-  if (r.sandbox?.snippet) {
-    lines.push(`  ! sandbox: Friday didn't edit ${pretty(r.sandbox.file, ctx)}. To let this tool save memory, add:`);
-    for (const l of r.sandbox.snippet.split('\n')) lines.push(`      ${l}`);
-  }
-  return lines;
+/** One tool's install in a few words, and what needs a look. */
+export function describeInstall(ctx: Ctx, r: InstallReport, mcp: McpReport[]): { did: string; warnings: string[] } {
+  const did = ['instructions'];
+  if (r.skills.length) did.push(plural(r.skills.length, 'skill'));
+  if (r.hooks?.events.length || r.hooks?.user.length) did.push('hooks');
+  if (r.agents?.written.length) did.push(plural(r.agents.written.length, 'subagent'));
+  const servers = mcp.filter((m) => m.status === 'registered' || m.status === 'current').length;
+  if (servers) did.push(plural(servers, 'MCP server'));
+  return { did: did.join(', '), warnings: [...installWarnings(ctx, r), ...mcpWarnings(mcp)] };
+}
+
+/** What Friday left alone, and what the user has to do themselves. */
+export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
+  const out = [
+    ...r.skippedSkills.map((s) => `Skill ${s} was left alone: you have one with that name that isn't Friday's.`),
+    ...(r.agents?.skipped ?? []).map((a) => `Subagent ${a} was left alone: you have one with that name that isn't Friday's.`),
+  ];
+  if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${pretty(r.hooks.file, ctx)} isn't valid JSON. Fix it, then run \`friday sync\`.`);
+  if (r.hooks?.notice) out.push(r.hooks.notice);
+  if (r.sandbox?.snippet) out.push(`To let this tool save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
+  return out;
 }
 
 export interface FootprintEntry {
@@ -226,7 +232,6 @@ export interface FootprintEntry {
  * leftovers from a tool that's no longer in friday.json still show up.
  */
 export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
-  const seen = new Set<string>();
   const out: FootprintEntry[] = [];
   const add = (e: FootprintEntry) => {
     const same = out.find((x) => x.path === e.path);
@@ -234,7 +239,6 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
       if (!same.kind.split(' + ').includes(e.kind)) same.kind += ` + ${e.kind}`;
       return;
     }
-    seen.add(e.path);
     out.push(e);
   };
   for (const a of loadAdapters(ctx)) {
@@ -260,5 +264,6 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
   }
   for (const f of scheduleFiles(ctx)) if (readText(f) !== null) add({ tool: 'friday', kind: 'background job', path: f });
   if (isOurLauncher(ctx)) add({ tool: 'friday', kind: 'launcher', path: launcherPath(ctx) });
+  for (const f of pathFiles(ctx)) add({ tool: 'friday', kind: 'PATH line', path: f });
   return out;
 }

@@ -1,96 +1,124 @@
-/**
- * `friday status`: everything Friday has going on, on one screen, read without a model.
- * What runs in the background and how it went, what waits on the user, what they have built, and
- * where work stands in their recent projects. `friday doctor` checks the install; this shows the work.
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
+import { loadAdapters } from './adapters/registry.js';
+import { activitySources, activityState } from './activity.js';
+import { listFacts } from './facts.js';
 import { listDir } from './fsx.js';
-import { jobState, openItems, proposals } from './job.js';
-import { describePrograms, digestLines } from './programs.js';
-import { describeCurator } from './curator.js';
+import { loadUserHooks } from './hooks.js';
 import { readIdeas } from './ideas.js';
+import { callsToday, openItems, plan, proposals } from './job.js';
+import { projectsDir } from './layout.js';
+import { recentlyLearned } from './learned.js';
+import { dayKey, skillsSourceDir } from './memory.js';
+import { describeRunner } from './models.js';
+import { digestLines, readPrograms } from './programs.js';
+import { jobRunners, jobState } from './runner.js';
+import { listTopics } from './scopes.js';
+import { buildInfo } from './self.js';
+import { loadSubagents } from './subagents.js';
+import { SKILLS } from './templates.js';
 import { readQueue } from './toolqueue.js';
 import { loadTools } from './tools.js';
-import { loadSubagents } from './subagents.js';
-import { loadUserHooks } from './hooks.js';
-import { listTopics } from './scopes.js';
-import { listFacts } from './facts.js';
-import { projectsDir } from './layout.js';
-import { dayKey, skillsSourceDir } from './memory.js';
-import { SKILLS } from './templates.js';
+import { ago, list, plural, rows, title } from './ui.js';
 
-const safe = <T>(f: () => T, fallback: T): T => {
+/**
+ * `friday status`: one screen on what Friday has going on, read without a model. What runs, what waits for the
+ * user with the command that handles it, what was learned lately, and where their projects stand. Parts with
+ * nothing to say are left out. `friday doctor` checks the setup; this shows the work.
+ */
+
+const DAY = 86_400_000;
+type Row = [string, string];
+
+/** One broken file in ~/.friday shouldn't take the whole screen with it. */
+const safe = <T>(read: () => T, fallback: T): T => {
   try {
-    return f();
+    return read();
   } catch {
     return fallback;
   }
 };
-const names = (list: string[], max = 6) => (list.length ? `: ${list.slice(0, max).join(', ')}${list.length > max ? `, +${list.length - max} more` : ''}` : '');
-const running = (ctx: Ctx, lock: string) => fs.existsSync(path.join(ctx.fridayHome, '.cache', `${lock}.lock`));
 
 export function statusLines(ctx: Ctx, cfg: Config): string[] {
   const out: string[] = [];
+  const section = (name: string, items: Row[] | string[]) => {
+    if (!items.length) return;
+    out.push('', title(ctx, name), ...(typeof items[0] === 'string' ? (items as string[]) : rows(ctx, items as Row[], { width: 10 })));
+  };
+  out.push(title(ctx, 'Friday', buildInfo().version));
+  if (!cfg.harnesses.length) return [...out, "  Friday isn't in any tool yet. Start with `friday install`."];
 
-  // What runs without the user.
-  const s = jobState(ctx);
-  const today = s.day === dayKey(ctx.now()) ? (s.calls ?? 0) : 0;
-  out.push('Background');
-  out.push(
-    `  job        ${cfg.job.enabled ? `on, every ${cfg.job.every} min` : 'off'}${running(ctx, 'job') ? ', running now' : ''}; last run ${s.lastRun ?? 'never'}; ${s.pending} session(s) waiting; ${today}/${cfg.job.callsPerDay} calls today${s.lastError ? `  ! ${s.lastError}` : ''}`,
-  );
-  for (const l of safe(() => describePrograms(ctx), [])) out.push(l.startsWith('Programs:') ? `  programs   ${l.slice(10).trim() || ''}`.trimEnd() : `  ${l}`);
-  const cur = safe(() => describeCurator(ctx, cfg), []);
-  if (cur[0]) out.push(`  curator    ${cfg.curator.enabled ? 'on' : 'off'};${cur[1]?.replace(/^\s*last run\s*/, ' last run ') ?? ''}`);
-
-  // What waits on the user.
-  const waiting: string[] = [];
-  const props = safe(() => proposals(ctx), []);
-  if (props.length) waiting.push(`  ${String(props.length).padEnd(3)} proposed for USER.md or RULES.md: \`friday review\``);
-  const ideas = safe(() => readIdeas(ctx), []).filter((i) => i.state === 'open');
-  if (ideas.length) waiting.push(`  ${String(ideas.length).padEnd(3)} idea(s)${names(ideas.map((i) => `${i.name} (${i.kind})`))}: \`friday ideas\``);
-  const drafts = safe(() => readQueue(ctx), []).filter((q) => q.status === 'drafted');
-  if (drafts.length) waiting.push(`  ${String(drafts.length).padEnd(3)} tool draft(s)${names(drafts.map((d) => d.name))}: \`friday tool queue\``);
-  const digest = safe(() => digestLines(ctx), []).filter((d) => !d.done);
-  if (digest.length) waiting.push(`  ${String(digest.length).padEnd(3)} digest item(s) from programs: \`friday digest\``);
-  const open = safe(() => openItems(ctx), []);
-  if (open.length) {
-    const by = new Map<string, number>();
-    for (const o of open) by.set(o.project ?? '(no project)', (by.get(o.project ?? '(no project)') ?? 0) + 1);
-    waiting.push(`  ${String(open.length).padEnd(3)} open task(s) left by sessions${names([...by].map(([p, n]) => `${p} ${n}`))} (inbox/agent.md)`);
-  }
-  out.push('Waiting on you', ...(waiting.length ? waiting : ['  nothing']));
-
-  // What the user (or their agents) built: it reaches every tool.
-  // Friday's own skills (recall, teach, create-…) are always there; count only what was added.
-  const skills = listDir(skillsSourceDir(ctx)).filter((d) => !(d in SKILLS) && !d.startsWith('.') && safe(() => fs.statSync(path.join(skillsSourceDir(ctx), d)).isDirectory(), false));
-  const tools = safe(() => loadTools(ctx), []);
-  const agents = safe(() => loadSubagents(ctx), []);
-  const hooks = safe(() => loadUserHooks(ctx), []);
-  const topics = listTopics(ctx);
-  out.push('Built');
-  out.push(`  skills     ${skills.length}${names(skills)} (and Friday's own ${Object.keys(SKILLS).length})`);
-  out.push(`  tools      ${tools.length}${names(tools.map((t) => t.name))}`);
-  out.push(`  subagents  ${agents.length}${names(agents.map((a) => a.name))}`);
-  out.push(`  hooks      ${hooks.length}${names(hooks.map((h) => `${h.name} (${h.on}${h.enabled ? '' : ', off'})`))}`);
-  out.push(`  topics     ${topics.length}${names(topics.map((t) => t.name))}`);
-
-  // Where work stands, newest first.
-  const mtime = (p: string) => safe(() => fs.statSync(path.join(projectsDir(ctx), `${p.replace(/[^\w.-]+/g, '-')}.md`)).mtimeMs, 0);
-  const projects = listFacts(ctx)
-    .filter((p) => p.facts.summary.length || p.facts.preferences.length || p.facts.learned.length)
-    .sort((a, b) => mtime(b.project) - mtime(a.project))
-    .slice(0, 5);
-  if (projects.length) {
-    out.push('Projects');
-    for (const p of projects) {
-      const facts = p.facts.learned.filter((f) => f.state === 'confirmed').length;
-      out.push(`  ${p.project}: ${p.facts.summary[0] ?? '(no summary yet)'}`);
-      out.push(`    ${p.facts.preferences.length} preference(s), ${facts} fact(s) in use`);
-    }
-  }
+  out.push(...rows(ctx, [['Tools', list(loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id)).map((a) => a.name))]], { width: 10 }));
+  section('In the background', background(ctx, cfg));
+  const waiting = forUser(ctx);
+  section('Waiting for you', waiting.length ? waiting : ['  Nothing']);
+  const learned = safe(() => recentlyLearned(ctx, dayKey(new Date(ctx.now().getTime() - 7 * DAY))), []);
+  section('Learned this week', learned.length ? [...learned.slice(0, 5).map((l) => `  - ${l.text}`), ...(learned.length > 5 ? [`  and ${learned.length - 5} more: \`friday edit user\`, \`friday edit memory\``] : [])] : []);
+  section('Projects', projects(ctx));
+  section('Yours', built(ctx));
   return out;
+}
+
+function background(ctx: Ctx, cfg: Config): Row[] {
+  const items: Row[] = [];
+  const runners = jobRunners(ctx, cfg);
+  if (!cfg.job.enabled) items.push(['Learning', 'off. Turn it on: `friday job on`']);
+  else if (!runners.length) items.push(['Learning', '! on, but no tool is picked: `friday job use`']);
+  else {
+    const s = jobState(ctx);
+    const running = fs.existsSync(path.join(ctx.fridayHome, '.cache', 'job.lock'));
+    const queue = safe(() => plan(ctx, cfg).queue.length, s.pending);
+    items.push(['Learning', `${running ? 'running now' : s.lastRun ? `on, last run ${ago(ctx, s.lastRun)}` : 'on, starts with the next background run'}, ${queue ? `${plural(queue, 'chat')} to read` : 'nothing left to read'}`]);
+    items.push(['Done by', `${runners.map((r) => describeRunner(r, r.adapter.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today`]);
+    if (s.lastError) items.push(['Problem', s.lastError]);
+  }
+  const { programs, broken } = safe(() => readPrograms(ctx), { programs: [], broken: [] });
+  const on = programs.filter((p) => p.enabled).map((p) => p.name);
+  if (on.length) items.push(['Programs', list(on)]);
+  if (broken.length) items.push(['Problem', `${list(broken.map((b) => b.name))} can't be read: \`friday program\``]);
+  if (cfg.activity.enabled && activitySources(cfg).length) items.push(['Activity', `${list(activitySources(cfg))}, last looked ${ago(ctx, activityState(ctx).lastPoll)}`]);
+  return items;
+}
+
+function forUser(ctx: Ctx): Row[] {
+  const items: Row[] = [];
+  const add = (name: string, n: number, what: string, command: string) => {
+    if (n) items.push([name, `${what}: \`friday ${command}\``]);
+  };
+  const rules = safe(() => proposals(ctx), []);
+  add('Rules', rules.length, `${plural(rules.length, 'rule')} to keep or drop`, 'review');
+  const found = safe(() => digestLines(ctx), []).filter((d) => !d.done);
+  add('Digest', found.length, `${plural(found.length, 'thing')} your programs found`, 'digest');
+  const drafts = safe(() => readQueue(ctx), []).filter((q) => q.status === 'drafted');
+  add('Tools', drafts.length, `${plural(drafts.length, 'draft')} to approve, ${list(drafts.map((d) => d.name))}`, 'tool queue');
+  const ideas = safe(() => readIdeas(ctx), []).filter((i) => i.state === 'open');
+  add('Ideas', ideas.length, `${plural(ideas.length, 'idea')}, ${list(ideas.map((i) => i.name), 3)}`, 'ideas');
+  const open = safe(() => openItems(ctx), []);
+  if (open.length) items.push(['Open work', `${plural(open.length, 'task')} your chats left open, in ${list([...new Set(open.map((o) => o.project ?? 'no project'))], 3)}`]);
+  return items;
+}
+
+function projects(ctx: Ctx): string[] {
+  const changed = (p: string) => safe(() => fs.statSync(path.join(projectsDir(ctx), `${p.replace(/[^\w.-]+/g, '-')}.md`)).mtimeMs, 0);
+  return safe(() => listFacts(ctx), [])
+    .filter((p) => p.facts.summary.length || p.facts.preferences.length || p.facts.learned.length)
+    .sort((a, b) => changed(b.project) - changed(a.project))
+    .slice(0, 5)
+    .map((p) => `  ${title(ctx, p.project)}  ${p.facts.summary[0] ?? 'No summary yet.'}`);
+}
+
+/** What the user or their agents made. Friday's own skills are always there, so they aren't counted. */
+function built(ctx: Ctx): Row[] {
+  const dir = skillsSourceDir(ctx);
+  const skills = listDir(dir).filter((d) => !(d in SKILLS) && !d.startsWith('.') && safe(() => fs.statSync(path.join(dir, d)).isDirectory(), false));
+  const parts: Array<[string, string[]]> = [
+    ['Skills', skills],
+    ['Tools', safe(() => loadTools(ctx), []).map((t) => t.name)],
+    ['Subagents', safe(() => loadSubagents(ctx), []).map((a) => a.name)],
+    ['Hooks', safe(() => loadUserHooks(ctx), []).map((h) => `${h.name}${h.enabled ? '' : ' (off)'}`)],
+    ['Topics', safe(() => listTopics(ctx), []).map((t) => t.name)],
+  ];
+  return parts.filter(([, names]) => names.length).map(([name, names]) => [name, list(names)]);
 }
