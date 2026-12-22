@@ -418,7 +418,7 @@ export function describeActivity(ctx: Ctx, cfg: Config): string[] {
     return [
       title(ctx, 'Activity', 'no sources'),
       '  Friday can keep a log of what happens in your trackers and code hosts, without a model.',
-      '  Ask any of your tools to make a tool for one, then add it to `activity.sources` in friday.json.',
+      '  Ask any of your harnesses to make a tool for one, then add it to `activity.sources` in friday.json.',
     ];
   }
   return [

@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { type Ctx, FridayError, resolvePath } from '../context.js';
-import { exists, findBin, listDir, readText } from '../fsx.js';
+import { type Ctx, FridayError } from '../context.js';
+import { listDir, readText } from '../fsx.js';
 import { BUILTIN_ADAPTERS } from './builtin.js';
 import type { AdapterSpec } from './types.js';
 
@@ -74,19 +74,7 @@ export function getAdapter(ctx: Ctx, id: string): AdapterSpec {
   const a = loadAdapters(ctx).find((x) => x.id === id);
   if (!a) {
     const ids = loadAdapters(ctx).map((x) => x.id).join(', ');
-    throw new FridayError(`Unknown tool "${id}". Known: ${ids}`);
+    throw new FridayError(`Unknown harness "${id}". Known: ${ids}`);
   }
   return a;
-}
-
-export function detectAdapter(ctx: Ctx, a: AdapterSpec): { detected: boolean; via?: string } {
-  for (const p of a.detect.paths ?? []) {
-    const full = resolvePath(p, ctx);
-    if (exists(full)) return { detected: true, via: full };
-  }
-  for (const b of a.detect.bins ?? []) {
-    const found = findBin(b, ctx);
-    if (found) return { detected: true, via: found };
-  }
-  return { detected: false };
 }

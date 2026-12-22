@@ -4,7 +4,7 @@ import type { AdapterSpec } from './adapters/types.js';
 import { instructionTarget } from './instructions.js';
 
 /**
- * What `friday sync` changed in each tool, grouped by kind (instructions, skills, hooks, subagents, sandbox), and
+ * What `friday sync` changed in each harness, grouped by kind (instructions, skills, hooks, subagents, sandbox), and
  * `--diff`'s line changes. Built from the files Friday recorded writing (Ctx.changes), so it shows what really
  * changed, not what was checked.
  */

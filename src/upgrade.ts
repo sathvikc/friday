@@ -28,7 +28,7 @@ export function upgradeHome(ctx: Ctx): string[] {
 }
 
 /**
- * Version 1 ran background work with every installed tool unless the user chose. Version 2 runs only on tools in
+ * Version 1 ran background work with every installed harness unless the user chose. Version 2 runs only on tools in
  * `job.runners`. A home where that work is already running keeps it, with the tools it was using written down so
  * the user can see and change them; one where it never ran starts with it off.
  */
@@ -38,7 +38,7 @@ function upgradeConfig(ctx: Ctx): string | undefined {
   if (!old || (old.version ?? 1) >= 2) return undefined;
   const cfg = loadConfig(ctx);
   const running = old.job?.enabled !== false && !!(old.job?.liveFrom ?? old.job?.since ?? jobState(ctx).lastRun);
-  // The first configs named one tool and a cutoff date.
+  // The first configs named one harness and a cutoff date.
   if (old.job?.tool && !cfg.job.runners.length) cfg.job.runners = [{ tool: old.job.tool }];
   if (old.job?.since && !cfg.job.liveFrom) Object.assign(cfg.job, { liveFrom: old.job.since, backfillDays: 0 });
   for (const gone of ['tool', 'since', 'perRun']) delete (cfg.job as Record<string, unknown>)[gone];
@@ -49,7 +49,7 @@ function upgradeConfig(ctx: Ctx): string | undefined {
   saveConfig(ctx, cfg);
   if (!running || chose || !cfg.job.runners.length) return undefined;
   const who = cfg.job.runners.map((r) => describeRunner(r, getAdapter(ctx, r.tool).name)).join(', then ');
-  return `Background learning was already on, with ${who}. It stays that way. \`friday job use\` picks other tools or models, \`friday job off\` turns it off.`;
+  return `Background learning was already on, with ${who}. It stays that way. \`friday job use\` picks other harnesses or models, \`friday job off\` turns it off.`;
 }
 
 const hash = (t: string) => createHash('sha1').update(t).digest('hex');

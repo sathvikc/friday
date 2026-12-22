@@ -26,7 +26,7 @@ export interface Config {
   command?: string;
   /** Character caps for always-loaded files. Small caps force curation; curation keeps memory useful. */
   caps: Record<'soul' | 'user' | 'rules' | 'memory', number>;
-  /** Recent journal entries inlined into every tool's instructions. */
+  /** Recent journal entries inlined into every harness's instructions. */
   recent: { days: number; maxChars: number };
   /** Auto-commit every change in ~/.friday. */
   git: boolean;
@@ -35,7 +35,7 @@ export interface Config {
   /** Install session hooks into tools that have them (project context at start, capture at end). */
   hooks: boolean;
   /**
-   * What the end and pre-compaction hooks keep. `full` (default): that tool's sessions are refreshed
+   * What the end and pre-compaction hooks keep. `full` (default): that harness's sessions are refreshed
    * in the archive (sessions/, in git), kept by Friday's own policy whatever the tool later deletes.
    * `pointer`: one journal line per session (tool, project, first prompt, transcript). `off`: nothing.
    */
@@ -64,7 +64,7 @@ export interface Config {
     /**
      * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
      * "tier": "balance" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
-     * the tool's own default; `friday models` lists what each tool takes. Empty: no model is called, because
+     * the tool's own default; `friday models` lists what each harness takes. Empty: no model is called, because
      * whose quota it spends is the user's choice.
      */
     runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
@@ -139,12 +139,14 @@ export interface Config {
   update: { channel: 'release' | 'branch'; branch?: string; check: boolean };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
-  /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */
+  /** Server command registered with each harness's MCP config, by tool id (so sync only re-registers on change). */
   mcp?: Record<string, string[]>;
-  /** Tools added with --no-mcp: `sync` doesn't add servers there either, until they are added without it. */
+  /** Harnesses the user picked that aren't on this computer yet: nothing is written for them until they are (presence.ts). */
+  waiting: string[];
+  /** Harnesses added with --no-mcp: `sync` doesn't add servers there either, until they are added without it. */
   noMcp?: string[];
   /**
-   * MCP servers Friday registers in every installed tool besides its own, so they all can do the same things:
+   * MCP servers Friday registers in every installed harness besides its own, so they all can do the same things:
    * `{ "browser": ["npx", "-y", "@playwright/mcp@latest"] }`. `friday server add|remove` edits this.
    */
   servers?: Record<string, string[]>;
@@ -153,6 +155,7 @@ export interface Config {
 export const DEFAULT_CONFIG: Config = {
   version: 2,
   harnesses: [],
+  waiting: [],
   caps: { soul: 3000, user: 2000, rules: 2500, memory: 3000 },
   recent: { days: 3, maxChars: 1500 },
   git: true,
@@ -204,15 +207,16 @@ export interface Setting {
 
 /** Every setting a person would change, as `friday config` lists them. */
 export const SETTINGS: Setting[] = [
-  { group: 'General', key: 'harnesses', kind: 'list', about: 'The tools (AI harnesses) Friday is in', command: 'friday install' },
-  { group: 'General', key: 'servers', kind: 'other', about: 'MCP servers every tool gets', command: 'friday server' },
+  { group: 'General', key: 'harnesses', kind: 'list', about: 'The harnesses Friday is in', command: 'friday install' },
+  { group: 'General', key: 'waiting', kind: 'list', about: "Picked, but not on this computer yet. Friday adds itself once they are", command: 'friday install' },
+  { group: 'General', key: 'servers', kind: 'other', about: 'MCP servers every harness gets', command: 'friday server' },
   { group: 'General', key: 'hooks', kind: 'on/off', about: 'Give each session notes about its project, and capture it at the end' },
   { group: 'General', key: 'git', kind: 'on/off', about: 'Keep the history of your memory, so `friday undo` works' },
   { group: 'Your chats', key: 'capture', kind: 'text', choices: ['full', 'pointer', 'off'], about: 'What to keep of a session: its messages, one line pointing at it, or nothing' },
   { group: 'Your chats', key: 'chats.since', kind: 'text', about: 'Chats Friday may read: "all", or only those used since a date like 2026-12-22' },
   { group: 'Your chats', key: 'scrub', kind: 'on/off', about: 'Replace keys, tokens and passwords in copied chats' },
   { group: 'Background learning', key: 'job.enabled', kind: 'on/off', about: 'Learn from finished chats in the background' },
-  { group: 'Background learning', key: 'job.runners', kind: 'other', about: 'Tools and models that do background work', command: 'friday job use' },
+  { group: 'Background learning', key: 'job.runners', kind: 'other', about: 'Harnesses and models that do background work', command: 'friday job use' },
   { group: 'Background learning', key: 'job.order', kind: 'text', choices: ['in-order', 'take-turns'], about: 'How several share it: the next only when the first fails, or taking turns' },
   { group: 'Background learning', key: 'job.every', kind: 'number', about: 'Minutes between background runs' },
   { group: 'Background learning', key: 'job.callsPerDay', kind: 'number', about: 'Most model calls a day' },
@@ -231,8 +235,8 @@ export const SETTINGS: Setting[] = [
   { group: 'What each chat starts with', key: 'caps.user', kind: 'number', about: 'Most characters in USER.md' },
   { group: 'What each chat starts with', key: 'caps.rules', kind: 'number', about: 'Most characters in RULES.md' },
   { group: 'What each chat starts with', key: 'caps.memory', kind: 'number', about: 'Most characters in MEMORY.md' },
-  { group: 'What each chat starts with', key: 'lean.harnesses', kind: 'list', about: 'Tools that get the short instructions' },
-  { group: 'Upkeep', key: 'backups.keep', kind: 'number', about: "Backups to keep of your tools' files" },
+  { group: 'What each chat starts with', key: 'lean.harnesses', kind: 'list', about: 'Harnesses that get the short instructions' },
+  { group: 'Upkeep', key: 'backups.keep', kind: 'number', about: "Backups to keep of your harnesses' files" },
   { group: 'Upkeep', key: 'update.check', kind: 'on/off', about: 'Say when a new version is out, looking once a day' },
   { group: 'Upkeep', key: 'update.channel', kind: 'text', choices: ['release', 'branch'], about: 'What `friday update` follows', command: 'friday update --branch <name>' },
 ];

@@ -499,7 +499,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
       let text = it.text;
       let prep = st.items[it.key]?.prep;
       if (p.then === 'prepare' && !(prep && st.items[it.key]?.version === version)) {
-        if (!runners.length) throw new FridayError('no tool is picked for background work: `friday job use`');
+        if (!runners.length) throw new FridayError('no harness is picked for background work: `friday job use`');
         // The daily budget is shared with distillation; what doesn't fit waits for tomorrow.
         const asked = askOnBudget(ctx, cfg, runners, preparePrompt(p, it), (a) => {
           if (!a.trim()) throw new FridayError('answered nothing');
@@ -512,7 +512,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
         writeText(
           ctx,
           prep,
-          `# ${it.text}\n\n<!-- Prepared by program ${p.name} on ${today}${it.url ? ` from ${it.url}` : ''}. Nothing has been started. In any tool, tell the agent to proceed, open a PR, or ask for approval. -->\n\n${answer}\n`,
+          `# ${it.text}\n\n<!-- Prepared by program ${p.name} on ${today}${it.url ? ` from ${it.url}` : ''}. Nothing has been started. In any harness, tell the agent to proceed, open a PR, or ask for approval. -->\n\n${answer}\n`,
         );
         res.prepared++;
       }
@@ -581,7 +581,7 @@ export function describePrograms(ctx: Ctx): string[] {
   const { programs, broken } = readPrograms(ctx);
   const lines = [title(ctx, 'Programs', pretty(programsDir(ctx), ctx))];
   if (!programs.length && !broken.length) {
-    return [...lines, '  None yet. Ask any of your tools for one, like "every morning, list what waits for my review".'];
+    return [...lines, '  None yet. Ask any of your harnesses for one, like "every morning, list what waits for my review".'];
   }
   if (programs.length) {
     lines.push(...table(ctx, ['Name', '', 'Runs', 'Last run', 'Open'], programs.map((p) => {

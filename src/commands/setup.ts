@@ -11,21 +11,22 @@ import { getAdapter, loadAdapters } from '../adapters/registry.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from '../backup.js';
 import { describeChanges } from '../changes.js';
 import { openEditor } from '../editor.js';
-import { isDir, removePath } from '../fsx.js';
+import { isDir, removeMadeFolders, removePath } from '../fsx.js';
 import { gitCommit } from '../git.js';
 import { closest } from '../help.js';
 import { initHome } from '../home.js';
 import { importFrom } from '../import.js';
 import { installWarnings, syncAll } from '../install.js';
-import { mcpChanges, mcpWarnings, registerMcp } from '../mcp-register.js';
+import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
 import { newer, noteUpdate } from '../notice.js';
+import { detectAdapter } from '../presence.js';
 import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
 import { applySchedule, removeSchedule } from '../schedule.js';
 import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
-import { addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
+import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
 import { ago, list, plural, step, style, title } from '../ui.js';
 
 // ---------- install ----------
@@ -33,32 +34,49 @@ import { ago, list, plural, step, style, title } from '../ui.js';
 /** Setup answers given as options, for people and scripts that don't want the questions. */
 function choicesFrom(c: Call): Choices {
   const d = defaultChoices(c.ctx);
-  if (c.flag('all')) d.tools = loadAdapters(c.ctx);
+  if (c.flag('all')) Object.assign(d, sortOut(c, loadAdapters(c.ctx)));
   d.name = c.str('name') ?? d.name;
   d.about = c.str('about') ?? d.about;
   if (c.flag('import')) d.notes = true;
   if (c.flag('no-import')) d.notes = false;
   if (c.flag('old-chats')) d.oldChats = true;
   if (c.flag('no-old-chats')) d.oldChats = false;
-  d.mcp = !c.flag('no-mcp');
+  if (c.flag('no-mcp')) d.mcp = false;
   const learn = (c.args.multi.learn ?? []).flatMap((x) => x.split(',')).filter(Boolean);
   if (learn.length) {
     const cfg = tryConfig(c.ctx) ?? DEFAULT_CONFIG;
     d.learn = { ...d.learn, on: true, runners: learn.map((x) => parseRunner(c.ctx, cfg, x)) };
   }
   const back = c.str('backfill');
-  if (back !== undefined && !d.learn.on) c.usage('--backfill needs --learn <tool>: it says how far back that tool reads.');
+  if (back !== undefined && !d.learn.on) c.usage('--backfill needs --learn <harness>: it says how far back that harness reads.');
   if (back !== undefined) d.learn.backfill = parseBackfill(back) ?? c.usage(`--backfill takes a number of days or "all", not "${back}".`);
   return d;
+}
+
+/** The harnesses that are here, and the ones to wait for. `--anyway`, or being in one already, counts as here. */
+function sortOut(c: Call, picked: AdapterSpec[]): Pick<Choices, 'tools' | 'waiting'> {
+  const in_ = tryConfig(c.ctx)?.harnesses ?? [];
+  const here = (a: AdapterSpec) => c.flag('anyway') || in_.includes(a.id) || detectAdapter(c.ctx, a).detected;
+  return { tools: picked.filter(here), waiting: picked.filter((a) => !here(a)) };
 }
 
 const install: Handler = async (c) => {
   const { ctx } = c;
   // `friday install codex`: just that, no questions.
-  const tools = c.pos.map((id) => findTool(ctx, id));
+  const named = c.pos.map((id) => findTool(ctx, id));
   const settings = ['about', 'old-chats', 'no-old-chats', 'learn', 'backfill'].some((f) => c.args.flags[f] !== undefined);
-  if (tools.length && !settings) {
+  if (named.length && !settings) {
+    const { tools, waiting } = sortOut(c, named);
     const cfg = ensureHome(ctx, c.str('name'));
+    if (waiting.length) {
+      cfg.waiting = [...new Set([...cfg.waiting, ...waiting.map((a) => a.id)])];
+      if (!ctx.dryRun) saveConfig(ctx, cfg);
+      const them = waiting.length > 1;
+      c.say(`${list(waiting.map((a) => a.name))} ${them ? "aren't" : "isn't"} on this computer, so nothing was written.`);
+      c.say(`  Once ${them ? 'they are' : 'it is'}, run this again or \`friday sync\`. ${them ? 'They are' : 'It is'} here after all? Add \`--anyway\`.`);
+      if (!tools.length) return 0;
+      c.say();
+    }
     ensureLauncher(ctx);
     withBackup(ctx, cfg, 'install', tools, () => tools.forEach((a) => addTool(ctx, cfg, a, !c.flag('no-mcp'))));
     if (c.flag('import')) for (const a of tools) describeImport(c, a);
@@ -70,10 +88,10 @@ const install: Handler = async (c) => {
     return 0;
   }
   const choices = choicesFrom(c);
-  if (tools.length) choices.tools = loadAdapters(ctx).filter((a) => tools.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id));
-  if (tools.length || c.flag('yes') || c.flag('all')) {
-    if (!choices.tools.length) {
-      throw new FridayError(`None of the tools Friday works with is on this computer. Name one to add it anyway: \`friday install ${loadAdapters(ctx).map((a) => a.id).join('|')}\``);
+  if (named.length) Object.assign(choices, sortOut(c, loadAdapters(ctx).filter((a) => named.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id))));
+  if (named.length || c.flag('yes') || c.flag('all')) {
+    if (!choices.tools.length && !choices.waiting.length) {
+      throw new FridayError(`None of the harnesses Friday works with is on this computer. Name one to have it added once it is: \`friday install ${loadAdapters(ctx).map((a) => a.id).join('|')}\``);
     }
     applySetup(ctx, choices);
     return 0;
@@ -100,8 +118,8 @@ function describeImport(c: Call, a: AdapterSpec): void {
 const importTools: Handler = (c) => {
   const cfg = loadConfig(c.ctx);
   const tools = c.pos.length ? c.pos.map((id) => findTool(c.ctx, id)) : cfg.harnesses.map((id) => getAdapter(c.ctx, id));
-  if (!tools.length) c.usage('Friday isn\'t in any tool yet, so name the ones to copy from.');
-  c.say(title(c.ctx, 'What your tools know'));
+  if (!tools.length) c.usage('Friday isn\'t in any harness yet, so name the ones to copy from.');
+  c.say(title(c.ctx, 'What your harnesses know'));
   for (const a of tools) describeImport(c, a);
   if (!c.ctx.dryRun && cfg.git) gitCommit(c.ctx, `friday: import ${tools.map((a) => a.id).join(', ')}`);
   return 0;
@@ -110,23 +128,34 @@ const importTools: Handler = (c) => {
 const init: Handler = (c) => {
   const r = initHome(c.ctx, { name: c.str('name') });
   c.say(r.created.length ? `✓ Created ${pretty(c.ctx.fridayHome, c.ctx)}` : `${pretty(c.ctx.fridayHome, c.ctx)} is already there.`);
-  c.say('Next: `friday install` adds it to your tools.');
+  c.say('Next: `friday install` adds it to your harnesses.');
   return 0;
 };
 
 // ---------- uninstall ----------
 
+/** What Friday set up on the computer besides the harnesses: the schedule, the launcher and the PATH line. */
+function leaveComputer(c: Call): void {
+  const { ctx } = c;
+  if (removeSchedule(ctx).files.length) c.say('  ✓ Background learning: stopped');
+  for (const f of removeFromPath(ctx)) c.say(`  ✓ PATH: line removed from ${pretty(f, ctx)}`);
+  if (isOurLauncher(ctx) && removePath(ctx, launcherPath(ctx))) c.say(`  ✓ ${pretty(launcherPath(ctx), ctx)}: removed`);
+}
+
 const uninstall: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
   const purge = c.flag('purge');
-  const tools = c.pos.length && !purge ? c.pos.map((id) => findTool(ctx, id)) : loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
-  if (!tools.length && !purge) {
-    c.say("Friday isn't in any tool.");
+  const named = c.pos.length && !purge ? c.pos.map((id) => findTool(ctx, id).id) : undefined;
+  const all = loadAdapters(ctx);
+  const tools = all.filter((a) => (named ? named.includes(a.id) && !cfg.waiting.includes(a.id) : cfg.harnesses.includes(a.id)));
+  const waiting = all.filter((a) => cfg.waiting.includes(a.id) && (!named || named.includes(a.id)));
+  if (!tools.length && !waiting.length && !purge) {
+    c.say("Friday isn't in any harness.");
     return 0;
   }
   if (ctx.interactive && !c.flag('yes') && !ctx.dryRun) {
-    c.say(tools.length ? `This takes Friday out of ${list(tools.map((a) => a.name))}. Your own settings in them stay.` : 'Friday is in no tool.');
+    c.say(tools.length ? `This takes Friday out of ${list(tools.map((a) => a.name))}. Your own settings in them stay.` : 'Friday is in no harness.');
     c.say(purge ? `Your memory in ${pretty(ctx.fridayHome, ctx)} is moved aside, not deleted.` : `Your memory in ${pretty(ctx.fridayHome, ctx)} stays.`);
     if (!(await confirm(ctx, 'Go ahead?', false))) {
       c.say('Nothing was changed.');
@@ -140,24 +169,30 @@ const uninstall: Handler = async (c) => {
       for (const w of r.warnings) c.say(`    ! ${w}`);
     }
   });
-  const last = !cfg.harnesses.length || purge;
-  if (last) {
-    if (removeSchedule(ctx).files.length) c.say('  ✓ Background learning: stopped');
-    for (const f of removeFromPath(ctx)) c.say(`  ✓ PATH: line removed from ${pretty(f, ctx)}`);
-    if (isOurLauncher(ctx) && removePath(ctx, launcherPath(ctx))) c.say(`  ✓ ${pretty(launcherPath(ctx), ctx)}: removed`);
+  if (waiting.length) {
+    cfg.waiting = cfg.waiting.filter((id) => !waiting.some((a) => a.id === id));
+    if (!ctx.dryRun) saveConfig(ctx, cfg);
+    c.say(`  ✓ ${list(waiting.map((a) => a.name))}: off the list. Nothing had been written for ${waiting.length > 1 ? 'them' : 'it'}`);
   }
-  if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: uninstall ${tools.map((a) => a.id).join(', ')}`);
+  const last = (!cfg.harnesses.length && !cfg.waiting.length) || purge;
+  if (last) leaveComputer(c);
+  removeMadeFolders(ctx);
+  if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: uninstall ${[...tools, ...waiting].map((a) => a.id).join(', ')}`);
   if (purge && !ctx.dryRun) {
     const aside = asideFolder(ctx);
     fs.renameSync(ctx.fridayHome, aside);
     c.say(`  ✓ Your memory: moved to ${pretty(aside, ctx)}`);
-    c.say('\nTo start fresh: `friday install`');
-    c.say(`To get your old memory back, before a new install: mv ${pretty(aside, ctx)} ${pretty(ctx.fridayHome, ctx)}`);
+    c.say(`\nTo start fresh:\n      ${comeBack()}`);
+    c.say(`To get your old memory back, before a new install:\n      mv ${pretty(aside, ctx)} ${pretty(ctx.fridayHome, ctx)}`);
     return 0;
   }
-  if (backup) c.say('\n`friday backup restore` puts it back.');
+  // Without the launcher `friday` may not be a command anymore, so the way back is spelled out.
+  if (last) c.say(`\nYour memory is still in ${pretty(ctx.fridayHome, ctx)}. To bring Friday back with it:\n      ${comeBack()}`);
+  else if (backup) c.say('\n`friday backup restore` puts it back.');
   return 0;
 };
+
+const comeBack = () => `node "${cliPath()}" install`;
 
 /** A free name beside ~/.friday for the memory set aside. */
 function asideFolder(ctx: Ctx): string {
@@ -215,8 +250,13 @@ const sync: Handler = (c) => {
   const stale = staleBuild(c.ctx);
   if (stale) c.say(`  ! ${stale}`);
   for (const p of configProblems(c.ctx)) c.say(`  ! friday.json: ${p}`);
+  if (!c.flag('diff') && !c.ctx.dryRun) addArrived(c.ctx, cfg);
   if (!cfg.harnesses.length && !appliedConfig(c.ctx).harnesses?.length) {
-    c.say("  Friday isn't in any tool yet. Start with `friday install`.");
+    if (cfg.waiting.length) {
+      c.say(`  Nothing to do: ${list(cfg.waiting.map((id) => getAdapter(c.ctx, id).name))} ${cfg.waiting.length > 1 ? "aren't" : "isn't"} on this computer yet.`);
+      return 0;
+    }
+    c.say("  Friday isn't in any harness yet. Start with `friday install`.");
     return 0;
   }
   applyAll(c, { diff: c.flag('diff') });
@@ -275,7 +315,7 @@ const config: Handler = (c) => {
     return 0;
   }
   const reset = first === 'reset' || first === 'unset';
-  // `config set key value` and `config get key` work too: other tools' commands are written that way.
+  // `config set key value` and `config get key` work too: other harnesses' commands are written that way.
   const key = reset || first === 'set' || first === 'get' ? second : first;
   const value = reset ? undefined : (first === 'set' ? c.pos.slice(2) : first === 'get' ? [] : c.pos.slice(1)).join(' ');
   if (!key) return c.usage(`\`friday config ${first}\` needs the name of a setting.`);
@@ -290,12 +330,12 @@ const config: Handler = (c) => {
     c.say(`  ${s.about}. Default: ${shown(getSetting(DEFAULT_CONFIG, key))}.${s.choices ? ` Takes ${s.choices.join(' or ')}.` : ''}`);
     return 0;
   }
-  if (key === 'harnesses') throw new FridayError('`friday install <tool>` and `friday uninstall <tool>` change which tools Friday is in.');
+  if (key === 'harnesses') throw new FridayError('`friday install <harness>` and `friday uninstall <harness>` change which harnesses Friday is in.');
   const before = shown(getSetting(cfg, key));
   setSetting(cfg, key, reset ? structuredClone(getSetting(DEFAULT_CONFIG, key)) : parseSetting(key, value!));
   saveConfig(ctx, cfg);
   c.say(`✓ ${key}: ${shown(getSetting(cfg, key))}${before === shown(getSetting(cfg, key)) ? ' (as it was)' : ` (was ${before})`}`);
-  if (key === 'job.enabled' && cfg.job.enabled && !cfg.job.runners.length) c.say('! No model is called until you pick a tool: `friday job use`');
+  if (key === 'job.enabled' && cfg.job.enabled && !cfg.job.runners.length) c.say('! No model is called until you pick a harness: `friday job use`');
   settle(ctx, cfg);
   return 0;
 };
@@ -367,15 +407,15 @@ const backup: Handler = (c) => {
   const part = c.part(['list', 'create', 'restore'], 'list');
   if (part === 'list') {
     const sets = listBackups(ctx);
-    c.say(title(ctx, 'Backups', `of your tools' files; the last ${cfg.backups.keep} are kept`));
-    if (!sets.length) c.say('  None yet. Friday makes one before it changes your tools.');
+    c.say(title(ctx, 'Backups', `of your harnesses' files; the last ${cfg.backups.keep} are kept`));
+    if (!sets.length) c.say('  None yet. Friday makes one before it changes your harnesses.');
     sets.forEach((b, i) => c.say(`  ${String(i + 1).padStart(2)}  ${ago(ctx, b.created).padEnd(16)}  ${(b.reason === 'manual' ? 'made by you' : `before a${/^[aeiou]/.test(b.reason) ? 'n' : ''} ${b.reason}`).padEnd(19)}  ${style(ctx, 'dim', list(b.tools.map((id) => loadAdapters(ctx).find((a) => a.id === id)?.name ?? id)))}`));
     if (sets.length) c.say('\nPut one back: `friday backup restore <number>`. Your memory has its own history: `friday history`.');
     return 0;
   }
   if (part === 'create') {
     const tools = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
-    if (!tools.length) throw new FridayError("Friday isn't in any tool, so there is nothing to back up.");
+    if (!tools.length) throw new FridayError("Friday isn't in any harness, so there is nothing to back up.");
     const made = withBackup(ctx, cfg, 'manual', tools, () => undefined, { always: true }).backup;
     c.say(made ? `✓ Backed up the files of ${list(tools.map((a) => a.name))}` : 'Nothing to back up.');
     return 0;
@@ -383,16 +423,27 @@ const backup: Handler = (c) => {
   const set = findBackup(ctx, c.pos[1]);
   const tools = loadAdapters(ctx).filter((a) => set.tools.includes(a.id) || cfg.harnesses.includes(a.id));
   // The restore is backed up too, so it can be undone the same way.
-  const { result, backup: undo } = withBackup(ctx, cfg, 'restore', tools, () => restoreBackup(ctx, set));
+  const { result, backup: undo } = withBackup(ctx, cfg, 'restore', tools, () => {
+    // Before the files: the harness's own command changes its settings, and those may be in the set.
+    for (const w of set.mcp ? mcpWarnings(tools.flatMap((a) => restoreMcp(ctx, cfg, a, set.mcp!))) : []) c.say(`  ! ${w}`);
+    return restoreBackup(ctx, set);
+  });
   if (!ctx.dryRun) {
     cfg.harnesses = [...set.harnesses];
     if (set.mcp) cfg.mcp = { ...set.mcp };
     saveConfig(ctx, cfg);
+    if (cfg.harnesses.length) {
+      ensureLauncher(ctx);
+      applySchedule(ctx, cfg);
+    } else leaveComputer(c);
+    removeMadeFolders(ctx);
+    markApplied(ctx);
     if (cfg.git) gitCommit(ctx, `friday: restore backup ${set.id}`);
   }
   c.say(result.length ? `✓ Put back ${plural(result.length, 'file or folder', 'files and folders')} from before that ${set.reason}` : 'Nothing was different, so nothing changed.');
   for (const p of result) c.say(`    ${pretty(p, ctx)}`);
-  if (undo) c.say('  Changed your mind? `friday backup restore` undoes this one.');
+  if (!cfg.harnesses.length && !ctx.dryRun) c.say(`  Friday is in no harness now. Your memory is still in ${pretty(ctx.fridayHome, ctx)}. To bring Friday back:\n      ${comeBack()}`);
+  else if (undo) c.say('  Changed your mind? `friday backup restore` undoes this one.');
   return 0;
 };
 

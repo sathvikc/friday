@@ -75,13 +75,13 @@ export function howToInstall(ctx: Ctx, a: AdapterSpec): string {
 
 /**
  * Wait for the tool's command while the person installs it, and for them to sign in where that can be checked.
- * `other` offers going back to pick another tool.
+ * `other` offers going back to pick another harness.
  */
 export async function waitForCli(ctx: Ctx, a: AdapterSpec, other: boolean): Promise<'ready' | 'other' | 'skip'> {
   const cmd = command(a);
   const cli = a.headless!.cli;
   const elsewhere: Array<Choice<'other' | 'skip'>> = [
-    ...(other ? [{ label: 'Pick another tool', value: 'other' as const }] : []),
+    ...(other ? [{ label: 'Pick another harness', value: 'other' as const }] : []),
     { label: 'Skip for now', hint: 'set it up later with friday job on', value: 'skip' },
   ];
   if (!findCli(ctx, a, true)) {

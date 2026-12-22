@@ -8,7 +8,7 @@ import { importsDir } from './layout.js';
 import type { AdapterSpec } from './adapters/types.js';
 
 /**
- * `friday import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<tool>/.
+ * `friday import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<harness>/.
  * That is the user's own global instructions (with Friday's block taken out) and the tool's local
  * memory store. Copies are searchable by `recall` at once; they are never edited by `forget`, and
  * nothing in the tool is changed. Distilling them into USER, RULES and MEMORY is the background
@@ -81,7 +81,7 @@ function userContent(text: string): string | null {
   return rest.trim() ? rest.trim() : null;
 }
 
-/** A stable, flat name for a source file under imports/<tool>/. */
+/** A stable, flat name for a source file under imports/<harness>/. */
 function copyName(ctx: Ctx, file: string): string {
   const rel = path.relative(ctx.home, file);
   const base = rel.startsWith('..') ? file : rel;

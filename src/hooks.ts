@@ -22,7 +22,7 @@ import { readFacts } from './facts.js';
 import { topicContext, topicIndex, topicsForProject, topicsForPrompt } from './scopes.js';
 
 /**
- * Session hooks. Each tool runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
+ * Session hooks. Each harness runs `friday hook <event> --tool <id>` with the event as JSON on stdin:
  * - start: print notes from earlier sessions in this project, which the tool adds to the model's context.
  *   The global instructions can't do this: they are the same in every repository.
  * - prompt: bring in a topic the prompt names (memory/topics), once per session.
@@ -52,19 +52,19 @@ export function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string):
 // ---------- the user's own hooks ----------
 
 /**
- * A hook the user wants in every tool: ~/.friday/hooks/<name>/HOOK.md, with the script beside it.
+ * A hook the user wants in every harness: ~/.friday/hooks/<name>/HOOK.md, with the script beside it.
  *
  *   ---
  *   on: pre-tool              # start, prompt, pre-tool, post-tool, stop, end, compact
  *   match: Bash               # pre-tool and post-tool: regex on the tool's name for a tool call
  *   copilot.match: bash       # tool names differ, so a tool can have its own
  *   run: node ./check.mjs     # ./ is the hook's folder
- *   only: claude, codex       # optional: just these tools
+ *   only: claude, codex       # optional: just these harnesses
  *   timeout: 30
  *   ---
  *
- * Each tool runs `friday hook run <name> --tool <id>`, and Friday runs the script with the tool's event
- * on stdin and passes back its output and exit code, so the same script serves every tool. FRIDAY_TOOL
+ * Each harness runs `friday hook run <name> --tool <id>`, and Friday runs the script with the tool's event
+ * on stdin and passes back its output and exit code, so the same script serves every harness. FRIDAY_TOOL
  * says which tool called, because what a hook prints to block or add context differs per tool.
  */
 export const USER_HOOK_EVENTS: UserHookEvent[] = ['start', 'prompt', 'pre-tool', 'post-tool', 'stop', 'end', 'compact'];
@@ -121,7 +121,7 @@ export function loadUserHooks(ctx: Ctx, onError?: (msg: string) => void): UserHo
   return out;
 }
 
-/** The user's hooks this tool gets: enabled, meant for it, on an event it has. */
+/** The user's hooks this harness gets: enabled, meant for it, on an event it has. */
 export function userHooksFor(ctx: Ctx, adapter: AdapterSpec): Array<UserHook & { event: string; matcher?: string }> {
   const names = adapter.hooks?.names ?? {};
   return loadUserHooks(ctx)
@@ -220,13 +220,13 @@ function withoutOurs(hooks: Record<string, unknown>): Record<string, Group[]> {
 export interface HookReport {
   file: string;
   events: HookEvent[];
-  /** The user's own hooks written for this tool. */
+  /** The user's own hooks written for this harness. */
   user: string[];
   status: 'written' | 'current' | 'unreadable';
   notice?: string;
 }
 
-/** The events Friday installs for this tool: `start` and `prompt` always, capture events unless capture is off. */
+/** The events Friday installs for this harness: `start` and `prompt` always, capture events unless capture is off. */
 function wantedEvents(cfg: Config, adapter: AdapterSpec): Array<[HookEvent, string]> {
   if (!cfg.hooks) return [];
   return (Object.entries(adapter.hooks!.events) as Array<[HookEvent, string]>).filter(([e]) => e === 'start' || e === 'prompt' || cfg.capture !== 'off');
@@ -305,6 +305,11 @@ export function uninstallHooks(ctx: Ctx, adapter: AdapterSpec): boolean {
   if (!hasOurHooks(existing)) return false;
   const next = render(ctx, adapter, existing, []);
   return next !== null && apply(ctx, file, existing, next);
+}
+
+/** Whether nothing would be left of a hooks file without Friday's hooks. */
+export function onlyOurHooks(ctx: Ctx, adapter: AdapterSpec, text: string): boolean {
+  return hasOurHooks(text) && render(ctx, adapter, text, []) === '';
 }
 
 export function hasOurHooks(text: string | null): boolean {
@@ -410,7 +415,7 @@ export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo 
   return parts.join('\n');
 }
 
-/** The prompt text a tool passes to its prompt hook, under each tool's field name. */
+/** The prompt text a tool passes to its prompt hook, under each harness's field name. */
 export function promptOf(input: HookInput): string {
   for (const k of ['prompt', 'userPrompt', 'initialPrompt']) if (typeof input[k] === 'string') return input[k] as string;
   return '';
@@ -444,7 +449,7 @@ export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: strin
     return 'pointer';
   }
 
-  // full: bring this tool's sessions into the archive (sessions/, scrubbed, in git). The tool's own
+  // full: bring this harness's sessions into the archive (sessions/, scrubbed, in git). The tool's own
   // transcript is the source, so Friday writes no second copy; tools whose sessions can't be read
   // (Devin Desktop, cloud sessions) are saved by the agent with save-conversation instead.
   const r = archiveSessions(ctx, { tool: adapter.id });

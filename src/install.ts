@@ -11,8 +11,6 @@ import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-
 import { scheduleFiles } from './schedule.js';
 import { isOurLauncher, launcherPath, pathFiles } from './self.js';
 import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './hooks.js';
-import { type McpReport, mcpWarnings } from './mcp-register.js';
-import { plural } from './ui.js';
 import { type SubagentReport, installSubagents, installedSubagents, removeSubagents } from './subagents.js';
 
 export const MANAGED_MARKER = '.friday-managed';
@@ -71,13 +69,22 @@ function installSkills(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Pick<Instal
   return { skillsDir: dir, skills, skippedSkills };
 }
 
-export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): InstallReport {
+/** Write everything a harness gets. `tell` hears of each part as it is in place: what it is, and how much of it where. */
+export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tell: (part: string, where: string) => void = () => {}): InstallReport {
   const target = instructionTarget(ctx, adapter);
   const body = renderInstructions(ctx, cfg, adapter);
   const existing = readText(target);
   const next = adapter.instructions.mode === 'file' ? fileModeContent(adapter, body) : upsertBlock(existing, body);
   const changed = writeText(ctx, target, next);
-  return { id: adapter.id, target, changed, ...installSkills(ctx, cfg, adapter), sandbox: allowSandboxWrites(ctx, adapter), hooks: installHooks(ctx, cfg, adapter), agents: installSubagents(ctx, adapter) };
+  tell('Instructions', pretty(target, ctx));
+  const skills = installSkills(ctx, cfg, adapter);
+  if (skills.skills.length) tell('Skills', `${skills.skills.length} in ${pretty(skills.skillsDir!, ctx)}`);
+  const sandbox = allowSandboxWrites(ctx, adapter);
+  const hooks = installHooks(ctx, cfg, adapter);
+  if (hooks && (hooks.events.length || hooks.user.length)) tell('Hooks', `${hooks.events.length + hooks.user.length} in ${pretty(hooks.file, ctx)}`);
+  const agents = installSubagents(ctx, adapter);
+  if (agents?.written.length) tell('Subagents', `${agents.written.length} in ${pretty(resolvePath(adapter.agents!.dir, ctx), ctx)}`);
+  return { id: adapter.id, target, changed, ...skills, sandbox, hooks, agents };
 }
 
 /** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
@@ -159,9 +166,9 @@ export function removeHarness(ctx: Ctx, cfg: Config, id: string): void {
 export const PENDING_SYNC = '.pending-sync';
 
 /**
- * Re-render every installed tool. Called after any memory change so all tools stay current.
+ * Re-render every installed harness. Called after any memory change so all tools stay current.
  *
- * From inside a sandboxed agent (Codex) the memory write succeeds but other tools' config files
+ * From inside a sandboxed agent (Codex) the memory write succeeds but other harnesses' config files
  * are read-only. That's expected: the note is saved, and the next sync from anywhere else
  * (any friday command that changes memory, or `friday sync`) catches the tools up.
  */
@@ -174,7 +181,7 @@ export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean 
       adapter = getAdapter(ctx, id);
     } catch (e) {
       if (e instanceof FridayError) {
-        ctx.out(`  ! ${id} was skipped: Friday doesn't know this tool. Its file in ~/.friday/adapters may be gone.`);
+        ctx.out(`  ! ${id} was skipped: Friday doesn't know this harness. Its file in ~/.friday/adapters may be gone.`);
         continue;
       }
       throw e;
@@ -197,17 +204,6 @@ export function pendingSync(ctx: Ctx): string[] {
   return (readText(path.join(ctx.fridayHome, PENDING_SYNC)) ?? '').split('\n').filter(Boolean);
 }
 
-/** One tool's install in a few words, and what needs a look. */
-export function describeInstall(ctx: Ctx, r: InstallReport, mcp: McpReport[]): { did: string; warnings: string[] } {
-  const did = ['instructions'];
-  if (r.skills.length) did.push(plural(r.skills.length, 'skill'));
-  if (r.hooks?.events.length || r.hooks?.user.length) did.push('hooks');
-  if (r.agents?.written.length) did.push(plural(r.agents.written.length, 'subagent'));
-  const servers = mcp.filter((m) => m.status === 'registered' || m.status === 'current').length;
-  if (servers) did.push(plural(servers, 'MCP server'));
-  return { did: did.join(', '), warnings: [...installWarnings(ctx, r), ...mcpWarnings(mcp)] };
-}
-
 /** What Friday left alone, and what the user has to do themselves. */
 export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
   const out = [
@@ -216,7 +212,7 @@ export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
   ];
   if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${pretty(r.hooks.file, ctx)} isn't valid JSON. Fix it, then run \`friday sync\`.`);
   if (r.hooks?.notice) out.push(r.hooks.notice);
-  if (r.sandbox?.snippet) out.push(`To let this tool save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
+  if (r.sandbox?.snippet) out.push(`To let this harness save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
   return out;
 }
 

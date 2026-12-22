@@ -8,14 +8,15 @@ import { buildCommands } from './commands/build.js';
 import { hook } from './commands/hook.js';
 import { memoryCommands } from './commands/memory.js';
 import { setupCommands } from './commands/setup.js';
-import { editedByHand, loadConfig, tryConfig } from './config.js';
+import { DEFAULT_CONFIG, editedByHand, loadConfig, tryConfig } from './config.js';
 import { Cancelled, createCtx, type Ctx, FridayError, pretty } from './context.js';
 import { isWriteDenied } from './fsx.js';
 import { findCommand, overview, page } from './help.js';
 import { serve } from './mcp.js';
 import { updateNotice } from './notice.js';
+import { arrived } from './presence.js';
 import { buildInfo, buildOrigin, versionLine } from './self.js';
-import { lookFor, paint, say, style } from './ui.js';
+import { list, lookFor, paint, say, style } from './ui.js';
 import { upgradeHome } from './upgrade.js';
 
 /** Started by the tools themselves. stdout is the protocol, so anything Friday says goes to stderr. */
@@ -31,7 +32,7 @@ export const HANDLERS: Record<string, Handler> = { ...setupCommands, ...memoryCo
 /** Commands a tool runs: their output is the tool's, so Friday adds no word of its own. */
 const FOR_TOOLS = new Set(['hook', 'mcp']);
 
-/** What follows `tool run <name>`, or the `--` of `server add`, belongs to that tool or server, options included. */
+/** What follows `tool run <name>`, or the `--` of `server add`, belongs to that harness or server, options included. */
 function splitRest(argv: string[]): { own: string[]; rest: string[] } {
   if (/^tools?$/.test(argv[0] ?? '') && argv[1] === 'run' && argv.length > 3) return { own: argv.slice(0, 3), rest: argv.slice(argv[3] === '--' ? 4 : 3) };
   const at = argv.indexOf('--');
@@ -71,7 +72,9 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
   if (ctx.dryRun && command.name !== 'install') say(ctx, '\nA dry run: nothing was changed.');
   // Beside the answer, not in it: on stderr, and only for a person.
   if (ctx.look.width) {
-    if (editedByHand(ctx)) ctx.note(paint(ctx, '\nfriday.json was edited. `friday sync` brings your tools in line with it.'));
+    if (editedByHand(ctx)) ctx.note(paint(ctx, '\nfriday.json was edited. `friday sync` brings your harnesses in line with it.'));
+    const here = command.name === 'status' || command.name === 'doctor' ? [] : arrived(ctx, tryConfig(ctx) ?? DEFAULT_CONFIG);
+    if (here.length) ctx.note(paint(ctx, `\n${list(here.map((a) => a.name))} ${here.length > 1 ? 'are' : 'is'} on this computer now. \`friday sync\` adds Friday.`));
     if (command.name !== 'update') updateNotice(ctx, tryConfig(ctx));
   }
   return code;

@@ -1,13 +1,15 @@
 /**
- * Onboarding a tool Friday doesn't ship: `friday adapter new` writes a JSON adapter to start from,
+ * Onboarding a harness Friday doesn't ship: `friday adapter new` writes a JSON adapter to start from,
  * `friday adapter check` says what each part of it would do on this machine, before `install` writes
- * anything. The `friday-add-harness` skill walks an agent through filling it in from the tool's docs.
+ * anything. The `friday-add-harness` skill walks an agent through filling it in from the harness's docs.
  */
 import path from 'node:path';
 import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../context.js';
 import type { Config } from '../config.js';
 import { exists, findBin, readText, writeText } from '../fsx.js';
-import { renderInstructions } from '../instructions.js';
+import { renderInstructions, renderSkill } from '../instructions.js';
+import { isOurLauncher, launcherPath } from '../self.js';
+import { SKILLS } from '../templates.js';
 import { adapterSources } from '../transcripts.js';
 import { BUILTIN_ADAPTERS } from './builtin.js';
 import { customAdapterDir, loadAdapters, validateAdapter } from './registry.js';
@@ -76,12 +78,24 @@ export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: s
   let spec: object;
   if (opts.like) {
     const like = BUILTIN_ADAPTERS.find((a) => a.id === opts.like);
-    if (!like) throw new FridayError(`--like takes a built-in tool: ${BUILTIN_ADAPTERS.map((a) => a.id).join(', ')}`);
+    if (!like) throw new FridayError(`--like takes a built-in harness: ${BUILTIN_ADAPTERS.map((a) => a.id).join(', ')}`);
     if (like.id === id) throw new FridayError(`To change ${like.name}'s own adapter, copy it: friday adapters --json`);
     spec = likeBuiltin(id, name, like);
   } else spec = skeleton(id, name);
   writeText(ctx, file, JSON.stringify(spec, null, 2) + '\n');
   return file;
+}
+
+/** What to paste into an AI that can run commands, so it adds a harness Friday doesn't know. The guide it points to holds the steps. */
+export function harnessPrompt(ctx: Ctx, name?: string): string {
+  const friday = isOurLauncher(ctx) ? launcherPath(ctx) : 'friday';
+  return `Add ${name || 'the AI harness you run in'} to Friday, my personal AI. Run this in the terminal and follow the steps it prints: ${/\s/.test(friday) ? `"${friday}"` : friday} adapter guide`;
+}
+
+/** The steps for adding a harness: the friday-add-harness skill, for an AI that doesn't have Friday's skills yet. */
+export function harnessGuide(ctx: Ctx, cfg: Config): string {
+  const own = readText(path.join(ctx.fridayHome, 'skills', 'friday-add-harness', 'SKILL.md'));
+  return renderSkill(ctx, cfg, own ?? SKILLS['friday-add-harness']!).replace(/^---\n[\s\S]*?\n---\n/, '').trim();
 }
 
 export interface AdapterCheck {
@@ -91,7 +105,7 @@ export interface AdapterCheck {
   warnings: number;
 }
 
-/** What each part of an adapter would do here: paths, programs, collisions with other tools, the rendered size. */
+/** What each part of an adapter would do here: paths, programs, collisions with other harnesses, the rendered size. */
 export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCheck {
   const lines: string[] = [];
   let problems = 0;
@@ -129,7 +143,7 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   const shown = (p: string) => pretty(p, ctx);
   if (spec._todo) warn('_todo is still in the file: finish those steps, then delete it');
 
-  // Paths another tool already uses: installing would write into that tool's files.
+  // Paths another harness already uses: installing would write into that harness's files.
   const others = loadAdapters(ctx).filter((a) => a.id !== spec.id);
   const owner = (p: string, pick: (a: AdapterSpec) => PathSpec | undefined) => others.find((a) => {
     const q = pick(a);
@@ -143,7 +157,7 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   const instr = where(spec.instructions.path);
   const taken = owner(instr, (a) => a.instructions.path);
   const folder = exists(path.dirname(instr));
-  if (taken) problem(`instructions  ${shown(instr)} is ${taken.name}'s file; give this tool its own`);
+  if (taken) problem(`instructions  ${shown(instr)} is ${taken.name}'s file; give this harness its own`);
   else if (spec.instructions.mode === 'file' && exists(instr) && !(readText(instr) ?? '').includes('friday:start')) problem(`instructions  ${shown(instr)} exists and isn't Friday's: use mode "block" for a file the user also writes`);
   else (folder ? ok : warn)(`instructions  ${shown(instr)}  [${spec.instructions.mode === 'block' ? 'managed block' : 'own file'}]${folder ? '' : '  (its folder doesn\'t exist yet: is this where the tool looks?)'}`);
   try {

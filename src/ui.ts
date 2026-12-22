@@ -109,18 +109,20 @@ export function table(ctx: Ctx, header: string[], body: string[][], indent = 2):
   return [style(ctx, 'dim', line(header)), ...body.map(line)];
 }
 
-/** A step that takes a moment: shown while it runs, then ticked in place. Piped, only the result prints. */
-export function step<T>(ctx: Ctx, label: string, work: () => T, done: (r: T) => string = () => label): T {
+/** A step that takes a moment: shown while it runs, then ticked in place. Piped, only the result prints, and nothing when `done` has nothing to say. */
+export function step<T>(ctx: Ctx, label: string, work: () => T, done: (r: T) => string | undefined = () => label, indent = 2): T {
+  const pad = ' '.repeat(indent);
   const live = ctx.write && ctx.look.width;
-  if (live) ctx.write!(paint(ctx, `  … ${label}`).split('\n')[0]!);
+  if (live) ctx.write!(paint(ctx, `${pad}… ${label}`).split('\n')[0]!);
   try {
     const r = work();
     if (live) ctx.write!('\r\x1b[2K');
-    say(ctx, `  ✓ ${done(r)}`);
+    const line = done(r);
+    if (line !== undefined) say(ctx, `${pad}✓ ${line}`);
     return r;
   } catch (e) {
     if (live) ctx.write!('\r\x1b[2K');
-    say(ctx, `  ✗ ${label}`);
+    say(ctx, `${pad}✗ ${label}`);
     throw e;
   }
 }
@@ -128,6 +130,13 @@ export function step<T>(ctx: Ctx, label: string, work: () => T, done: (r: T) => 
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 export const list = (names: string[], max = 6): string => (names.length > max ? `${names.slice(0, max).join(', ')} and ${names.length - max} more` : names.join(', '));
+
+/** A size the way a person reads it: `340 KB`, `96 MB`, `1.2 GB`. */
+export function size(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('en-US')} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 1024 ? `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+}
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 

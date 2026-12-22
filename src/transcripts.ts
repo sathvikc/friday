@@ -405,6 +405,8 @@ export interface TranscriptSource {
   /** A file, or `<db>#<session id>` for a session inside a database. */
   file: string;
   mtime: Date;
+  /** Its size on disk, tool output and all; for a session in a database, of its text. */
+  bytes: number;
   /** One conversation, even when it spans several files (adapter `transcripts.key`). */
   key: string;
   started: Date;
@@ -459,6 +461,7 @@ export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
           file: `${db}#${s.id}`,
           key: keyOf(`${db}#${s.id}`),
           mtime: s.mtime,
+          bytes: s.turns.reduce((n, t) => n + t.text.length, 0),
           started: s.started,
           cwd: () => s.cwd,
           turns: (o: { dedupe?: boolean } = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)),
@@ -475,6 +478,7 @@ export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
           file,
           key: keyOf(file),
           mtime: st.mtime,
+          bytes: st.size,
           started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
           cwd: () => transcriptCwd(file),
           turns: (o: { dedupe?: boolean } = {}) => input.format === 'vscode-chat' ? readVscodeTurns(file, o) : readTurns(file, o),
@@ -487,7 +491,7 @@ export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   return out;
 }
 
-/** Every tool's transcripts the user lets Friday read (`chats.since`), newest first; subagent threads are left out before the cap applies. */
+/** Every harness's transcripts the user lets Friday read (`chats.since`), newest first; subagent threads are left out before the cap applies. */
 export function transcriptSources(ctx: Ctx, max = Infinity, tool?: string): TranscriptSource[] {
   const since = chatsSince(ctx)?.getTime() ?? 0;
   return loadAdapters(ctx)
@@ -522,7 +526,7 @@ export function isJobRun(cwd: string | undefined): boolean {
   return !!cwd && /(^|[\\/])friday-job-[^\\/]*[\\/]?$/.test(cwd);
 }
 
-/** BM25-ranked search over the user and assistant turns of every tool's local transcripts (the newest 300). */
+/** BM25-ranked search over the user and assistant turns of every harness's local transcripts (the newest 300). */
 export function searchTranscripts(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
   const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: Turn['role']; mtime: Date }> = [];
   for (const { tool, file, mtime, turns, cwd } of transcriptSources(ctx, 300)) {

@@ -61,7 +61,7 @@ export class Call {
   constructor(
     readonly ctx: Ctx,
     readonly args: Args,
-    /** What follows `tool run <name>` or `server add <name> --`: it belongs to that tool or server, options included. */
+    /** What follows `tool run <name>` or `server add <name> --`: it belongs to that harness or server, options included. */
     readonly rest: string[] = [],
   ) {
     this.say = (line = '') => say(ctx, line);

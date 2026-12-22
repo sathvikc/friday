@@ -21,6 +21,34 @@ export function exists(p: string): boolean {
   return fs.existsSync(p);
 }
 
+const FOLDERS = ['.cache', 'folders.json'];
+
+/** Make a folder, and note the ones outside ~/.friday that weren't there, so taking Friday out can remove them again. */
+function makeDir(ctx: Ctx, dir: string): void {
+  const made: string[] = [];
+  for (let at = path.resolve(dir); !exists(at) && path.dirname(at) !== at; at = path.dirname(at)) made.push(at);
+  fs.mkdirSync(dir, { recursive: true });
+  if (!made.length || !path.relative(ctx.fridayHome, dir).startsWith('..') || !exists(ctx.fridayHome)) return;
+  const file = path.join(ctx.fridayHome, ...FOLDERS);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify([...new Set([...readJson<string[]>(file, []), ...made])])}\n`);
+}
+
+/** Remove the folders Friday made that are empty now. One with anything in it stays, and so does any it didn't make. */
+export function removeMadeFolders(ctx: Ctx): void {
+  const file = path.join(ctx.fridayHome, ...FOLDERS);
+  if (ctx.dryRun || !exists(file)) return;
+  const kept = readJson<string[]>(file, []).sort((a, b) => b.length - a.length).filter((dir) => {
+    try {
+      fs.rmdirSync(dir);
+      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+  });
+  fs.writeFileSync(file, `${JSON.stringify(kept)}\n`);
+}
+
 /** Atomic write. Returns true if the file changed (or would change in dry-run). */
 export function writeText(ctx: Ctx, p: string, content: string): boolean {
   const prev = readText(p);
@@ -33,7 +61,7 @@ export function writeText(ctx: Ctx, p: string, content: string): boolean {
     ctx.out(`  [dry-run] ${prev === null ? 'create' : 'update'} ${pretty(p, ctx)}`);
     return true;
   }
-  fs.mkdirSync(path.dirname(p), { recursive: true });
+  makeDir(ctx, path.dirname(p));
   const tmp = `${p}.friday-tmp-${process.pid}`;
   fs.writeFileSync(tmp, content);
   fs.renameSync(tmp, p);
@@ -45,7 +73,7 @@ export function appendText(ctx: Ctx, p: string, content: string): void {
     ctx.out(`  [dry-run] append to ${pretty(p, ctx)}`);
     return;
   }
-  fs.mkdirSync(path.dirname(p), { recursive: true });
+  makeDir(ctx, path.dirname(p));
   fs.appendFileSync(p, content);
 }
 
@@ -67,7 +95,7 @@ export function removePath(ctx: Ctx, p: string): boolean {
 
 export function ensureDir(ctx: Ctx, p: string): void {
   if (ctx.dryRun || fs.existsSync(p)) return;
-  fs.mkdirSync(p, { recursive: true });
+  makeDir(ctx, p);
 }
 
 export function listDir(p: string): string[] {

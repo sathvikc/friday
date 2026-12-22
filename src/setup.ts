@@ -1,16 +1,19 @@
 import { type Ctx, pretty } from './context.js';
 import { type Config, DEFAULT_CONFIG, loadConfig, markApplied, saveConfig, tryConfig } from './config.js';
 import type { AdapterSpec, ModelInfo } from './adapters/types.js';
-import { detectAdapter, loadAdapters } from './adapters/registry.js';
+import { harnessPrompt } from './adapters/check.js';
+import { loadAdapters } from './adapters/registry.js';
+import { arrived, detectAdapter } from './presence.js';
 import { archiveSessions } from './archive.js';
 import { command, findCli, waitForCli } from './clis.js';
 import { withBackup } from './backup.js';
-import { readText, writeText } from './fsx.js';
+import { readText, removeMadeFolders, writeText } from './fsx.js';
+import { sayHello } from './hello.js';
 import { gitCommit } from './git.js';
 import { initHome } from './home.js';
 import { importFrom } from './import.js';
-import { addHarness, describeInstall, installAdapter, removeHarness, uninstallAdapter } from './install.js';
-import { registerMcp, unregisterMcp } from './mcp-register.js';
+import { addHarness, installAdapter, installWarnings, removeHarness, uninstallAdapter } from './install.js';
+import { mcpWarnings, registerMcp, unregisterMcp } from './mcp-register.js';
 import { cleanForPrompt, curatedPath, dayKey, identityName, teach } from './memory.js';
 import { splitLearned } from './learned.js';
 import { describeRunner, modelsFor } from './models.js';
@@ -18,8 +21,8 @@ import { ask, type Choice, confirm, pickMany, pickOne } from './prompts.js';
 import { type JobRunner, runnerCtx } from './runner.js';
 import { applySchedule } from './schedule.js';
 import { addToPath, ensureLauncher, launcherPath, pathCommand, shellProfile } from './self.js';
-import { adapterSources } from './transcripts.js';
-import { plural, rows, say, step, style, title } from './ui.js';
+import { adapterSources, isJobRun } from './transcripts.js';
+import { list, plural, rows, say, size, step, style, title } from './ui.js';
 
 /**
  * `friday install`: one guided setup, and the same setup without questions. Every answer is collected first and
@@ -28,6 +31,10 @@ import { plural, rows, say, step, style, title } from './ui.js';
  */
 export interface Choices {
   tools: AdapterSpec[];
+  /** Picked, but not on this computer yet: Friday adds itself once they are. */
+  waiting: AdapterSpec[];
+  /** A harness Friday doesn't know: setup ends with a prompt that adds it. */
+  other?: string;
   name: string;
   /** A line about the user, for USER.md. */
   about: string;
@@ -38,7 +45,8 @@ export interface Choices {
   learn: { on: boolean; runners: JobRunner[]; order: Config['job']['order']; backfill: number | 'all' };
   /** The shell startup file to add Friday's folder to. */
   path?: string;
-  mcp: boolean;
+  /** Unset: as each harness has it now. */
+  mcp?: boolean;
 }
 
 export const BACKFILL_DAYS = 90;
@@ -51,30 +59,38 @@ export function defaultChoices(ctx: Ctx): Choices {
   const job = cfg?.job ?? DEFAULT_CONFIG.job;
   return {
     tools: all.filter((a) => (have.length ? have.includes(a.id) : detectAdapter(ctx, a).detected)),
+    waiting: all.filter((a) => cfg?.waiting.includes(a.id)),
     name: cfg ? identityName(ctx) : 'Friday',
     about: '',
     notes: !have.length,
     oldChats: (cfg?.chats.since ?? 'all') === 'all',
     learn: { on: job.enabled, runners: job.runners, order: job.order, backfill: job.liveFrom ? job.backfillDays : BACKFILL_DAYS },
-    mcp: true,
   };
 }
 
 // ---------- picking who works in the background ----------
 
-/** Tools that can work in the background: the ones with a terminal command, installed yet or not. */
+/** Move the harnesses that turned up since they were picked over to the ones Friday goes into now. */
+function welcome(ctx: Ctx, c: Choices): void {
+  const here = c.waiting.filter((a) => detectAdapter(ctx, a).detected);
+  if (!here.length) return;
+  c.waiting = c.waiting.filter((a) => !here.includes(a));
+  c.tools = loadAdapters(ctx).flatMap((a) => [...c.tools, ...here].filter((t) => t.id === a.id));
+}
+
+/** Harnesses that can work in the background: the ones with a terminal command, installed yet or not. */
 export const backgroundTools = (tools: AdapterSpec[]): AdapterSpec[] => tools.filter((a) => a.headless);
 
 const TYPE = '\0type';
 const DEFAULT = '\0default';
 
-/** A tool whose command is here, installing it along the way when it isn't; null when the person skips. */
+/** A harness whose command is here, installing it along the way when it isn't; null when the person skips. */
 async function pickTool(ctx: Ctx, tools: AdapterSpec[]): Promise<AdapterSpec | null> {
   for (;;) {
     let adapter = tools[0]!;
     if (tools.length > 1) {
       const have = tools.map((a) => !!findCli(ctx, a));
-      say(ctx, '\n  Which tool?');
+      say(ctx, '\n  Which harness should do it?');
       adapter = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `needs its ${command(a)} command first`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
     }
     const next = await waitForCli(ctx, adapter, tools.length > 1);
@@ -83,11 +99,44 @@ async function pickTool(ctx: Ctx, tools: AdapterSpec[]): Promise<AdapterSpec | n
 }
 
 async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<JobRunner | null> {
-  const adapter = await pickTool(ctx, tools);
-  if (!adapter) return null;
-  const known = step(ctx, `Asking ${adapter.name} for its models`, () => modelsFor(runnerCtx(ctx, cfg), cfg, adapter), (m) => (m.length ? `${adapter.name} lists ${plural(m.length, 'model')}` : `${adapter.name} doesn't list its models`));
+  for (;;) {
+    const adapter = await pickTool(ctx, tools);
+    if (!adapter) return null;
+    for (;;) {
+      const runner = await pickModel(ctx, cfg, adapter);
+      const next = await tryOut(ctx, cfg, adapter, runner, tools.length > 1);
+      if (next === 'keep') return runner;
+      if (next === 'harness') break;
+      if (next === 'skip') return null;
+    }
+  }
+}
+
+/** Offer to test what was picked, right there, and on a failure what to do about it. */
+async function tryOut(ctx: Ctx, cfg: Config, a: AdapterSpec, r: JobRunner, others: boolean): Promise<'keep' | 'model' | 'harness' | 'skip'> {
+  say(ctx);
+  if (!(await confirm(ctx, 'Test it now? I ask it to say hello, which is one small model call.', true))) return 'keep';
+  for (;;) {
+    const hello = sayHello(ctx, cfg, a, r);
+    if (hello.ok) return 'keep';
+    say(ctx, `  ! ${hello.why}\n`);
+    const pickAgain = hello.trouble === 'model' || hello.trouble === 'effort';
+    const next = await pickOne<'again' | 'model' | 'harness' | 'keep' | 'skip'>(ctx, [
+      { label: 'Try again', value: 'again', on: !pickAgain },
+      { label: 'Pick another model', value: 'model', on: pickAgain },
+      ...(others ? [{ label: 'Pick another harness', value: 'harness' as const }] : []),
+      { label: 'Keep it anyway', hint: 'test it later with friday job test', value: 'keep' },
+      { label: 'Skip for now', hint: 'set it up later with friday job on', value: 'skip' },
+    ]);
+    if (next !== 'again') return next;
+  }
+}
+
+async function pickModel(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Promise<JobRunner> {
+  const known = adapter.models?.discover || adapter.models?.known ? step(ctx, `Asking ${adapter.name} for its models`, () => modelsFor(runnerCtx(ctx, cfg), cfg, adapter), (m) => (m.length ? `${adapter.name} lists ${plural(m.length, 'model')}` : `${adapter.name} didn't list its models`)) : modelsFor(ctx, cfg, adapter);
   const rec = adapter.headless!.recommended;
   say(ctx, `\n  Which model of ${adapter.name}?`);
+  if (!known.length) say(ctx, `  ${adapter.name} doesn't tell me which models you have, so its default is the safe pick. To use another, type its name exactly as ${adapter.name} shows it.`);
   if (adapter.models?.find) say(ctx, `  To see them yourself: ${adapter.models.find}`);
   const hint = (m: ModelInfo) => [m.name && m.name !== m.id ? m.name : '', m.price ? `$${m.price.input} / $${m.price.output} per million tokens` : ''].filter(Boolean).join(', ');
   const choices: Array<Choice<string>> = [
@@ -97,7 +146,10 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
     ...(adapter.headless!.model ? [{ label: 'Type a name', value: TYPE }] : []),
   ];
   let model = await pickOne(ctx, choices);
-  if (model === TYPE) model = (await ask(ctx, 'Model name')) || DEFAULT;
+  if (model === TYPE) {
+    model = (await ask(ctx, 'Model name')) || DEFAULT;
+    if (model !== DEFAULT && known.length && !known.some((m) => m.id === model)) say(ctx, `  ! "${model}" isn't on ${adapter.name}'s list. It may still work; the test shows it.`);
+  }
   const runner: JobRunner = { tool: adapter.id, ...(model === DEFAULT ? {} : { model }) };
   const info = known.find((m) => m.id === model);
   const setting = info?.tiers && adapter.headless!.tier ? 'tier' : info?.efforts?.length && adapter.headless!.effort ? 'effort' : undefined;
@@ -108,7 +160,7 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
     const at = Math.max(0, values.indexOf(suggested ?? values[0]!));
     runner[setting] = await pickOne(ctx, values.map((v, i) => ({ label: v, hint: v === suggested ? 'suggested' : '', value: v, on: i === at })));
   } else if (adapter.headless!.effort) {
-    // The tool takes an effort but doesn't say which its models accept.
+    // It takes an effort but doesn't say which its models accept.
     say(ctx, `\n  How much effort? ${adapter.name} doesn't say which efforts this model takes, so its own default is the safe pick.`);
     const effort = await pickOne(ctx, [{ label: 'Its default', value: '', on: true }, ...['low', 'medium', 'high'].map((v) => ({ label: v, value: v }))]);
     if (effort) runner.effort = effort;
@@ -116,7 +168,7 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
   return runner;
 }
 
-/** Ask which tools do background work, with which model, and how they share it. None picked: the person skipped. */
+/** Ask which harnesses do background work, with which model, and how they share it. None picked: the person skipped. */
 export async function pickRunners(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<{ runners: JobRunner[]; order: Config['job']['order'] }> {
   const runners: JobRunner[] = [];
   const name = (r: JobRunner) => describeRunner(r, tools.find((a) => a.id === r.tool)?.name);
@@ -124,7 +176,7 @@ export async function pickRunners(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): 
     const r = await pickRunner(ctx, cfg, tools);
     if (!r) break;
     if (!runners.some((x) => name(x) === name(r))) runners.push(r);
-    say(ctx, `  ✓ ${runners.map(name).join(', then ')}\n`);
+    say(ctx, runners.length > 1 ? `  ✓ ${runners.map(name).join(', then ')}\n` : '');
   } while (await confirm(ctx, 'Add another, to step in or share the work?', false));
   let order: Config['job']['order'] = 'in-order';
   if (runners.length > 1) {
@@ -155,6 +207,9 @@ export async function askBackfill(ctx: Ctx, current: number | 'all'): Promise<nu
 // ---------- the steps ----------
 
 interface Step {
+  /** The question, as the step's title. */
+  question: string;
+  /** What the review calls it. */
   name: string;
   about: string;
   later: string;
@@ -163,123 +218,182 @@ interface Step {
   answer: (c: Choices) => string;
 }
 
+const UNNAMED = 'the AI harness you run in';
+
 const quiet = (ctx: Ctx): Ctx => ({ ...ctx, dryRun: true, out: () => {} });
 
 const learning = (c: Choices): string => {
-  if (!c.learn.on || !c.learn.runners.length) return 'Off';
-  const who = c.learn.runners.map((r) => describeRunner(r, c.tools.find((a) => a.id === r.tool)?.name)).join(c.learn.order === 'take-turns' ? ' and ' : ', then ');
-  const back = !c.oldChats || c.learn.backfill === 0 ? 'new chats only' : c.learn.backfill === 'all' ? 'all older chats too' : `chats from the last ${plural(c.learn.backfill, 'day')} too`;
-  return `On, with ${who}${c.learn.order === 'take-turns' && c.learn.runners.length > 1 ? ', taking turns' : ''}; ${back}`;
+  if (!c.learn.on || !c.learn.runners.length) return 'Not now';
+  const who = c.learn.runners.map((r) => describeRunner(r, [...c.tools, ...c.waiting].find((a) => a.id === r.tool)?.name)).join(c.learn.order === 'take-turns' ? ' and ' : ', then ');
+  const back = !c.oldChats || c.learn.backfill === 0 ? 'new chats' : c.learn.backfill === 'all' ? 'new chats and all past ones' : `new chats and the last ${plural(c.learn.backfill, 'day')}`;
+  return `From ${back}, with ${who}${c.learn.order === 'take-turns' && c.learn.runners.length > 1 ? ', taking turns' : ''}`;
 };
+
+/** How many chats a harness has here, and their size on disk. Only looks at the files, so it is quick. */
+function chatsIn(ctx: Ctx, a: AdapterSpec): { chats: number; bytes: number } {
+  const all = adapterSources(ctx, a).filter((s) => !isJobRun(s.cwd()));
+  return { chats: new Set(all.map((s) => s.key)).size, bytes: all.reduce((n, s) => n + s.bytes, 0) };
+}
 
 function steps(ctx: Ctx): Step[] {
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
-  const chats = (c: Choices) => c.tools.reduce((n, a) => n + adapterSources(ctx, a).length, 0);
+  const counted = new Map<string, ReturnType<typeof chatsIn>>();
+  const count = (a: AdapterSpec) => counted.get(a.id) ?? counted.set(a.id, chatsIn(ctx, a)).get(a.id)!;
+  const chats = (c: Choices) => c.tools.reduce((n, a) => n + count(a).chats, 0);
   const noteFiles = (c: Choices) => [...new Set(c.tools.flatMap((a) => importFrom(quiet(ctx), a).files.map((f) => f.source)))];
   const notes = (c: Choices) => noteFiles(c).length;
   return [
     {
-      name: 'Tools',
-      about: 'Friday adds its memory to each tool you pick, in that tool\'s own settings. Your files are backed up first and your own text in them stays as it is.',
-      later: '`friday install <tool>`, `friday uninstall <tool>`',
+      question: 'Which harnesses should I work in?',
+      name: 'Harnesses',
+      about: 'A harness is an AI app you already use, like Copilot, Devin, Codex or Claude Code. I add my memory to each one you pick, in its own settings. Your files are backed up first, and what you wrote in them stays.',
+      later: '`friday install <harness>`, `friday uninstall <harness>`',
       ask: async (c) => {
         const all = loadAdapters(ctx);
-        const installed = cfg.harnesses;
         for (;;) {
-          c.tools = await pickMany(ctx, all.map((a) => ({
+          const row = (a: AdapterSpec): Choice<AdapterSpec | null> => ({
             label: a.name,
-            hint: installed.includes(a.id) ? 'has Friday' : detectAdapter(ctx, a).detected ? 'found' : 'not found',
+            hint: cfg.harnesses.includes(a.id) ? "I'm in it" : detectAdapter(ctx, a).detected ? 'found' : 'not on this computer',
             value: a,
-            on: c.tools.includes(a),
-          })));
-          if (c.tools.length) return;
-          say(ctx, '  ! Pick at least one tool, or press Ctrl-C to stop.');
+            on: c.tools.includes(a) || c.waiting.includes(a),
+          });
+          const answer = await pickMany(ctx, [...all.map(row), { label: "Mine isn't listed", hint: 'I give you a prompt that adds it', value: null, on: !!c.other }]);
+          const picked = answer.filter((a) => a !== null);
+          const missing = picked.filter((a) => !detectAdapter(ctx, a).detected);
+          c.tools = picked.filter((a) => !missing.includes(a));
+          c.waiting = [];
+          if (missing.length) await askMissing(ctx, c, missing, missing.every((a) => cfg.harnesses.includes(a.id)));
+          c.other = answer.includes(null) ? (await ask(ctx, 'What is yours called?', c.other)) || UNNAMED : undefined;
+          if (c.tools.length || c.waiting.length || c.other) return;
+          say(ctx, '  ! Pick at least one, or press Ctrl-C to stop.');
         }
       },
-      answer: (c) => c.tools.map((t) => t.name).join(', '),
+      answer: (c) => {
+        const out = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
+        return [
+          c.tools.length ? list(c.tools.map((t) => t.name)) : 'None yet',
+          ...(c.waiting.length ? [`${list(c.waiting.map((t) => t.name))} once ${c.waiting.length > 1 ? 'they are' : 'it is'} on this computer`] : []),
+          ...(c.other ? [`${c.other === UNNAMED ? 'Yours' : c.other} with a prompt, at the end`] : []),
+          ...(out.length ? [`I come out of ${list(out.map((t) => t.name))}`] : []),
+        ].join('. ');
+      },
     },
     {
-      name: 'You and your AI',
-      about: 'What to call your AI, and a line about you so it doesn\'t start from nothing. Friday learns the rest as you go.',
+      question: 'What would you like to call me?',
+      name: 'You and me',
+      about: "And what should I know about you? A line is enough, so I don't start from nothing. I learn the rest as we go.",
       later: '`friday edit soul`, `friday edit user`',
       ask: async (c) => {
-        c.name = await ask(ctx, 'Its name', c.name);
+        c.name = await ask(ctx, 'Call me', c.name);
         const have = cleanForPrompt(splitLearned(readText(curatedPath(ctx, 'user')) ?? '').own);
-        if (have) say(ctx, `  USER.md already has ${plural(have.split('\n').filter(Boolean).length, 'line')} about you.`);
+        if (have) say(ctx, `  You already told me ${plural(have.split('\n').filter(Boolean).length, 'thing')} about you.`);
         c.about = await ask(ctx, `About you${have ? ', to add' : ', like what you do'}. ${style(ctx, 'dim', 'Enter skips')}`, c.about);
       },
-      answer: (c) => `${c.name}${c.about ? `. About you: "${c.about}"` : ''}`,
+      answer: (c) => `You call me ${c.name}${c.about ? `. About you: "${c.about}"` : ''}`,
     },
     {
-      name: 'What your tools already know',
-      about: 'Instructions and memories you already have in those tools can be copied into Friday, so all of them can use them. The originals stay.',
+      question: 'Can I copy the instructions you already gave them?',
+      name: 'Instructions',
+      about: 'If you wrote instructions or notes in one of these harnesses, I keep a copy, so all of them can use it. The originals stay where they are.',
       later: '`friday import`',
       ask: async (c) => {
         const n = notes(c);
         if (!n) {
-          say(ctx, '  Nothing to copy: these tools have no instructions or memories of yours yet.');
+          say(ctx, "  There are none yet, so there's nothing to copy.");
           c.notes = false;
           return;
         }
         for (const f of noteFiles(c).slice(0, 6)) say(ctx, `      ${pretty(f, ctx)}`);
         if (n > 6) say(ctx, `      and ${n - 6} more`);
+        say(ctx);
         c.notes = await confirm(ctx, `Copy ${n === 1 ? 'it' : `these ${n}`}?`, c.notes);
       },
       answer: (c) => (c.notes && notes(c) ? `Copy ${plural(notes(c), 'file')}` : 'Copy nothing'),
     },
     {
-      name: 'Old chats',
-      about: 'Your tools keep your chats on this computer. Friday can keep a copy here and make the old ones searchable from every tool. Making them searchable sends nothing anywhere. If you turn learning on next, it can read them too.',
+      question: 'Can I search your past chats?',
+      name: 'Past chats',
+      about: 'Then you can ask "how did we fix that?" in any harness, and I find it. I keep only what you and the AI wrote: no tool calls, no command output. The copy is on this computer, and making it sends nothing anywhere.',
       later: '`friday config chats.since all`, or a date',
       ask: async (c) => {
         const n = chats(c);
-        c.oldChats = n ? await confirm(ctx, `Bring in ${plural(n, 'old chat')}?`, c.oldChats) : true;
-        if (!n) say(ctx, '  No old chats found.');
+        if (!n) {
+          say(ctx, '  There are none yet. New ones become searchable by themselves.');
+          c.oldChats = true;
+          return;
+        }
+        for (const l of rows(ctx, c.tools.filter((a) => count(a).chats).map((a) => [a.name, `${plural(count(a).chats, 'chat')}, ${size(count(a).bytes)}`]), { indent: 6 })) say(ctx, l);
+        say(ctx, `  ${style(ctx, 'dim', 'That size is with tool calls. What I keep is much smaller.')}\n`);
+        c.oldChats = await confirm(ctx, `Make ${n === 1 ? 'it' : `these ${n.toLocaleString('en-US')}`} searchable?`, c.oldChats);
       },
-      answer: (c) => (!c.oldChats ? 'Leave them out; only chats from today on' : chats(c) ? `Bring in ${plural(chats(c), 'chat')}` : 'None found'),
+      answer: (c) => (!c.oldChats ? 'Leave them alone; only chats from today on' : chats(c) ? `Make ${plural(chats(c), 'chat')} searchable` : 'None yet'),
     },
     {
-      name: 'Background learning',
-      about: `Friday can read your finished chats while you work and pick up what's worth remembering: facts about you and your projects, decisions, open work. One of your tools does it: the text of those chats goes to the model you pick there, as it does when you chat in that tool, and it uses that tool's quota, at most ${cfg.job.callsPerDay} model calls a day. It stays off unless you turn it on.`,
+      question: 'Can I learn from your chats?',
+      name: 'Learning',
+      about: `While you work, I can read your finished chats and remember what matters: facts about you and your projects, decisions, how you like things done. A model in one of your harnesses does it, on that harness's quota: at most ${cfg.job.callsPerDay} calls a day. It gets only what you and the AI wrote.\n  I also count the commands you run again and again, without a model, to suggest a shortcut.`,
       later: '`friday job on`, `friday job off`, `friday job use`',
       ask: async (c) => {
-        const able = backgroundTools(c.tools);
+        const able = backgroundTools([...c.tools, ...c.waiting]);
         if (!able.length) {
-          say(ctx, '  None of the tools you picked can do this.');
+          say(ctx, "  The harnesses you picked can't do this.");
           c.learn.on = false;
           return;
         }
-        c.learn.on = await confirm(ctx, 'Turn it on?', c.learn.on);
+        const past = c.oldChats && chats(c) > 0;
+        const at = !c.learn.on ? 'no' : past && c.learn.backfill !== 0 ? 'past' : 'new';
+        const from = await pickOne<'no' | 'new' | 'past'>(ctx, [
+          { label: 'Not now', hint: 'turn it on later with friday job on', value: 'no', on: at === 'no' },
+          { label: 'From new chats', hint: 'the ones you have from today on', value: 'new', on: at === 'new' },
+          ...(past ? [{ label: 'From past chats too', hint: 'you say how far back', value: 'past' as const, on: at === 'past' }] : []),
+        ]);
+        c.learn.on = from !== 'no';
         if (!c.learn.on) return;
+        if (from === 'new') c.learn.backfill = 0;
+        else c.learn.backfill = await askBackfill(ctx, c.learn.backfill || BACKFILL_DAYS);
         const now = c.learn.runners.filter((r) => able.some((a) => a.id === r.tool && findCli(ctx, a)));
         if (now.length && (await confirm(ctx, `Keep ${now.map((r) => describeRunner(r, able.find((a) => a.id === r.tool)!.name)).join(', then ')}?`, true))) c.learn.runners = now;
         else {
           const picked = await pickRunners(ctx, cfg, able);
           if (!picked.runners.length) {
             c.learn.on = false;
-            say(ctx, '  Background learning stays off. Set it up any time with `friday job on`.');
+            say(ctx, '  Then I learn nothing by myself for now. Turn it on any time with `friday job on`.');
             return;
           }
           Object.assign(c.learn, picked);
+          welcome(ctx, c); // its command may have been installed just now
         }
-        if (c.oldChats) c.learn.backfill = await askBackfill(ctx, c.learn.backfill);
       },
       answer: learning,
     },
     ...(shellProfile(ctx) && pathCommand(ctx)
       ? [
           {
-            name: 'The `friday` command',
-            about: `To run \`friday\` from any terminal, its folder has to be on your PATH. Friday can add one line to ${pretty(shellProfile(ctx)!, ctx)}.`,
+            question: 'Can I add the `friday` command to your terminal?',
+            name: 'Terminal',
+            about: `Then \`friday\` works in any terminal. It takes one line in ${pretty(shellProfile(ctx)!, ctx)}, which adds my folder to your PATH.`,
             later: `delete the lines between "friday:start" and "friday:end" in ${pretty(shellProfile(ctx)!, ctx)}`,
             ask: async (c: Choices) => {
               c.path = (await confirm(ctx, 'Add it?', true)) ? shellProfile(ctx) : undefined;
             },
-            answer: (c: Choices) => (c.path ? `Add it to ${pretty(c.path, ctx)}` : 'Leave your PATH as it is'),
+            answer: (c: Choices) => (c.path ? `Add the \`friday\` command, in ${pretty(c.path, ctx)}` : 'Leave it as it is'),
           },
         ]
       : []),
   ];
+}
+
+/** Harnesses that were picked but aren't here: nothing is written for them, unless the person knows better. `kept`: Friday is in them already, so staying is the answer Enter gives. */
+async function askMissing(ctx: Ctx, c: Choices, missing: AdapterSpec[], kept: boolean): Promise<void> {
+  const one = missing.length === 1;
+  say(ctx, `\n  I can't find ${list(missing.map((a) => a.name))} on this computer.`);
+  const next = await pickOne<'wait' | 'leave' | 'anyway'>(ctx, [
+    { label: `Wait for ${one ? 'it' : 'them'}`, hint: `I write nothing now, and tell you once I see ${one ? 'it' : 'them'} here`, value: 'wait', on: !kept },
+    { label: `Leave ${one ? 'it' : 'them'} out`, value: 'leave' },
+    { label: `${one ? 'It is' : 'They are'} here`, hint: `I missed ${one ? 'it' : 'them'}, so add me anyway`, value: 'anyway', on: kept },
+  ]);
+  if (next === 'wait') c.waiting = missing;
+  if (next === 'anyway') c.tools = loadAdapters(ctx).flatMap((a) => [...c.tools, ...missing].filter((t) => t.id === a.id));
 }
 
 /** Walk through setup. Returns the answers once the person confirms them, or null when they stop. */
@@ -287,23 +401,24 @@ export async function askSetup(ctx: Ctx, c: Choices): Promise<Choices | null> {
   const all = steps(ctx);
   const again = !!tryConfig(ctx)?.harnesses.length;
   say(ctx, title(ctx, 'Friday setup'));
-  say(ctx, again ? '  This is how Friday is set up now. Change what you like.' : `  One personal AI across the tools you already use, with one memory in ${pretty(ctx.fridayHome, ctx)}.`);
-  say(ctx, '  Enter keeps the suggested answer, so you can skip any step. Nothing is changed until you confirm at the end.');
+  say(ctx, again ? '  This is how I am set up now. Change what you like.' : "  I'm Friday: one personal AI across the harnesses you already use, with one memory.");
+  say(ctx, `  ${all.length} questions. Enter takes the suggested answer. Nothing changes until you confirm.`);
   const run = async (i: number) => {
     const s = all[i]!;
-    say(ctx, `\n${title(ctx, `${i + 1} of ${all.length + 1}  ${s.name.replace(/`/g, '')}`)}`);
+    say(ctx, `\n${title(ctx, `${i + 1} of ${all.length}  ${s.question.replace(/`/g, '')}`)}`);
     say(ctx, `  ${s.about}`);
     say(ctx, `  ${style(ctx, 'dim', 'Change it later:')} ${s.later}\n`);
     await s.ask(c);
   };
   for (let i = 0; i < all.length; i++) await run(i);
   for (;;) {
-    say(ctx, `\n${title(ctx, `${all.length + 1} of ${all.length + 1}  Review`)}`);
-    for (const l of rows(ctx, all.map((s) => [s.name.replace(/`/g, ''), s.answer(c)]))) say(ctx, l);
+    welcome(ctx, c);
+    say(ctx, `\n${title(ctx, "Here's what I'll do")}`);
+    for (const l of rows(ctx, all.map((s) => [s.name, s.answer(c)]))) say(ctx, l);
     say(ctx);
     const next = await pickOne<number | 'go' | 'stop'>(ctx, [
-      { label: 'Set it up', value: 'go', on: true },
-      ...all.map((s, i) => ({ label: `Change: ${s.name.replace(/`/g, '')}`, value: i })),
+      { label: 'Go ahead', value: 'go', on: true },
+      ...all.map((s, i) => ({ label: `Change: ${s.name}`, value: i })),
       { label: 'Stop here', hint: 'nothing is changed', value: 'stop' as const },
     ]);
     if (next === 'go') return c;
@@ -314,37 +429,38 @@ export async function askSetup(ctx: Ctx, c: Choices): Promise<Choices | null> {
 
 // ---------- doing it ----------
 
-/** Set Friday up as chosen, a line per part. */
+/** Set Friday up as chosen, a line per part as it happens. */
 export function applySetup(ctx: Ctx, c: Choices): void {
-  const now = title(ctx, ctx.dryRun ? 'What setup would do' : 'Setting up');
-  say(ctx, now);
-  const fresh = !tryConfig(ctx);
-  if (fresh) {
+  say(ctx, title(ctx, ctx.dryRun ? 'What setup would do' : 'Setting up'));
+  const again = !!tryConfig(ctx)?.harnesses.length;
+  if (!tryConfig(ctx)) {
     initHome(ctx, { name: c.name });
-    say(ctx, `  ✓ ${pretty(ctx.fridayHome, ctx)}: created`);
+    say(ctx, `  ✓ My memory: ${pretty(ctx.fridayHome, ctx)}`);
   } else if (c.name !== identityName(ctx)) renameAi(ctx, c.name);
   // A dry run hasn't written friday.json, so the rest of it works from the defaults.
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
-  if (c.about && !ctx.dryRun) {
-    teach(ctx, cfg, c.about, { as: 'user', from: 'you' });
-    say(ctx, '  ✓ USER.md: added what you said about you');
-  }
+  if (c.about && !ctx.dryRun && teach(ctx, cfg, c.about, { as: 'user', from: 'you' }).status === 'added') say(ctx, '  ✓ What you told me about you: in USER.md');
   // The launcher first, so hooks and the MCP server are written to start Friday through it.
-  if (ensureLauncher(ctx).status === 'foreign') say(ctx, `  ! ${pretty(launcherPath(ctx), ctx)} isn't Friday's, so it was left alone.`);
-  if (c.path && addToPath(ctx, c.path)) say(ctx, `  ✓ PATH: added to ${pretty(c.path, ctx)}`);
+  if (ensureLauncher(ctx).status === 'foreign') say(ctx, `  ! ${pretty(launcherPath(ctx), ctx)} isn't mine, so I left it alone.`);
+  if (c.path && addToPath(ctx, c.path)) say(ctx, `  ✓ The \`friday\` command: in ${pretty(c.path, ctx)}`);
 
   const leaving = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
   const { backup } = withBackup(ctx, cfg, 'install', [...c.tools, ...leaving], () => {
     for (const a of leaving) {
-      takeOut(ctx, cfg, a);
-      say(ctx, `  ✓ ${a.name}: Friday taken out`);
+      const r = takeOut(ctx, cfg, a);
+      say(ctx, `  ✓ ${a.name}: I'm out of it`);
+      for (const w of r.warnings) say(ctx, `    ! ${w}`);
     }
-    for (const a of c.tools) addTool(ctx, cfg, a, c.mcp);
+    for (const a of c.tools) addTool(ctx, cfg, a, c.mcp ?? !cfg.noMcp?.includes(a.id));
   });
+  if (leaving.length) removeMadeFolders(ctx);
+  if (c.tools.length) say(ctx);
+  cfg.waiting = c.waiting.map((a) => a.id);
+  if (c.waiting.length) say(ctx, `  · ${list(c.waiting.map((a) => a.name))}: not here yet, so nothing was written`);
 
   if (c.notes) {
     const n = c.tools.reduce((sum, a) => sum + importFrom(ctx, a).files.length, 0);
-    if (n) say(ctx, `  ✓ What your tools knew: ${plural(n, 'file')} copied`);
+    if (n) say(ctx, `  ✓ Your instructions: ${plural(n, 'file')} copied`);
   }
   cfg.chats.since = c.oldChats ? 'all' : cfg.chats.since === 'all' ? dayKey(ctx.now()) : cfg.chats.since;
   cfg.job.enabled = c.learn.on;
@@ -352,14 +468,14 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   if (c.learn.runners.length) cfg.job.runners = c.learn.runners;
   if (!ctx.dryRun) {
     saveConfig(ctx, cfg);
-    if (c.oldChats && c.tools.some((a) => adapterSources(ctx, a).length)) step(ctx, 'Bringing in old chats', () => archiveSessions(ctx), (r) => `Old chats: ${plural(r.total, 'chat')} searchable`);
+    if (c.oldChats && c.tools.some((a) => adapterSources(ctx, a).length)) step(ctx, 'Past chats: copying what you and the AI wrote', () => archiveSessions(ctx), (r) => `Past chats: ${plural(r.total, 'chat')} searchable${r.bytes ? `, ${size(r.bytes)}` : ''}`);
   }
   const s = applySchedule(ctx, cfg, c.learn.on ? (c.oldChats ? c.learn.backfill : 0) : undefined);
-  say(ctx, `  ✓ Background learning: ${c.learn.on ? learning(c).replace('On', 'on') : 'off'}`);
+  say(ctx, c.learn.on ? `  ✓ Learning: ${learning(c).replace('From', 'from')}` : '  · Learning: not now');
   if (s.manual) say(ctx, `  ! Your computer's scheduler couldn't be set up. To start it yourself, run:\n      ${s.manual}`);
   if (!ctx.dryRun) {
     markApplied(ctx);
-    if (cfg.git) gitCommit(ctx, `friday: install ${c.tools.map((a) => a.id).join(', ')}`);
+    if (cfg.git) gitCommit(ctx, `friday: install ${[...c.tools, ...c.waiting].map((a) => a.id).join(', ')}`);
   }
   if (ctx.dryRun) {
     say(ctx, '\nNothing was changed.');
@@ -368,30 +484,57 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   const path = pathCommand(ctx);
   say(ctx, `\n${title(ctx, `${c.name} is ready`)}`);
   if (path && !c.path) say(ctx, `  To run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
-  if (c.path) say(ctx, `  Open a new terminal, so it finds the \`friday\` command.`);
-  say(ctx, `  Start a new chat in ${c.tools.length > 1 ? 'any of your tools' : c.tools[0]!.name} and ask: "What do you know about me?"`);
+  if (c.path) say(ctx, '  Open a new terminal, so it finds the `friday` command.');
+  if (c.tools.length) say(ctx, `  Start a new chat in ${c.tools.length > 1 ? 'any of your harnesses' : c.tools[0]!.name} and ask me: "What do you know about me?"`);
+  if (c.waiting.length) say(ctx, `  Once ${list(c.waiting.map((a) => a.name))} ${c.waiting.length > 1 ? 'are' : 'is'} here, \`friday sync\` adds me. Nothing runs to watch for ${c.waiting.length > 1 ? 'them' : 'it'}: I look when I'm running anyway.`);
+  if (c.other) {
+    say(ctx, `\n  To add ${c.other === UNNAMED ? 'yours' : c.other}, paste this into it, or into any AI here that can run commands:\n`);
+    say(ctx, `      ${harnessPrompt(ctx, c.other)}`);
+    say(ctx, '\n  Get it again with `friday adapter prompt`.');
+  }
   say(ctx);
   for (const l of rows(ctx, [
     ["See what's going on", '`friday status`'],
-    ['Change a setting', '`friday config`, or run `friday install` again'],
-    ['Every command', '`friday --help`'],
-    ...(backup ? [['Undo this', '`friday backup restore`'] as [string, string]] : []),
+    ['Change a setting', '`friday config`, or `friday install` again'],
+    // After a first install that would leave my memory and the learning behind: removing me is the way back.
+    ...(backup && again ? [['Undo in your harnesses', '`friday backup restore`'] as [string, string]] : []),
+    ['Need help?', '`friday --help`'],
+    ['Remove me', '`friday uninstall`'],
   ])) say(ctx, l);
 }
 
-/** Put Friday into one tool, with a line saying what it got. */
+/** Put Friday into one harness, a line per part as it is added. */
 export function addTool(ctx: Ctx, cfg: Config, a: AdapterSpec, mcp = true): void {
+  say(ctx, `\n  ${style(ctx, 'bold', a.name)}`);
+  const part = (what: string, where: string) => say(ctx, `    ✓ ${what.padEnd(14)}${where}`);
   // MCP first, so the instructions already point at the MCP tools.
   const without = (cfg.noMcp ?? []).filter((id) => id !== a.id);
   cfg.noMcp = mcp ? without : [...without, a.id];
-  const servers = mcp ? registerMcp(ctx, cfg, a) : [];
-  const r = describeInstall(ctx, installAdapter(ctx, cfg, a), servers);
-  say(ctx, `  ✓ ${a.name}: ${r.did}`);
-  for (const w of r.warnings) say(ctx, `    ! ${w}`);
+  const servers = mcp && a.mcp ? step(ctx, 'MCP server', () => registerMcp(ctx, cfg, a), (reports) => {
+    const on = reports.filter((r) => r.status === 'registered' || r.status === 'current');
+    return on.length ? `${'MCP server'.padEnd(14)}${list(on.map((r) => r.name))}` : undefined;
+  }, 4) : [];
+  const r = installAdapter(ctx, cfg, a, part);
+  for (const w of [...installWarnings(ctx, r), ...mcpWarnings(servers)]) say(ctx, `    ! ${w}`);
+  cfg.waiting = cfg.waiting.filter((id) => id !== a.id);
   if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
 }
 
-/** Take Friday out of one tool. Returns the files it was in, and what couldn't be removed. */
+/** Add Friday to the harnesses that were picked before they were here and have turned up since. */
+export function addArrived(ctx: Ctx, cfg: Config): AdapterSpec[] {
+  const here = arrived(ctx, cfg);
+  if (!here.length) return [];
+  withBackup(ctx, cfg, 'install', here, () => {
+    for (const a of here) {
+      say(ctx, `  ${a.name} is on this computer now, so Friday goes into it.`);
+      addTool(ctx, cfg, a, !cfg.noMcp?.includes(a.id));
+    }
+  });
+  say(ctx);
+  return here;
+}
+
+/** Take Friday out of one harness. Returns the files it was in, and what couldn't be removed. */
 export function takeOut(ctx: Ctx, cfg: Config, a: AdapterSpec): { files: string[]; warnings: string[] } {
   // Out of the list first, so a skills folder is cleaned once its last user goes.
   const before = [...cfg.harnesses];
@@ -400,7 +543,7 @@ export function takeOut(ctx: Ctx, cfg: Config, a: AdapterSpec): { files: string[
   const failed = unregisterMcp(ctx, cfg, a).filter((r) => r.status === 'failed');
   if (ctx.dryRun) cfg.harnesses = before;
   else removeHarness(ctx, cfg, a.id);
-  return { files, warnings: failed.map((r) => `MCP server ${r.name} couldn't be removed: ${r.detail || 'the tool refused'}. To try by hand: ${r.manual}`) };
+  return { files, warnings: failed.map((r) => `MCP server ${r.name} couldn't be removed: ${r.detail || 'the harness refused'}. To try by hand: ${r.manual}`) };
 }
 
 function renameAi(ctx: Ctx, name: string): void {
@@ -408,7 +551,7 @@ function renameAi(ctx: Ctx, name: string): void {
   const text = readText(file) ?? '# Soul\n';
   const line = /^(\s*-?\s*Name:\s*).+$/im;
   writeText(ctx, file, line.test(text) ? text.replace(line, (_m, lead: string) => `${lead}${name}`) : text.replace(/^(# .*\n)?/, (h) => `${h}- Name: ${name}\n`));
-  say(ctx, `  ✓ Your AI is called ${name} now`);
+  say(ctx, `  ✓ You call me ${name} now`);
 }
 
 /** Read the config, creating ~/.friday first when it isn't there: naming a tool is enough to start. */

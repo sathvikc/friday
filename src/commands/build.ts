@@ -1,9 +1,10 @@
 import path from 'node:path';
 import type { Handler } from '../args.js';
 import { FridayError, pretty, resolvePath } from '../context.js';
-import { loadConfig, saveConfig } from '../config.js';
-import { checkAdapter, newAdapter } from '../adapters/check.js';
-import { detectAdapter, getAdapter, loadAdapters } from '../adapters/registry.js';
+import { DEFAULT_CONFIG, loadConfig, saveConfig, tryConfig } from '../config.js';
+import { checkAdapter, harnessGuide, harnessPrompt, newAdapter } from '../adapters/check.js';
+import { getAdapter, loadAdapters } from '../adapters/registry.js';
+import { detectAdapter } from '../presence.js';
 import { readText, writeText } from '../fsx.js';
 import { gitCommit } from '../git.js';
 import { IDEA_KINDS, markIdeas, readIdeas, suggest } from '../ideas.js';
@@ -62,7 +63,7 @@ const tool: Handler = (c) => {
     case 'approve':
       approveTool(ctx, name);
       afterChange(ctx, cfg, `friday: approve tool ${name}`);
-      c.say(`✓ Kept ${name}. Every one of your tools can use it now.`);
+      c.say(`✓ Kept ${name}. Every one of your harnesses can use it now.`);
       return 0;
     default: {
       const draft = rejectTool(ctx, name);
@@ -79,7 +80,7 @@ const server: Handler = (c) => {
   const part = c.part(['list', 'add', 'remove'], 'list');
   if (part === 'list') {
     const servers = Object.entries(cfg.servers ?? {});
-    c.say(title(ctx, 'MCP servers', "in every tool, beside Friday's own"));
+    c.say(title(ctx, 'MCP servers', "in every harness, beside Friday's own"));
     if (servers.length) for (const l of table(ctx, ['Name', 'Command'], servers.map(([n, command]) => [n, command.join(' ')]))) c.say(l);
     else c.say('  None yet.');
     const ready = Object.entries(SERVER_PRESETS).filter(([n]) => !cfg.servers?.[n]);
@@ -116,13 +117,13 @@ const ideas: Handler = (c) => {
   if (part === 'list') {
     const all = readIdeas(ctx).filter((i) => c.flag('all') || i.state === 'open');
     c.say(title(ctx, 'Ideas', 'things that could save you work'));
-    if (!all.length) c.say('  None. Your tools add one when they see you repeat something.');
+    if (!all.length) c.say('  None. Your harnesses add one when they see you repeat something.');
     const state = { open: '', done: ', made', declined: ', rejected' } as const;
     for (const i of all) {
       c.say(`  ${String(i.n).padStart(2)}. ${style(ctx, 'bold', i.name)}  ${style(ctx, 'dim', `${i.kind}, ${i.day}${state[i.state]}`)}`);
       c.say(`     ${i.why}`);
     }
-    if (all.some((i) => i.state === 'open')) c.say('\nLike one? Ask any of your tools to make it. Not for you: `friday ideas reject <n>`');
+    if (all.some((i) => i.state === 'open')) c.say('\nLike one? Ask any of your harnesses to make it. Not for you: `friday ideas reject <n>`');
     return 0;
   }
   const ns = c.numbers(1);
@@ -145,14 +146,14 @@ const suggestIdea: Handler = (c) => {
 
 const adapter: Handler = (c) => {
   const { ctx } = c;
-  const part = c.part(['list', 'new', 'check'], 'list');
+  const part = c.part(['list', 'new', 'check', 'prompt', 'guide'], 'list');
   if (part === 'list') {
     const all = loadAdapters(ctx);
     if (c.flag('json')) {
       c.out(JSON.stringify(all, null, 2));
       return 0;
     }
-    c.say(title(ctx, 'Tools Friday works with'));
+    c.say(title(ctx, 'Harnesses Friday works with'));
     for (const a of all) {
       c.say(`\n  ${style(ctx, 'bold', a.name)}  ${style(ctx, 'dim', `${a.id}${detectAdapter(ctx, a).detected ? ', on this computer' : ''}`)}`);
       for (const l of rows(ctx, [
@@ -161,15 +162,25 @@ const adapter: Handler = (c) => {
         ['Can', list(Object.entries(a.capabilities).filter(([, v]) => v).map(([k]) => k), 20)],
       ], { indent: 4 })) c.say(l);
     }
-    c.say('\nAdd one that isn\'t here: `friday adapter new <id>`, or ask your AI to.');
+    c.say('\nAdd one that isn\'t here: `friday adapter prompt` gives you a prompt your AI adds it from.');
+    return 0;
+  }
+  if (part === 'prompt') {
+    c.say('Paste this into the harness you want to add, or into any AI that can run commands:\n');
+    c.say(`      ${harnessPrompt(ctx, c.pos.slice(1).join(' '))}`);
+    c.say('\nNo AI here that runs commands? `friday adapter guide` has the same steps, to follow yourself.');
+    return 0;
+  }
+  if (part === 'guide') {
+    c.out(harnessGuide(ctx, tryConfig(ctx) ?? DEFAULT_CONFIG));
     return 0;
   }
   const id = c.pos[1];
-  if (!id) return c.usage('Name the tool.');
+  if (!id) return c.usage('Name the harness.');
   if (part === 'new') {
     const file = newAdapter(ctx, id, { name: c.str('name'), like: c.str('like') });
     c.say(`✓ Started ${pretty(file, ctx)}`);
-    c.say(`  Fill it in from the tool's docs, then: \`friday adapter check ${id}\``);
+    c.say(`  Fill it in from its docs, then: \`friday adapter check ${id}\``);
     return 0;
   }
   const r = checkAdapter(ctx, loadConfig(ctx), id);
@@ -181,7 +192,7 @@ const adapter: Handler = (c) => {
 const render: Handler = (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  if (!c.pos[0]) return c.usage('Name the tool.');
+  if (!c.pos[0]) return c.usage('Name the harness.');
   const a = findTool(ctx, c.pos[0]);
   c.out(renderInstructions(ctx, cfg, a).trimEnd());
   const model = c.str('model');

@@ -21,7 +21,7 @@ import type { AdapterSpec } from './adapters/types.js';
 export type JobRunner = Config['job']['runners'][number];
 export type ReadyRunner = JobRunner & { adapter: AdapterSpec };
 
-/** The setting Friday suggests for each installed tool that can work in the background: its cheapest capable one. */
+/** The setting Friday suggests for each installed harness that can work in the background: its cheapest capable one. */
 export function suggestedRunners(ctx: Ctx, harnesses: string[]): JobRunner[] {
   return loadAdapters(ctx)
     .filter((a) => harnesses.includes(a.id) && a.headless)
@@ -72,7 +72,7 @@ export function runnerCtx(ctx: Ctx, cfg: Config): Ctx {
   return { ...ctx, env: { ...ctx.env, PATH: dirs.join(path.delimiter) } };
 }
 
-/** The longest prompt this tool can take here, when it takes the prompt as an argument on Windows; else none. */
+/** The longest prompt this harness can take here, when it takes the prompt as an argument on Windows; else none. */
 export function promptLimit(ctx: Ctx, adapter: AdapterSpec): number | undefined {
   return ctx.platform === 'win32' && adapter.headless?.argv.includes('{prompt}') ? ARG_PROMPT_MAX_WIN32 : undefined;
 }
@@ -128,7 +128,11 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
     if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
       throw new FridayError(`${adapter.name} didn't answer within ${Math.round(limit / 60_000)} min, so it was stopped (a headless run can wait on a permission prompt nobody sees)`);
     }
-    if (r.status !== 0) throw new FridayError(`${adapter.name} exited ${r.status ?? r.signal}: ${`${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
+    if (r.status !== 0) {
+      // Some say what went wrong on stdout (Claude Code: "Not logged in"), others on stderr.
+      const tail = (t: string | undefined) => (t ?? '').trim().split('\n').slice(-3).join(' ').slice(-300);
+      throw new FridayError(`${adapter.name} exited ${r.status ?? r.signal}: ${[tail(r.stdout), tail(r.stderr), r.error?.message].filter(Boolean).join(' · ')}`);
+    }
     return spec.argv.some((a) => a.includes('{out}')) ? (readText(out) ?? '') : (r.stdout ?? '');
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

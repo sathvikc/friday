@@ -234,7 +234,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Copilot already has a large system prompt and its own memory; keep the overlay short and about the overlap.
     overlay: [
-      "- Copilot's own memory stays inside Copilot. Also save anything the user would want in their other tools with `remember`.",
+      "- Copilot's own memory stays inside Copilot. Also save anything the user would want in their other harnesses with `remember`.",
       "- In a cloud or remote session where the memory commands aren't available, skip them silently.",
     ].join('\n'),
     sources: [
@@ -254,7 +254,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     name: 'Codex',
     priority: 30,
     detect: {
-      // Sessions, not the folder: other tools create ~/.codex (VS Code's Codex integration on a work Mac with no Codex).
+      // Sessions, not the folder: other harnesses create ~/.codex (VS Code's Codex integration on a work Mac with no Codex).
       paths: ['${CODEX_HOME:-~/.codex}/sessions'],
       bins: ['codex'],
     },
@@ -362,7 +362,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       session: { env: 'CLAUDE_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
     },
     // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
-    // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
+    // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every harness off.
     // claude 2.1.340: `--model` takes an alias (haiku, sonnet, opus, fable) or a full name; `--effort` low…max.
     headless: {
       argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'],
@@ -414,7 +414,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       backup: false,
     },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
-    overlay: "- Claude Code's auto memory is per-project and only Claude sees it. Also save anything the user would want in their other tools with `remember`.",
+    overlay: "- Claude Code's auto memory is per-project and only Claude sees it. Also save anything the user would want in their other harnesses with `remember`.",
     sources: ['https://code.claude.com/docs/en/memory', 'https://code.claude.com/docs/en/skills'],
     notes: ['Uses ~/.claude/rules/ so your ~/.claude/CLAUDE.md stays untouched, and imports ~/.friday files live.'],
   },

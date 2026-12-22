@@ -6,14 +6,14 @@ import { SKILL_PREFIX } from './memory.js';
 import type { AdapterSpec } from './adapters/types.js';
 
 /**
- * Subagents: specialists the user's AI tool hands part of a session to (a reviewer, a release-notes
- * writer). One file each in ~/.friday/agents/<name>.md, written once and rendered into every tool's
+ * Subagents: specialists the user's AI harness hands part of a session to (a reviewer, a release-notes
+ * writer). One file each in ~/.friday/agents/<name>.md, written once and rendered into every harness's
  * own format and folder (`AdapterSpec.agents`). Background agents, which run without the user, are
  * programs (programs.ts), not these.
  *
  *   ---
  *   description: Reviews a change for security problems. Use after code that touches auth.
- *   only: claude, copilot          # optional: just these tools
+ *   only: claude, copilot          # optional: just these harnesses
  *   claude.tools: Read, Grep, Glob # optional: any of a tool's own fields, prefixed with its id
  *   copilot.tools: [read, search]
  *   ---
@@ -26,7 +26,7 @@ export interface Subagent {
   installed: string;
   description: string;
   only?: string[];
-  /** `<tool>.<field>: value` lines: the tool's own front matter, passed through. */
+  /** `<harness>.<field>: value` lines: the tool's own front matter, passed through. */
   fields: Record<string, Record<string, string>>;
   body: string;
   file: string;
@@ -113,7 +113,7 @@ export function installSubagents(ctx: Ctx, adapter: AdapterSpec): SubagentReport
   return report.written.length || report.skipped.length || want.length ? report : undefined;
 }
 
-/** Remove Friday's copies in this tool's folder, except `keep`. Returns the files removed. */
+/** Remove Friday's copies in this harness's folder, except `keep`. Returns the files removed. */
 export function removeSubagents(ctx: Ctx, adapter: AdapterSpec, keep = new Set<string>()): string[] {
   if (!adapter.agents) return [];
   const dir = resolvePath(adapter.agents.dir, ctx);
@@ -126,7 +126,12 @@ export function removeSubagents(ctx: Ctx, adapter: AdapterSpec, keep = new Set<s
   return gone;
 }
 
-/** Friday's copies in this tool's folder, for `friday files`. */
+/** Whether a file is one Friday put in this harness's agents folder. */
+export function isOurSubagent(ctx: Ctx, adapter: AdapterSpec, file: string): boolean {
+  return !!adapter.agents && path.dirname(file) === resolvePath(adapter.agents.dir, ctx) && isOurs(readText(file));
+}
+
+/** Friday's copies in this harness's folder, for `friday files`. */
 export function installedSubagents(ctx: Ctx, adapter: AdapterSpec): string[] {
   if (!adapter.agents) return [];
   const dir = resolvePath(adapter.agents.dir, ctx);

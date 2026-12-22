@@ -133,6 +133,12 @@ export interface TeachResult {
   status: 'added' | 'exists';
 }
 
+/** The same line but for case and punctuation, in any script. */
+export function sameWords(a: string, b: string): boolean {
+  const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+  return words(a) === words(b);
+}
+
 export function teach(ctx: Ctx, cfg: Config, text: string, opts: { as?: string; from?: string; force?: boolean } = {}): TeachResult {
   const line = guard(text);
   const target = normalizeTarget(opts.as, line);
@@ -140,8 +146,7 @@ export function teach(ctx: Ctx, cfg: Config, text: string, opts: { as?: string; 
   const raw = readText(file) ?? `# ${target[0]!.toUpperCase()}${target.slice(1)}\n`;
   // The user's own words go in their part of the file, above what Friday learned, and take over a learned line that says the same.
   const { own, learned } = splitLearned(raw);
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  if (cleanForPrompt(own).split('\n').some((l) => norm(l.replace(/^-\s*/, '')) === norm(line))) {
+  if (cleanForPrompt(own).split('\n').some((l) => sameWords(l, line))) {
     return { target, file, status: 'exists' };
   }
   const cap = cfg.caps[target];
@@ -152,7 +157,7 @@ export function teach(ctx: Ctx, cfg: Config, text: string, opts: { as?: string; 
     );
   }
   const mine = `${own.trimEnd()}\n- ${line}\n`;
-  writeText(ctx, file, joinLearned(mine, fitLearned(mine, learned.filter((l) => norm(l) !== norm(line)), cap)));
+  writeText(ctx, file, joinLearned(mine, fitLearned(mine, learned.filter((l) => !sameWords(l, line)), cap)));
   journalAppend(ctx, `${formatSource(detectSource(ctx, opts.from))} taught (${CURATED[target]}): ${line}`);
   return { target, file, status: 'added' };
 }

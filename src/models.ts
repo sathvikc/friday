@@ -8,7 +8,7 @@ import type { AdapterSpec, ModelInfo } from './adapters/types.js';
 import { style, table } from './ui.js';
 
 /**
- * The models each tool can run, so the user can pick who does background work and with what: context
+ * The models each harness can run, so the user can pick who does background work and with what: context
  * window, effort levels, routing tiers and, when known, price. Three layers, later ones win per field:
  *
  * 1. what Friday ships in the adapter (`models.known`: aliases, routers, list prices);
@@ -91,7 +91,7 @@ function merge(...lists: Array<ModelInfo[] | undefined>): ModelInfo[] {
   return [...by.values()];
 }
 
-/** Models of one tool: shipped, discovered (cached a day; `refresh` re-reads), then the user's own. */
+/** Models of one harness: shipped, discovered (cached a day; `refresh` re-reads), then the user's own. */
 export function modelsFor(ctx: Ctx, cfg: Config, adapter: AdapterSpec, opts: { refresh?: boolean } = {}): ModelInfo[] {
   let cache: Cache = {};
   try {

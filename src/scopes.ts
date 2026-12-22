@@ -1,7 +1,7 @@
 /**
  * Memory by scope. Each is a file, applied only where it fits:
  *
- *   global    SOUL.md USER.md RULES.md MEMORY.md   in every tool's instructions, every session
+ *   global    SOUL.md USER.md RULES.md MEMORY.md   in every harness's instructions, every session
  *   project   memory/projects/<repo>.md            at the start of every session in that repo
  *   topic     memory/topics/<name>.md              when a prompt mentions it, or at the start of a
  *                                                  session in a repo the topic names

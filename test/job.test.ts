@@ -703,7 +703,7 @@ test('status: what runs, what waits for the user, what was learned and where wor
     await cli(ctx, 'status');
     return lines.join('\n');
   };
-  assert.match(await status(), /isn't in any tool yet. Start with `friday install`/);
+  assert.match(await status(), /isn't in any harness yet. Start with `friday install`/);
   await learnWith(ctx, 'claude');
   let text = await status();
   assert.match(text, /In the background\n  Learning     on, starts with the next background run, nothing left to read\n  Done by      Claude Code \(default model\); 0 of 40 calls today/);

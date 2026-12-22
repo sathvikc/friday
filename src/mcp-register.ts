@@ -48,7 +48,7 @@ const display = (argv: string[]) => argv.map(shellQuote).join(' ');
 
 /**
  * Known servers `friday server add <name>` can add without a command. Browser use is Microsoft's Playwright
- * MCP (npm @playwright/mcp): it drives a real browser through the accessibility tree, in every tool alike.
+ * MCP (npm @playwright/mcp): it drives a real browser through the accessibility tree, in every harness alike.
  */
 export const SERVER_PRESETS: Record<string, { command: string[]; about: string }> = {
   browser: { command: ['npx', '-y', '@playwright/mcp@latest'], about: "browser use (Microsoft's Playwright MCP)" },
@@ -56,7 +56,7 @@ export const SERVER_PRESETS: Record<string, { command: string[]; about: string }
 
 const recordKey = (adapter: AdapterSpec, name: string) => (name === MCP_NAME ? adapter.id : `${adapter.id}/${name}`);
 
-/** Register (or re-register, if the command changed) one server with one tool. */
+/** Register (or re-register, if the command changed) one server with one harness. */
 function registerOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string, command: string[]): McpReport {
   const add = expand(adapter.mcp!.add, command, name);
   const k = recordKey(adapter, name);
@@ -86,7 +86,7 @@ function unregisterOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string
 }
 
 /**
- * Register Friday's own server and every server in `servers` (friday.json) with one tool, so each tool has
+ * Register Friday's own server and every server in `servers` (friday.json) with one harness, so each harness has
  * the same abilities (browser use, computer use, the company's own MCPs). Servers taken out of `servers`
  * are removed from the tool again; servers the user added to a tool by hand are never touched.
  */
@@ -111,6 +111,17 @@ export function unregisterMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpR
     .flatMap((k) => unregisterOne(ctx, cfg, adapter, k.split('/')[1] ?? MCP_NAME) ?? []);
 }
 
+/** Put a harness's servers back as `then` had them, for a restore: only where its settings file isn't in the backup itself. */
+export function restoreMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec, then: Record<string, string[]>): McpReport[] {
+  if (!adapter.mcp || adapter.mcp.backup !== false) return [];
+  const mine = (all: Record<string, string[]>) => Object.keys(all).filter((k) => k === adapter.id || k.startsWith(`${adapter.id}/`));
+  const name = (k: string) => k.split('/')[1] ?? MCP_NAME;
+  return [
+    ...mine(cfg.mcp ?? {}).filter((k) => !then[k]).flatMap((k) => unregisterOne(ctx, cfg, adapter, name(k)) ?? []),
+    ...mine(then).map((k) => registerOne(ctx, cfg, adapter, name(k), then[k]!)),
+  ];
+}
+
 /** What changed, a line per server. */
 export function mcpChanges(reports: McpReport[]): string[] {
   const did = { registered: 'added', removed: 'removed', 'dry-run': 'would run' } as const;
@@ -122,7 +133,7 @@ export function mcpWarnings(reports: McpReport[], opts: { sync?: boolean } = {})
   return reports.flatMap((r) => {
     const what = r.name === MCP_NAME ? "Friday's MCP server" : `MCP server ${r.name}`;
     if (r.status === 'no-cli') return opts.sync ? [] : [`${what} wasn't added, because the \`${r.manual!.split(' ')[0]}\` command isn't on this computer. Your AI uses Friday from the terminal until it is, and then \`friday sync\` adds the server.`];
-    if (r.status === 'failed') return [`${what} wasn't added: ${r.detail || 'the tool refused it'}. To try by hand: ${r.manual}`];
+    if (r.status === 'failed') return [`${what} wasn't added: ${r.detail || 'the harness refused it'}. To try by hand: ${r.manual}`];
     return [];
   });
 }

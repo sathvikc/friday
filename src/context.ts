@@ -15,7 +15,8 @@ export interface Ctx {
   now: () => Date;
   /** True when a person is at the terminal (enables pickers and prompts). */
   interactive: boolean;
-  prompt: (question: string) => Promise<string>;
+  /** `typed` is there to edit at a real terminal, as if the person had typed it. */
+  prompt: (question: string, typed?: string) => Promise<string>;
   /** Color, width and symbols for what's printed (ui.ts). */
   look: Look;
   /** Lists can be picked with the arrow keys: a person at a terminal that reports single keys. */
@@ -105,7 +106,7 @@ export class FridayError extends Error {
   }
 }
 
-async function askTerminal(question: string): Promise<string> {
+async function askTerminal(question: string, typed = ''): Promise<string> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   // Ctrl-C and a closed terminal end the question; without this the process would just stop answering.
   const gone = new Promise<never>((_resolve, reject) => {
@@ -115,7 +116,9 @@ async function askTerminal(question: string): Promise<string> {
   });
   gone.catch(() => {});
   try {
-    return await Promise.race([rl.question(question), gone]);
+    const answer = rl.question(question);
+    if (typed && process.stdout.isTTY) rl.write(typed); // there to edit, as if the person had typed it
+    return await Promise.race([answer, gone]);
   } finally {
     rl.close();
   }

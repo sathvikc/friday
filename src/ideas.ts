@@ -1,11 +1,13 @@
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
+import { tryConfig } from './config.js';
 import { exists, readText, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
 import { scrubSecrets } from './scrub.js';
 import { detectSource } from './source.js';
 import { wantTool } from './toolqueue.js';
 import { proposals } from './job.js';
+import { arrived } from './presence.js';
 
 /**
  * Ideas: things Friday thinks could be kept as a skill, tool, agent, subagent or hook, waiting for the
@@ -109,12 +111,14 @@ export function waitingForUser(ctx: Ctx, max = 3): string[] {
   proposals(ctx).forEach((p, i) =>
     items.push({
       key: `p:${p.kind}:${p.text}`,
-      line: `- Learned ${p.kind === 'rules' ? 'a rule' : 'about the user'}: ${p.text}${p.said ? ` (they said: "${p.said}")` : ''}. Keep: \`friday review --accept ${i + 1}\`; drop: \`--reject ${i + 1}\`.`,
+      line: `- Learned ${p.kind === 'rules' ? 'a rule' : 'about the user'}: ${p.text}${p.said ? ` (they said: "${p.said}")` : ''}. Keep: \`friday review --accept ${i + 1}\` (\`--text "<their wording>"\` changes it); drop: \`--reject ${i + 1} --why "<their reason>"\`.`,
     }),
   );
   for (const i of readIdeas(ctx).filter((x) => x.state === 'open')) {
     items.push({ key: `i:${i.kind}:${i.name}`, line: `- Idea, ${i.kind === 'agent' ? 'an' : 'a'} ${i.kind} \`${i.name}\`: ${i.why}. On yes, build it (skill \`friday-create-${i.kind === 'subagent' ? 'agent' : i.kind}\`), then \`friday ideas done ${i.n}\`; on no, \`friday ideas reject ${i.n}\`.` });
   }
+  const cfg = tryConfig(ctx);
+  for (const a of cfg ? arrived(ctx, cfg) : []) items.push({ key: `h:${a.id}`, line: `- ${a.name} is on this computer now. The user picked it for Friday before it was; tell them, and on yes run \`friday sync\`.` });
   const fresh = items.filter((x) => shown[x.key] !== today).slice(0, max);
   if (!fresh.length) return [];
   for (const x of fresh) shown[x.key] = today;

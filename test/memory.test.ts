@@ -316,8 +316,9 @@ test('VS Code Copilot archives snapshot turns only and ignores other JSONL files
     { role: 'assistant', text: 'Visible assistant answer.', line: 1 },
     { role: 'user', text: 'A second prompt.', line: 1 },
   ]);
-  const archived = archiveSessions(ctx, { tool: 'copilot' });
+  const { bytes, ...archived } = archiveSessions(ctx, { tool: 'copilot' });
   assert.deepEqual(archived, { created: 2, updated: 0, total: 2 });
+  assert.ok(bytes > 0);
   const index = JSON.parse(fs.readFileSync(path.join(home, '.friday/memory/sessions/.index.json'), 'utf8')) as {
     sessions: Record<string, { out?: string }>;
   };
@@ -382,7 +383,9 @@ test('VS Code Copilot archives legacy event logs separately from snapshots and s
   const legacySources = sources.filter((source) => /[\\/]GitHub\.copilot-chat[\\/]transcripts[\\/]/.test(source.file));
   assert.equal(legacySources.length, 3);
   assert.equal(new Set(legacySources.map((source) => source.key)).size, 3, 'same session IDs in separate paths stay distinct');
-  assert.deepEqual(archiveSessions(ctx, { tool: 'copilot' }), { created: 4, updated: 0, total: 4 });
+  const { bytes, ...archived } = archiveSessions(ctx, { tool: 'copilot' });
+  assert.deepEqual(archived, { created: 4, updated: 0, total: 4 });
+  assert.ok(bytes > 0);
 
   const index = JSON.parse(fs.readFileSync(path.join(home, '.friday/memory/sessions/.index.json'), 'utf8')) as {
     sessions: Record<string, { out?: string }>;
@@ -653,7 +656,7 @@ test('import: copies what each tool knows (without Friday\'s parts), refreshes, 
   const files = fs.readdirSync(path.join(home, '.friday/memory/imports/claude')).sort();
   assert.deepEqual(files, ['.claude__CLAUDE.md', '.claude__projects__-w-ledger__memory__MEMORY.md']);
   assert.ok(!fs.readdirSync(path.join(home, '.friday/memory/imports/codex')).some((f) => f.includes('AGENTS')), "an AGENTS.md holding only Friday's block isn't imported");
-  assert.ok(lines.some((l) => l === '  ✓ What your tools knew: 3 files copied'));
+  assert.ok(lines.some((l) => l === '  ✓ Your instructions: 3 files copied'));
 
   lines.length = 0;
   await run(['recall', 'vpn'], { ...ctx, out: (l) => lines.push(l) });

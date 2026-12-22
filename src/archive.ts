@@ -10,7 +10,7 @@ import { tryConfig } from './config.js';
 import { sessionsDir } from './layout.js';
 
 /**
- * Every tool's sessions as plain conversation: `~/.friday/memory/sessions/<tool>/<YYYY-MM>/<file>.md`, the
+ * Every harness's sessions as plain conversation: `~/.friday/memory/sessions/<harness>/<YYYY-MM>/<file>.md`, the
  * user's and the agent's messages word for word, nothing else (no tool calls, tool output or injected
  * context). One file per conversation, kept current as the session grows, and still there after the
  * tool deletes its own transcript. The conversations are part of the user's history with their AI, so
@@ -109,11 +109,11 @@ function render(ctx: Ctx, group: TranscriptSource[], body: string, project: stri
 }
 
 /**
- * Bring the archive up to date with every tool's transcripts. Throws a write error (EROFS, EACCES)
+ * Bring the archive up to date with every harness's transcripts. Throws a write error (EROFS, EACCES)
  * when ~/.friday isn't writable here, e.g. inside an agent's sandbox: callers fall back to the raw
  * transcripts.
  */
-export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { created: number; updated: number; total: number } {
+export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { created: number; updated: number; total: number; bytes: number } {
   const root = sessionsDir(ctx);
   const index = loadIndex(ctx);
   const scrub = !!tryConfig(ctx)?.scrub;
@@ -157,8 +157,9 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
     dirty = true;
   }
   if (dirty) writeText(ctx, indexPath(ctx), JSON.stringify(index) + '\n');
-  const total = Object.values(index.sessions).filter((e) => e.out && !e.removed).length;
-  return { created, updated, total };
+  const kept = Object.values(index.sessions).flatMap((e) => (e.out && !e.removed ? [path.join(root, e.out)] : []));
+  const bytes = kept.reduce((n, f) => n + (fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0), 0);
+  return { created, updated, total: kept.length, bytes };
 }
 
 /**

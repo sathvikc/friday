@@ -1,6 +1,6 @@
 /**
  * Managed blocks: Friday only ever owns the text between its markers, so it can live inside
- * files the user (or another tool) also writes to, and be upgraded or removed cleanly.
+ * files the user (or another harness) also writes to, and be upgraded or removed cleanly.
  */
 export const BLOCK_START = '<!-- friday:start (managed by friday: edit ~/.friday, then run `friday sync`) -->';
 export const BLOCK_END = '<!-- friday:end -->';

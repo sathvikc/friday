@@ -9,12 +9,15 @@ import { getAdapter } from '../src/adapters/registry.js';
 import { renderInstructions } from '../src/instructions.js';
 import { parseArgs } from '../src/args.js';
 import { HANDLERS, run } from '../src/cli.js';
-import { loadConfig, tryConfig } from '../src/config.js';
+import { DEFAULT_CONFIG, loadConfig, tryConfig } from '../src/config.js';
 import type { Ctx } from '../src/context.js';
 import { closest, COMMANDS, findCommand } from '../src/help.js';
-import { runJob } from '../src/job.js';
+import { sayHello } from '../src/hello.js';
+import { waitingForUser } from '../src/ideas.js';
+import { applyDistilled, distillPrompt, knownFor, proposals, runJob } from '../src/job.js';
 import { learnProfile } from '../src/learned.js';
 import { newer, noteUpdate, updateNotice } from '../src/notice.js';
+import { detectAdapter } from '../src/presence.js';
 import { press } from '../src/prompts.js';
 import { askRunners, jobRunners } from '../src/runner.js';
 import { addToPath, type Exec, removeFromPath, updateSelf, type UpdateResult } from '../src/self.js';
@@ -218,31 +221,35 @@ test('setup: Enter all the way sets up the tools found, and leaves background le
   const p = person(ctx, Array<string>(20).fill(''));
   assert.equal(await run(['install'], p.ctx), 0);
   const text = p.said.join('\n');
-  for (const s of ['Tools', 'You and your AI', 'What your tools already know', 'Old chats', 'Background learning', 'Review']) assert.match(text, new RegExp(`\\d of \\d  ${s}`));
-  assert.equal(text.match(/Change it later: /g)?.length, 5, 'each step says how to change it later');
+  ['Which harnesses', 'What would you like to call me', 'Can I copy the instructions', 'Can I search your past chats', 'Can I learn from your chats'].forEach((s, i) => assert.match(text, new RegExp(`${i + 1} of 5  ${s}`)));
+  assert.equal(text.match(/Change it later: /g)?.length, 5, 'each question says how to change it later');
+  assert.doesNotMatch(text, /\d of \d  Here's/, 'the review is not a question');
+  assert.match(text, /Claude Code +1 chat, 1 KB/, 'how many chats there are, and their size');
   const cfg = loadConfig(ctx);
   assert.deepEqual([cfg.harnesses, cfg.job.enabled, cfg.job.runners, cfg.chats.since], [['claude'], false, [], 'all']);
   assert.ok(read('.claude/rules/friday.md'));
   assert.ok(fs.existsSync(path.join(home, '.friday/memory/imports/claude')), 'what the tool knew was copied');
-  assert.match(text, /Old chats: 1 chat searchable/);
-  assert.match(text, /friday config/);
+  assert.match(text, /Past chats: 1 chat searchable/);
+  for (const part of ['Instructions', 'Skills', 'Hooks']) assert.match(text, new RegExp(`✓ ${part} +.*~/\\.claude`), 'each part is named as it is added');
+  assert.match(text, /Need help\? +`friday --help`[\s\S]*Remove me +`friday uninstall`/);
+  assert.doesNotMatch(text, /backup restore/, 'after a first install, undo would leave the memory and the learning behind');
 });
 
 test('setup: pick tools, a name, a model and order; change a step at the review; the answers are what is set up', { skip: process.platform === 'win32' }, async () => {
   const { ctx: base, home, read } = sandbox();
   const bin = path.join(home, 'bin');
-  for (const n of ['claude', 'devin']) put(path.join(bin, n), '#!/bin/sh\nexit 0\n');
+  for (const n of ['claude', 'devin']) put(path.join(bin, n), '#!/bin/sh\necho "Hello there"\n');
   for (const n of ['claude', 'devin']) fs.chmodSync(path.join(bin, n), 0o755);
   chat(home, 's1', 1);
   const ctx: Ctx = { ...base, env: { ...base.env, PATH: bin } };
   const p = person(ctx, [
     '1,4', // Devin and Claude Code
     'Nova', 'I run a small bakery', // name, about
-    'y', // old chats
-    'y', // turn learning on
-    '2', '1', '', // Claude Code, its suggested model, its effort
-    'y', '1', '', // another: Devin, its default model
-    'n', '2', '30', // no more; take turns; 30 days
+    'y', // past chats
+    '3', '30', // learn from past chats too, 30 days
+    '2', '1', '', 'y', // Claude Code, its suggested model, its effort, test it
+    'y', '1', '', 'n', // another: Devin, its default model, no test
+    'n', '2', // no more; take turns
     '3', 'Nova 2', '', // review: change the name step
     '1', // set it up
   ]);
@@ -255,11 +262,20 @@ test('setup: pick tools, a name, a model and order; change a step at the review;
   assert.match(read('.friday/SOUL.md')!, /Name: Nova 2/);
   assert.match(read('.friday/USER.md')!, /I run a small bakery/);
   assert.ok(p.said.some((l) => l.includes('To see them yourself: ')), 'says how to find model names');
+  assert.ok(p.said.some((l) => l.includes("Devin doesn't tell me which models you have")));
+  assert.ok(p.said.some((l) => /Claude Code \(haiku, low effort\) works\. It said: "Hello there"/.test(l)), p.said.join('\n'));
 
-  // Again: it starts from how things are now, and a tool taken off the list leaves.
-  const again = person(ctx, ['2', '', '', '', 'n', '']);
-  await run(['install', '--no-mcp'], again.ctx).catch(() => 0);
-  assert.ok(again.said.some((l) => l.includes('how Friday is set up now')));
+  // Again: it starts from how things are now, a harness taken off the list leaves, and nothing doubles or comes back.
+  const again = person(ctx, ['1', ...Array<string>(12).fill('')]);
+  assert.equal(await run(['install'], again.ctx), 0, again.said.join('\n'));
+  const text = again.said.join('\n');
+  assert.match(text, /how I am set up now/);
+  assert.match(text, /Harnesses +Devin\. I come out of Claude Code/, 'the review says what it leaves');
+  assert.match(text, /Undo in your harnesses +`friday backup restore`/);
+  const now = loadConfig(ctx);
+  assert.deepEqual([now.harnesses, now.noMcp, now.job.runners.map((r) => r.tool)], [['devin'], ['claude', 'devin'], ['devin']], '--no-mcp holds');
+  assert.equal(read('.claude/rules/friday.md'), null);
+  assert.equal(read('.friday/USER.md')!.match(/I run a small bakery/g)?.length, 1);
 });
 
 test('setup: a tool whose command is missing says how to install it, looks again, and can be skipped', { skip: process.platform === 'win32' }, async () => {
@@ -267,18 +283,18 @@ test('setup: a tool whose command is missing says how to install it, looks again
   chat(home, 's1', 1);
   const bin = path.join(home, '.local/bin');
   const install = () => {
-    put(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1 $2" = "auth status" ] && exit $([ -f "${home}/signed-in" ] && echo 0 || echo 1)\nexit 0\n`);
+    put(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1 $2" = "auth status" ] && exit $([ -f "${home}/signed-in" ] && echo 0 || echo 1)\necho hi\n`);
     fs.chmodSync(path.join(bin, 'claude'), 0o755);
   };
 
   // Skipped: everything else is set up, and learning is off.
-  const skip = person(ctx, ['', '', '', '', 'y', '2', '1']);
+  const skip = person(ctx, ['', '', '', '', '2', '2', '1']);
   assert.equal(await run(['install', '--no-mcp'], skip.ctx), 0, skip.said.join('\n'));
-  assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*stays off\. Set it up any time with `friday job on`/);
+  assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*Turn it on any time with `friday job on`/);
   assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).job.enabled], [['claude'], false]);
 
   // Later, with `friday job on`: still missing, then installed in another terminal, then signed in.
-  const answers = Array<string>(7).fill('');
+  const answers = Array<string>(9).fill('');
   const later = person(ctx, answers);
   const ask = later.ctx.prompt;
   let asked = 0;
@@ -299,9 +315,9 @@ test('setup: a tool whose command is missing says how to install it, looks again
 test('setup: finding a tool in ~/.local/bin does not pass for `friday` being on the PATH', { skip: process.platform === 'win32' }, async () => {
   const { ctx, home, read } = sandbox({ SHELL: '/bin/zsh' });
   chat(home, 's1', 1);
-  put(path.join(home, '.local/bin/claude'), '#!/bin/sh\nexit 0\n');
+  put(path.join(home, '.local/bin/claude'), '#!/bin/sh\necho hi\n');
   fs.chmodSync(path.join(home, '.local/bin/claude'), 0o755);
-  const p = person(ctx, ['', '', '', '', 'y', ...Array<string>(12).fill('')]);
+  const p = person(ctx, ['', '', '', '', '2', ...Array<string>(12).fill('')]);
   assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
   assert.equal(loadConfig(ctx).job.runners[0]?.tool, 'claude');
   assert.match(read('.zshrc') ?? '', /\.local\/bin/);
@@ -322,10 +338,170 @@ test('setup: stopping, or Ctrl-C at any question, changes nothing', async () => 
   assert.deepEqual(fs.readdirSync(home), before);
 });
 
+test('setup: a harness that is not here is waited for, with nothing written, and joins once it is', { skip: process.platform === 'win32' }, async () => {
+  const { ctx: base, home, read } = sandbox();
+  chat(home, 's1', 1);
+  const bin = path.join(home, 'bin');
+  const ctx: Ctx = { ...base, env: { ...base.env, PATH: bin } };
+  const p = person(ctx, ['1,4', '', ...Array<string>(12).fill('')]);
+  assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
+  assert.match(p.said.join('\n'), /can't find Devin on this computer[\s\S]*Harnesses +Claude Code\. Devin once it is on this computer[\s\S]*Nothing runs to watch for it/);
+  assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).waiting], [['claude'], ['devin']]);
+  assert.equal(fs.existsSync(path.join(home, '.config/devin')), false, 'nothing is written for it');
+  assert.match((await runOut(ctx, 'status')).join('\n'), /Not here +Devin, picked for when you install it/);
+  assert.deepEqual(waitingForUser(ctx), []);
+  assert.deepEqual(loadConfig(ctx).harnesses, ['claude'], 'and a sync adds nothing yet');
+
+  put(path.join(bin, 'devin'), '#!/bin/sh\n');
+  fs.chmodSync(path.join(bin, 'devin'), 0o755);
+  assert.match((await runOut(ctx, 'status')).join('\n'), /New here +Devin: `friday sync` adds Friday/);
+  assert.match(waitingForUser(ctx).join('\n'), /Devin is on this computer now.*friday sync/);
+  const said = await runOut(ctx, 'sync');
+  assert.ok(said.some((l) => l.includes('Devin is on this computer now')), said.join('\n'));
+  assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).waiting], [['devin', 'claude'], []]);
+  assert.ok(read('.config/devin/AGENTS.md'));
+
+  // Named on the command line it is the same; taking a waited-for one off the list writes nothing either.
+  const named = await runOut(ctx, 'install', 'codex');
+  assert.match(named.join('\n'), /Codex isn't on this computer, so nothing was written[\s\S]*--anyway/);
+  assert.equal(fs.existsSync(path.join(home, '.codex')), false);
+  assert.match((await runOut(ctx, 'uninstall', 'codex')).join('\n'), /Codex: off the list/);
+  assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).waiting], [['devin', 'claude'], []]);
+});
+
+test('uninstall removes the folders Friday made and only those, and what it left never passes for the harness', async () => {
+  const { ctx, home } = sandbox();
+  fs.mkdirSync(path.join(home, '.agents'), { recursive: true }); // here before Friday
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', 'codex', '--no-mcp');
+  assert.ok(fs.existsSync(path.join(home, '.config/devin/AGENTS.md')));
+  assert.equal(detectAdapter(ctx, getAdapter(ctx, 'devin')).detected, false, "Friday's own files are no sign of Devin");
+  assert.match((await runOut(ctx, 'doctor')).join('\n'), /Devin, Codex: has Friday's files, but isn't on this computer/);
+  put(path.join(home, '.config/devin/config.json'), '{"theme":"dark"}');
+  assert.equal(detectAdapter(ctx, getAdapter(ctx, 'devin')).detected, true, "a file of Devin's own is");
+  fs.rmSync(path.join(home, '.config/devin/config.json'));
+  await run(['uninstall'], ctx);
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.agents', '.friday'], 'every folder Friday made is gone; one that was there stays');
+
+  // Someone's own file keeps its folder.
+  await cli(ctx, 'install', 'devin', '--no-mcp');
+  put(path.join(home, '.config/devin/notes.txt'), 'mine');
+  await run(['uninstall'], ctx);
+  assert.deepEqual(fs.readdirSync(path.join(home, '.config/devin')), ['notes.txt']);
+});
+
+test('backup restore: after a first install nothing is left behind but the memory; an uninstall comes back whole', { skip: process.platform === 'win32' }, async () => {
+  const { ctx: base, home, read } = sandbox();
+  const bin = path.join(home, 'bin');
+  const log = path.join(home, 'calls.log');
+  put(path.join(bin, 'claude'), `#!/bin/sh\necho "$1 $2" >> "${log}"\n`);
+  fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  const ctx: Ctx = { ...base, env: { ...base.env, PATH: bin } };
+  await cli(ctx, 'install', 'claude');
+  await run(['uninstall'], ctx);
+  fs.writeFileSync(log, '');
+  await run(['backup', 'restore'], ctx);
+  assert.ok(read('.claude/rules/friday.md'));
+  assert.match(fs.readFileSync(log, 'utf8'), /mcp add/, "Claude Code's MCP server isn't in a file of the backup, so it is added again");
+  assert.ok(fs.existsSync(path.join(home, '.local/bin/friday')));
+
+  fs.writeFileSync(log, '');
+  const said = await runOut(ctx, 'backup', 'restore', '3'); // from before the first install
+  assert.match(said.join('\n'), /Friday is in no harness now[\s\S]*Your memory is still in/);
+  assert.match(fs.readFileSync(log, 'utf8'), /mcp remove/);
+  assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).mcp], [[], {}]);
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.friday', 'bin', 'calls.log']);
+});
+
+test('setup: one that is not on the list gets a prompt that adds it, and the guide stands on its own', async () => {
+  const { ctx, home } = sandbox();
+  chat(home, 's1', 1);
+  const p = person(ctx, ['4,5', 'Acme Code', ...Array<string>(12).fill('')]);
+  assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
+  const text = p.said.join('\n');
+  assert.match(text, /Claude Code\. Acme Code with a prompt, at the end/);
+  assert.match(text, /\n {6}Add Acme Code to Friday, my personal AI\. Run this in the terminal and follow the steps it prints: \S*friday\S* adapter guide/);
+  assert.match((await runOut(ctx, 'adapter', 'prompt', 'Acme', 'Code')).join('\n'), /Add Acme Code to Friday/);
+  const guide = (await runOut(ctx, 'adapter', 'guide')).join('\n');
+  assert.ok(guide.startsWith('# Add a harness to Friday') && !guide.includes('{{'), guide.slice(0, 80));
+  for (const s of ['adapter new <id>', 'adapter check <id>', 'install <id>']) assert.ok(guide.includes(s));
+});
+
+test('hello: a failed test says what went wrong and what to do, with the harness\'s own words', async () => {
+  const { ctx } = sandbox();
+  const claude = getAdapter(ctx, 'claude');
+  const cases: Array<[string, string, RegExp]> = [
+    ['Claude Code exited 1: Not logged in · Please run /login · Claude Code doesn\'t recognize the model "x"', 'sign-in', /isn't signed in[\s\S]*claude auth login/],
+    ['Claude Code exited 1: There\'s an issue with the selected model (x). It may not exist or you may not have access to it.', 'model', /doesn't take the model "x"/],
+    ['Codex exited 1: The \'x\' model is not supported when using Codex with a ChatGPT account.', 'model', /model "x"/],
+    ['Claude Code exited 1: unexpected status 401 Unauthorized', 'sign-in', /isn't signed in/],
+    ['Claude Code exited 1: You have hit your usage limit', 'quota', /out of quota/],
+    ['Claude Code didn\'t answer within 1 min, so it was stopped', 'slow', /within a minute/],
+    ['Claude Code exited 7: segfault', 'other', /It said: "segfault"/],
+  ];
+  for (const [message, trouble, why] of cases) {
+    const h = sayHello(ctx, structuredClone(DEFAULT_CONFIG), claude, { tool: 'claude', model: 'x' }, () => { throw new Error(message); });
+    assert.deepEqual([h.ok, h.trouble], [false, trouble], message);
+    assert.match(h.why!, why);
+  }
+  assert.equal(sayHello(ctx, structuredClone(DEFAULT_CONFIG), claude, { tool: 'claude' }, () => ' ').ok, false, 'an empty answer is no answer');
+  assert.equal(fs.existsSync(ctx.fridayHome), false, 'testing during setup writes nothing');
+});
+
+test('hello: a model the harness refuses can be changed on the spot', { skip: process.platform === 'win32' }, async () => {
+  const { ctx: base, home } = sandbox();
+  const bin = path.join(home, 'bin');
+  put(path.join(bin, 'claude'), '#!/bin/sh\ncase "$*" in *typo*) echo "There is an issue with the selected model (typo)."; exit 1;; *) echo Hi;; esac\n');
+  fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  chat(home, 's1', 1);
+  const ctx: Ctx = { ...base, env: { ...base.env, PATH: `${bin}${path.delimiter}/bin` } };
+  const p = person(ctx, ['', '', '', '', '2', '6', 'typo', '', 'y', '', '1', '', 'y', 'n', '1']);
+  assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
+  assert.match(p.said.join('\n'), /"typo" isn't on Claude Code's list[\s\S]*! Claude Code doesn't take the model "typo"/);
+  assert.equal(loadConfig(ctx).job.runners[0]!.model, 'haiku');
+  assert.match((await runOut(ctx, 'job', 'test')).join('\n'), /works\. It said: "Hi"/);
+});
+
+test('review: a rule can be reworded, scoped or dropped with a reason, and a dropped one stays away', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const inbox = path.join(home, '.friday/inbox/user.md');
+  const lines = ['Always answer in English', 'Never use tables', 'Prefer short titles', 'Ask before deleting'].map((t) => `- [ ] rule: ${t} · said: "${t}" (from claude, 2026-12-06)`);
+  put(inbox, `# Inbox for you\n${lines.join('\n')}\n`);
+  const p = person(ctx, [
+    '2', 'Answer in English when I write English', '1', // change it, everywhere
+    '3', 'only that one time (for a print)', // drop, and why
+    '2', '', '2', 'Newsletter', // as it is, but only for a topic
+    '4', // later
+  ]);
+  assert.equal(await run(['review'], p.ctx), 0, p.said.join('\n'));
+  assert.match(read('.friday/RULES.md')!, /- Answer in English when I write English/);
+  assert.doesNotMatch(read('.friday/RULES.md')!, /short titles|Always answer/);
+  assert.match(read('.friday/memory/topics/newsletter.md')!, /Prefer short titles/);
+  assert.match(read('.friday/inbox/user.md')!, /- \[-\] rule: Never use tables \(dropped 2026-12-07, because: only that one time for a print\)/);
+  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting']);
+
+  // The next round is told, and can't bring any of them back.
+  const known = knownFor(ctx, undefined);
+  assert.deepEqual(known.turnedDown, ['Never use tables (they said: only that one time for a print)']);
+  assert.match(distillPrompt(undefined, [], known), /Rules they turned down[^\n]*\n- Never use tables/);
+  const source = { tool: 'claude', file: 'x', key: 'x', bytes: 1, mtime: new Date(2026, 11, 7), started: new Date(2026, 11, 7), cwd: () => undefined, turns: () => [] };
+  const rules = ['never use tables.', 'Always answer in English', 'answer in English when I write English', 'Ask before deleting', 'Use metric units'].map((text) => ({ text, evidence: text }));
+  applyDistilled(ctx, loadConfig(ctx), { notes: [], open: [], closed: [], conventions: [], user: [], memory: [], soul: [], rules, ideas: [] }, [source], undefined);
+  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting', 'Use metric units']);
+
+  await cli(ctx, 'review', '--accept', '1', '--text', 'Ask before deleting anything of mine', '--reject', '2', '--why', 'I use both');
+  assert.match(read('.friday/RULES.md')!, /anything of mine/);
+  assert.match(read('.friday/inbox/user.md')!, /Use metric units \(dropped 2026-12-07, because: I use both\)/);
+  await cli(ctx, 'teach', '--as', 'rules', 'ಉತ್ತರ ಚಿಕ್ಕದಾಗಿರಲಿ');
+  await cli(ctx, 'teach', '--as', 'rules', 'ಯಾವಾಗಲೂ ಕೇಳು');
+  assert.match(read('.friday/RULES.md')!, /ಉತ್ತರ[\s\S]*ಯಾವಾಗಲೂ/, 'rules in another script are not all the same rule');
+});
+
 test('setup without questions: options say it all, and learning needs a tool named', async () => {
   const { ctx, home } = sandbox();
   await assert.rejects(run(['install'], ctx), /nobody is at this terminal/);
-  await assert.rejects(run(['install', '--yes'], ctx), /None of the tools Friday works with is on this computer/);
+  await assert.rejects(run(['install', '--yes'], ctx), /None of the harnesses Friday works with is on this computer/);
   chat(home, 's1', 1);
   await assert.rejects(run(['install', '--yes', '--backfill', '30'], ctx), /--backfill needs --learn/);
   assert.equal(fs.existsSync(ctx.fridayHome), false);

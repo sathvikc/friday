@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, FridayError, resolvePath } from './context.js';
 import type { Config } from './config.js';
-import { exists, listDir, readText, removePath } from './fsx.js';
+import { ensureDir, exists, listDir, readText, removePath } from './fsx.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { skillsSourceDir } from './memory.js';
 
@@ -159,7 +159,7 @@ export function restoreBackup(ctx: Ctx, set: BackupSet): string[] {
         ctx.out(`  [dry-run] restore ${e.path}`);
       } else {
         fs.rmSync(e.path, { recursive: true, force: true });
-        fs.mkdirSync(path.dirname(e.path), { recursive: true });
+        ensureDir(ctx, path.dirname(e.path));
         copyTree(src, e.path);
       }
       touched.push(e.path);

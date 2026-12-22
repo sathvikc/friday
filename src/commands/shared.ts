@@ -17,7 +17,7 @@ export function findTool(ctx: Ctx, typed: string): AdapterSpec {
   const hit = all.find((a) => a.id === t || a.name.toLowerCase() === t);
   if (hit) return hit;
   const near = closest(t, all.map((a) => a.id));
-  throw new FridayError(`Friday doesn't know a tool called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday adapter --help\``);
+  throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday adapter --help\``);
 }
 
 /**
@@ -37,12 +37,12 @@ export function parseRunner(ctx: Ctx, cfg: Config, typed: string): JobRunner {
   return r;
 }
 
-/** After any change to memory: every tool gets it, so the next chat anywhere knows. */
+/** After any change to memory: every harness gets it, so the next chat anywhere knows. */
 export function afterChange(ctx: Ctx, cfg: Config, message: string): void {
   syncAll(ctx, cfg, { tolerateDenied: true });
   if (cfg.git && !ctx.dryRun) gitCommit(ctx, message);
   const pending = pendingSync(ctx);
-  if (pending.length) say(ctx, `! ${list(pending)} can't be updated from inside this tool's sandbox. \`friday sync\` in a terminal brings them up to date.`);
+  if (pending.length) say(ctx, `! ${list(pending)} can't be updated from inside this harness's sandbox. \`friday sync\` in a terminal brings them up to date.`);
 }
 
 /** After one setting changed: tools and scheduler follow, quietly. */

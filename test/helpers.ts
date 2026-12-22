@@ -30,7 +30,8 @@ export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: str
   return { ctx, home, lines, read };
 }
 
-export const cli = (ctx: Ctx, ...argv: string[]) => run(argv, { ...ctx, dryRun: false });
+/** A sandbox home has no harness in it, so `install` is told to go ahead `--anyway`; tests of a missing one call `run`. */
+export const cli = (ctx: Ctx, ...argv: string[]) => run(argv[0] === 'install' ? [...argv, '--anyway'] : argv, { ...ctx, dryRun: false });
 
 /** Friday in some tools, learning from old chats with the first of them. */
 export const learnWith = (ctx: Ctx, ...tools: string[]) => cli(ctx, 'install', ...tools, '--no-mcp', '--learn', tools[0]!, '--backfill', 'all');

@@ -29,7 +29,7 @@ export function homeLabel(ctx: Ctx): string {
   return rel && !rel.startsWith('..') ? `~/${rel.split(path.sep).join('/')}` : ctx.fridayHome;
 }
 
-/** Render the instructions one tool receives: base template + memory + that tool's overlay. */
+/** Render the instructions one harness receives: base template + memory + that harness's overlay. */
 export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec): string {
   const custom = readText(path.join(ctx.fridayHome, 'instructions', 'base.md'));
   const data = templateData(ctx, cfg, adapter);
@@ -38,7 +38,7 @@ export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec):
   return renderTemplate(custom ?? BASE_TEMPLATE, { ...data, detail });
 }
 
-/** True when this tool gets only the core instructions (`lean.harnesses`). */
+/** True when this harness gets only the core instructions (`lean.harnesses`). */
 export function isLean(cfg: Config, adapter: AdapterSpec): boolean {
   return cfg.lean.harnesses.includes(adapter.id);
 }
@@ -82,7 +82,7 @@ function importLines(ctx: Ctx, adapter: AdapterSpec): string {
   ].join('\n');
 }
 
-/** Where this tool's instructions go (honours preferExisting, e.g. Codex's AGENTS.override.md). */
+/** Where this harness's instructions go (honours preferExisting, e.g. Codex's AGENTS.override.md). */
 export function instructionTarget(ctx: Ctx, adapter: AdapterSpec): string {
   for (const p of adapter.instructions.preferExisting ?? []) {
     const full = resolvePath(p, ctx);
@@ -127,8 +127,8 @@ function pickByPrefix(dir: string, key: string): string | undefined {
 export const MODEL_CONTEXT_MAX = 4000;
 
 /**
- * Instructions the user wrote for one model, in any tool (`instructions/model/<prefix>.md`) and in one
- * tool (`instructions/harness/<tool>/model/<prefix>.md`), the second last so it can refine the first.
+ * Instructions the user wrote for one model, in any harness (`instructions/model/<prefix>.md`) and in one
+ * tool (`instructions/harness/<harness>/model/<prefix>.md`), the second last so it can refine the first.
  * A tool's instruction file is shared by every model, so these reach the session through the start hook,
  * which knows the model.
  */

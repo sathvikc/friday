@@ -1,6 +1,7 @@
 import { type Ctx, pretty } from './context.js';
 import { type Config, configPath, configProblems, editedByHand } from './config.js';
-import { detectAdapter, loadAdapters } from './adapters/registry.js';
+import { loadAdapters } from './adapters/registry.js';
+import { arrived, detectAdapter } from './presence.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { findCli, howToInstall } from './clis.js';
 import { extractBlock, wrapBlock } from './block.js';
@@ -43,7 +44,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   for (const p of wrong) bad(p);
   if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
   if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
-  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no tool is picked for it: `friday job use`');
+  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday job use`');
 
   for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));
 
@@ -57,11 +58,16 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (gitError) bad(`The last change couldn't be saved to your memory's history: ${gitError}`);
   else if (isRepo(ctx)) good('Every change is kept: `friday history`');
 
-  section('Tools');
+  section('Harnesses');
   const all = loadAdapters(ctx);
   for (const a of all.filter((x) => cfg.harnesses.includes(x.id))) checkTool(ctx, cfg, a, good, bad);
-  if (!cfg.harnesses.length) bad("Friday isn't in any tool yet: `friday install`");
-  const others = all.filter((a) => !cfg.harnesses.includes(a.id) && detectAdapter(ctx, a).detected);
+  if (!cfg.harnesses.length && !cfg.waiting.length) bad("Friday isn't in any harness yet: `friday install`");
+  const gone = all.filter((a) => cfg.harnesses.includes(a.id) && !detectAdapter(ctx, a).detected);
+  if (gone.length) lines.push(`  · ${list(gone.map((a) => a.name))}: has Friday's files, but isn't on this computer that Friday can see. To take them out: \`friday uninstall ${gone.map((a) => a.id).join(' ')}\``);
+  const here = arrived(ctx, cfg);
+  for (const a of here) bad(`${a.name} is on this computer now: \`friday sync\` adds Friday to it`);
+  for (const a of all.filter((x) => cfg.waiting.includes(x.id) && !here.includes(x))) lines.push(`  · ${a.name}: not on this computer yet, and nothing was written for it`);
+  const others = all.filter((a) => !cfg.harnesses.includes(a.id) && !cfg.waiting.includes(a.id) && detectAdapter(ctx, a).detected);
   if (others.length) lines.push(`  · Also on this computer: ${list(others.map((a) => a.name))}. Add one: \`friday install ${others[0]!.id}\``);
   if (cfg.harnesses.includes('copilot') && cfg.harnesses.includes('claude')) {
     lines.push("  · VS Code can also read Claude Code's rules. If Copilot shows Friday twice there, keep it in one of the two: `friday uninstall claude`");

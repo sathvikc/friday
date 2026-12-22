@@ -154,3 +154,9 @@ export async function ask(ctx: Ctx, question: string, fallback = ''): Promise<st
   if (!a.trim() && fallback) showAnswer(ctx, `${question}:`, fallback);
   return a.trim() || fallback;
 }
+
+/** A line to change in place: at a keyboard it is there to edit, anywhere else it is typed anew. Left empty, it stays as it was. */
+export async function editLine(ctx: Ctx, label: string, text: string): Promise<string> {
+  const a = ctx.keys ? await ctx.prompt(`  ${label}: `, text) : await ctx.prompt(`  ${label}, in your words ${style(ctx, 'dim', '(Enter keeps it)')}: `);
+  return a.trim() || text;
+}

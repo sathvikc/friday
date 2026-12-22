@@ -1,16 +1,16 @@
 /**
  * Where things live in ~/.friday, and the move from the layout before 2026-12-16.
  *
- *   SOUL.md USER.md RULES.md MEMORY.md   global memory, in every tool's instructions
+ *   SOUL.md USER.md RULES.md MEMORY.md   global memory, in every harness's instructions
  *   friday.json .env                     settings and secrets
  *   memory/
  *     projects/<repo>.md                 one repo: where work stands, preferences, learned and counted facts
  *     topics/<name>.md                   a subject or concept: notes, preferences, learned facts; picked up
  *                                        when a prompt or repo matches it
- *     journal/<day>.md                   dated notes from every tool
+ *     journal/<day>.md                   dated notes from every harness
  *     activity/<day>.md                  what happened in trackers and code hosts
- *     sessions/<tool>/<month>/…          every conversation, word for word; saved ones in sessions/saved/
- *     imports/<tool>/                    what each tool knew before Friday
+ *     sessions/<harness>/<month>/…          every conversation, word for word; saved ones in sessions/saved/
+ *     imports/<harness>/                    what each harness knew before Friday
  *   inbox/                               what waits on the user or the next session (prep/ holds plans)
  *   skills/ tools/ agents/ hooks/ programs/   what the user or their agents built
  *   instructions/ adapters/              only when the user customises them

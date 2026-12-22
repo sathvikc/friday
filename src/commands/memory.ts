@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { Handler } from '../args.js';
+import type { Call, Handler } from '../args.js';
 import { FridayError, pretty } from '../context.js';
 import { loadConfig } from '../config.js';
 import { archiveSessions, searchArchive, sessionsDir } from '../archive.js';
@@ -8,9 +8,9 @@ import { listFacts, scanRepeats } from '../facts.js';
 import { isWriteDenied, readText, writeText } from '../fsx.js';
 import { gitCommit, gitLog, gitUndo } from '../git.js';
 import { syncAll } from '../install.js';
-import { proposals, review } from '../job.js';
+import { type Decision, type Proposal, proposals, review } from '../job.js';
 import { CURATED, curatedPath, dayKey, forget, type Hit, recall, remember, saveConversation, teach, teachSkill } from '../memory.js';
-import { confirm, pickOne } from '../prompts.js';
+import { ask, confirm, editLine, pickOne } from '../prompts.js';
 import { ensureTopic, listTopics, readTopic, teachProject, teachTopic, topicContext, topicName } from '../scopes.js';
 import { detectSource, projectInfo } from '../source.js';
 import { BASE_TEMPLATE } from '../templates.js';
@@ -72,7 +72,7 @@ const teachAny: Handler = (c) => {
   if (skill) {
     const r = teachSkill(ctx, skill, c.str('description') ?? '', c.text());
     afterChange(ctx, cfg, `friday: teach skill ${r.name}`);
-    c.say(`✓ Skill ${r.name} is in ${cfg.harnesses.length ? 'all your tools' : 'Friday; `friday install` brings it to your tools'}`);
+    c.say(`✓ Skill ${r.name} is in ${cfg.harnesses.length ? 'all your harnesses' : 'Friday; `friday install` brings it to your harnesses'}`);
     c.say(`  ${pretty(r.file, ctx)}`);
     return 0;
   }
@@ -104,7 +104,7 @@ const teachAny: Handler = (c) => {
     return 0;
   }
   afterChange(ctx, cfg, `friday: teach ${r.target}`);
-  c.say(`✓ Added to ${path.basename(r.file)}. New chats in every tool have it.`);
+  c.say(`✓ Added to ${path.basename(r.file)}. New chats in every harness have it.`);
   return 0;
 };
 
@@ -148,8 +148,14 @@ const reviewRules: Handler = async (c) => {
   const picked = (v: string | undefined) => (v === 'all' ? all.map((_p, i) => i + 1) : (v ?? '').split(',').map(Number).filter((n) => n > 0));
   const reject = picked(c.str('reject'));
   const accept = picked(c.str('accept')).filter((n) => !reject.includes(n));
-  if (!accept.length && !reject.length) {
-    c.say(title(ctx, 'Rules from your chats', 'kept ones reach every tool'));
+  const [text, project, topicTo] = [c.str('text'), c.str('project'), c.str('topic')];
+  if (text && accept.length !== 1) return c.usage('--text is the wording of one rule: `friday review --accept 2 --text "..."`');
+  if ((text || project || topicTo) && !accept.length) return c.usage('--text, --project and --topic go with --accept.');
+  if (project && topicTo) return c.usage('Pick one: --project or --topic.');
+  const where = project ? { project } : topicTo ? { topic: topicName(topicTo) } : undefined;
+  const decisions: Decision[] = [...accept.map((n) => ({ n, keep: true, text, where })), ...reject.map((n) => ({ n, keep: false, why: c.str('why') }))];
+  if (!decisions.length) {
+    c.say(title(ctx, 'Rules from your chats', 'kept ones reach every harness'));
     const show = (i: number) => {
       const p = all[i]!;
       c.say(`\n  ${i + 1}. ${p.text}`);
@@ -158,25 +164,54 @@ const reviewRules: Handler = async (c) => {
     if (!ctx.interactive) {
       all.forEach((_p, i) => show(i));
       c.say('\nKeep or drop them: `friday review --accept 1,2 --reject 3`, or "all".');
+      c.say('Say it your way: `friday review --accept 1 --text "..."`. Say why not: `--reject 3 --why "..."`');
       return 0;
     }
     for (let i = 0; i < all.length; i++) {
       show(i);
-      const next = await pickOne(ctx, [
-        { label: 'Keep', value: 'keep', on: true },
-        { label: 'Drop', value: 'drop' },
-        { label: 'Decide later', value: 'later' },
-      ]);
-      if (next === 'keep') accept.push(i + 1);
-      else if (next === 'drop') reject.push(i + 1);
+      const d = await decide(c, i + 1, all[i]!);
+      if (d) decisions.push(d);
     }
   }
-  const r = review(ctx, cfg, accept, reject);
-  if (r.accepted.length) afterChange(ctx, cfg, `friday: review (${r.accepted.length} kept)`);
+  const r = review(ctx, cfg, decisions);
+  if (r.kept.length) afterChange(ctx, cfg, `friday: review (${r.kept.length} kept)`);
   else if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: review');
-  c.say(`✓ Kept ${r.accepted.length}, dropped ${r.rejected.length}`);
+  c.say();
+  for (const k of r.kept) c.say(`✓ Kept: ${k.text}  ${style(ctx, 'dim', pretty(k.file, ctx))}`);
+  if (r.dropped.length) c.say(`✓ Dropped ${r.dropped.length}, and not suggested again`);
+  const later = all.length - r.kept.length - r.dropped.length;
+  if (later) c.say(`· ${later} left for later`);
   return 0;
 };
+
+/** One rule, asked at the terminal: as it is, in the person's own words, only somewhere, or not at all. */
+async function decide(c: Call, n: number, p: Proposal): Promise<Decision | undefined> {
+  const { ctx } = c;
+  const next = await pickOne(ctx, [
+    { label: 'Keep', value: 'keep', on: true },
+    { label: 'Change it', hint: 'your own words, a condition, or only for one project or topic', value: 'change' },
+    { label: 'Drop', hint: 'you can say why', value: 'drop' },
+    { label: 'Decide later', value: 'later' },
+  ]);
+  if (next === 'keep') return { n, keep: true };
+  if (next === 'drop') return { n, keep: false, why: await ask(ctx, `Why not? It helps Friday learn what you mean. ${style(ctx, 'dim', 'Enter skips')}`) };
+  if (next === 'later') return undefined;
+  const text = await editLine(ctx, 'The rule', p.text);
+  const here = projectInfo(ctx.cwd, ctx.home)?.name;
+  const projects = [...new Set([...(here ? [here] : []), ...listFacts(ctx).map((f) => f.project)])].filter((x) => !x.startsWith('('));
+  c.say('\n  Where does it apply?');
+  const scope = await pickOne(ctx, [
+    { label: 'Everywhere', value: 'all', on: true },
+    ...(projects.length ? [{ label: 'In one project', value: 'project' }] : []),
+    { label: 'For one topic', hint: 'like email, testing or travel', value: 'topic' },
+  ]);
+  if (scope === 'project') return { n, keep: true, text, where: { project: projects.length === 1 ? projects[0]! : await pickOne(ctx, projects.slice(0, 12).map((x, i) => ({ label: x, value: x, on: i === 0 }))) } };
+  if (scope === 'topic') {
+    const typed = await ask(ctx, 'Which topic?');
+    if (typed) return { n, keep: true, text, where: { topic: topicName(typed.trim().toLowerCase().replace(/\s+/g, '-')) } };
+  }
+  return { n, keep: true, text };
+}
 
 const edit: Handler = (c) => {
   const { ctx } = c;
@@ -199,7 +234,7 @@ const edit: Handler = (c) => {
     return 0;
   }
   afterChange(ctx, cfg, `friday: edit ${path.basename(file)}`);
-  c.say(`✓ Saved ${pretty(file, ctx)}. New chats in every tool have it.`);
+  c.say(`✓ Saved ${pretty(file, ctx)}. New chats in every harness have it.`);
   return 0;
 };
 

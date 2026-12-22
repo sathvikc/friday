@@ -2,7 +2,7 @@ import type { PathSpec } from '../context.js';
 
 export type HookEvent = 'start' | 'prompt' | 'end' | 'compact';
 
-/** Events a user's own hook (`~/.friday/hooks/<name>/HOOK.md`) can run on, named the same in every tool. */
+/** Events a user's own hook (`~/.friday/hooks/<name>/HOOK.md`) can run on, named the same in every harness. */
 export type UserHookEvent = 'start' | 'prompt' | 'pre-tool' | 'post-tool' | 'stop' | 'end' | 'compact';
 
 export interface Capabilities {
@@ -136,19 +136,19 @@ export interface AdapterSpec {
   };
   /**
    * Where the tool reads the user's own subagents (custom agents), so `~/.friday/agents/<name>.md` reaches
-   * every tool. `markdown`: front matter (`name` too when `nameField`) and the instructions as the body.
+   * every harness. `markdown`: front matter (`name` too when `nameField`) and the instructions as the body.
    * `toml`: `name`, `description` and `developer_instructions` (Codex). `ext` is the file name's ending.
    */
   agents?: { dir: PathSpec; format: 'markdown' | 'toml'; ext: string; nameField?: boolean };
   capabilities: Capabilities;
   /**
-   * What `friday import` copies from this tool: the user's own global instructions and the tool's
+   * What `friday import` copies from this harness: the user's own global instructions and the tool's
    * local memory. Paths may use `*` (one segment) and `**` (any depth). Friday's own block and files
    * are left out.
    */
   import?: { files: PathSpec[] };
   /**
-   * How the background job runs this tool non-interactively. Runs must use no tools and must not be saved as sessions.
+   * How the background job runs this harness non-interactively. Runs must use no tools and must not be saved as sessions.
    */
   headless?: {
     /**
@@ -178,10 +178,10 @@ export interface AdapterSpec {
     /** A command that prints the model catalog without a login, and the shape of its output. */
     discover?: { argv: string[]; format: 'codex-catalog' | 'copilot-config-help' };
     known?: ModelInfo[];
-    /** Where a person finds the names of this tool's models, said when they pick one. */
+    /** Where a person finds the names of this harness's models, said when they pick one. */
     find?: string;
   };
-  /** Extra lines appended to this tool's rendered instructions. */
+  /** Extra lines appended to this harness's rendered instructions. */
   overlay?: string;
   /** Where the facts in this spec come from, shown by `friday adapters`. */
   sources?: string[];

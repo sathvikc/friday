@@ -10,6 +10,7 @@ import { loadUserHooks } from './hooks.js';
 import { readIdeas } from './ideas.js';
 import { callsToday, openItems, plan, proposals } from './job.js';
 import { projectsDir } from './layout.js';
+import { arrived } from './presence.js';
 import { recentlyLearned } from './learned.js';
 import { dayKey, skillsSourceDir } from './memory.js';
 import { describeRunner } from './models.js';
@@ -48,9 +49,15 @@ export function statusLines(ctx: Ctx, cfg: Config): string[] {
     out.push('', title(ctx, name), ...(typeof items[0] === 'string' ? (items as string[]) : rows(ctx, items as Row[], { width: 10 })));
   };
   out.push(title(ctx, 'Friday', buildInfo().version));
-  if (!cfg.harnesses.length) return [...out, "  Friday isn't in any tool yet. Start with `friday install`."];
+  if (!cfg.harnesses.length && !cfg.waiting.length) return [...out, "  Friday isn't in any harness yet. Start with `friday install`."];
 
-  out.push(...rows(ctx, [['Tools', list(loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id)).map((a) => a.name))]], { width: 10 }));
+  const here = arrived(ctx, cfg);
+  const names = (pick: (id: string) => boolean) => list(loadAdapters(ctx).filter((a) => pick(a.id)).map((a) => a.name));
+  out.push(...rows(ctx, [
+    ['Harnesses', names((id) => cfg.harnesses.includes(id)) || 'none yet'],
+    ...(here.length ? [['New here', `${list(here.map((a) => a.name))}: \`friday sync\` adds Friday`] as Row] : []),
+    ...(cfg.waiting.length > here.length ? [['Not here', `${names((id) => cfg.waiting.includes(id) && !here.some((a) => a.id === id))}, picked for when you install it`] as Row] : []),
+  ], { width: 10 }));
   section('In the background', background(ctx, cfg));
   const waiting = forUser(ctx);
   section('Waiting for you', waiting.length ? waiting : ['  Nothing']);
@@ -65,7 +72,7 @@ function background(ctx: Ctx, cfg: Config): Row[] {
   const items: Row[] = [];
   const runners = jobRunners(ctx, cfg);
   if (!cfg.job.enabled) items.push(['Learning', 'off. Turn it on: `friday job on`']);
-  else if (!runners.length) items.push(['Learning', '! on, but no tool is picked: `friday job use`']);
+  else if (!runners.length) items.push(['Learning', '! on, but no harness is picked: `friday job use`']);
   else {
     const s = jobState(ctx);
     const running = fs.existsSync(path.join(ctx.fridayHome, '.cache', 'job.lock'));

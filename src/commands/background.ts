@@ -7,6 +7,7 @@ import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } 
 import { doctor } from '../doctor.js';
 import { findCli, howToInstall } from '../clis.js';
 import { gitCommit } from '../git.js';
+import { sayHello } from '../hello.js';
 import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
 import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from '../programs.js';
@@ -53,7 +54,7 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
 
 async function pick(c: Call, cfg: Config): Promise<boolean> {
   const tools = backgroundTools(loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
-  if (!tools.length) throw new FridayError('None of your tools can work in the background. `friday install` adds one that can.');
+  if (!tools.length) throw new FridayError('None of your harnesses can work in the background. `friday install` adds one that can.');
   if (!c.ctx.interactive) {
     const here = tools.filter((a) => findCli(c.ctx, a, true));
     if (!here.length) throw new FridayError(tools.map((a) => howToInstall(c.ctx, a)).join('\n'));
@@ -80,7 +81,7 @@ function saveJob(c: Call, cfg: Config, backfill?: number | 'all'): void {
 const job: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  switch (c.part(['status', 'on', 'off', 'use', 'run'], 'status')) {
+  switch (c.part(['status', 'on', 'off', 'use', 'test', 'run'], 'status')) {
     case 'status':
       for (const l of describeJob(ctx, cfg)) c.say(l);
       if (cfg.job.enabled) c.say('\nChange it: `friday job use`, `friday job off`. Limits: `friday config`');
@@ -102,6 +103,13 @@ const job: Handler = async (c) => {
       c.say(`  At most ${plural(cfg.job.callsPerDay, 'model call')} a day. See how it goes: \`friday job\``);
       return 0;
     }
+    case 'test': {
+      const runners = jobRunners(ctx, cfg);
+      if (!runners.length) throw new FridayError('No harness is picked for background work: `friday job use`');
+      const failed = runners.map(({ adapter, ...r }) => sayHello(ctx, cfg, adapter, r)).filter((h) => !h.ok);
+      for (const h of failed) c.say(`  ! ${h.why}`);
+      return failed.length ? 1 : 0;
+    }
     case 'use': {
       const typed = c.pos.slice(1).flatMap((x) => x.split(',')).filter((x) => x.trim());
       if (c.flag('take-turns') && c.flag('in-order')) return c.usage('Pick one: --take-turns or --in-order.');
@@ -111,6 +119,7 @@ const job: Handler = async (c) => {
       else if (!(await pick(c, cfg))) return 0;
       if (!cfg.job.enabled && ctx.interactive && (await confirm(ctx, 'Background learning is off. Turn it on?', true))) cfg.job.enabled = true;
       saveJob(c, cfg);
+      if (typed.length) c.say('  See if it works: `friday job test`');
       if (!cfg.job.enabled) c.say('  Background learning is still off: `friday job on`');
       return 0;
     }
@@ -197,7 +206,7 @@ const models: Handler = (c) => {
   const cfg = loadConfig(ctx);
   const tools = c.pos.length ? c.pos.map((x) => findTool(ctx, x)) : loadAdapters(ctx).filter((a) => a.headless && cfg.harnesses.includes(a.id));
   if (!tools.length) {
-    c.say('None of your tools can work in the background, so there are no models to pick. `friday install` adds one that can.');
+    c.say('None of your harnesses can work in the background, so there are no models to pick. `friday install` adds one that can.');
     return 0;
   }
   const rctx = runnerCtx(ctx, cfg);
