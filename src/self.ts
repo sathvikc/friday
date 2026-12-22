@@ -142,9 +142,12 @@ export function shellProfile(ctx: Ctx): string | undefined {
   return undefined;
 }
 
+/** `friday` is found by name in the terminal this was started from. */
+export const fridayOnPath = (ctx: Ctx): boolean => !!findBin('friday', ctx.startPath === undefined ? ctx : { ...ctx, env: { ...ctx.env, PATH: ctx.startPath } });
+
 /** What to run so `friday` works in any terminal, when it doesn't yet. */
 export function pathCommand(ctx: Ctx): string | undefined {
-  if (findBin('friday', ctx)) return undefined;
+  if (fridayOnPath(ctx)) return undefined;
   const dir = path.dirname(launcherPath(ctx));
   // `setx PATH "%PATH%;…"` would write the system's PATH into the user's and cut it at 1,024 characters.
   if (ctx.platform === 'win32') return `[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';${dir}', 'User')`;

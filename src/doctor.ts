@@ -10,7 +10,7 @@ import { fileModeContent, instructionTarget, renderInstructions } from './instru
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
 import { jobRunners, runnerCtx } from './runner.js';
-import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, staleBuild } from './self.js';
+import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, pathFiles, staleBuild } from './self.js';
 import { list, plural, title } from './ui.js';
 
 /** `friday doctor`: is everything set up right, and if not, the command that fixes it. */
@@ -34,6 +34,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (stale) bad(stale);
   const command = pathCommand(ctx);
   if (cfg.harnesses.length && !isOurLauncher(ctx)) bad(`No \`friday\` command at ${pretty(launcherPath(ctx), ctx)}: \`friday sync\` puts it there.`);
+  else if (command && pathFiles(ctx).length) good(`Open a new terminal to use the \`friday\` command: its folder is in ${pathFiles(ctx).map((f) => pretty(f, ctx)).join(', ')}.`);
   else if (command && cfg.harnesses.length) lines.push(`  · To run \`friday\` from any terminal, add its folder to your PATH:`, `      ${command}`);
   else if (cfg.harnesses.length) good('The `friday` command works from any terminal.');
 

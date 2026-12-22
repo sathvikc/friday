@@ -12,7 +12,7 @@ import type { Ctx } from '../src/context.js';
 import { closest, COMMANDS, findCommand } from '../src/help.js';
 import { runJob } from '../src/job.js';
 import { learnProfile } from '../src/learned.js';
-import { noteUpdate, updateNotice } from '../src/notice.js';
+import { newer, noteUpdate, updateNotice } from '../src/notice.js';
 import { press } from '../src/prompts.js';
 import { askRunners, jobRunners } from '../src/runner.js';
 import { addToPath, type Exec, removeFromPath, updateSelf, type UpdateResult } from '../src/self.js';
@@ -280,17 +280,30 @@ test('setup: a tool whose command is missing says how to install it, looks again
   const later = person(ctx, answers);
   const ask = later.ctx.prompt;
   let asked = 0;
-  assert.equal(await run(['job', 'on'], { ...later.ctx, prompt: (q) => {
+  later.ctx.prompt = (q) => {
     asked++;
     if (asked === 2) install();
     if (asked === 3) put(path.join(home, 'signed-in'), '');
     return ask(q);
-  } }), 0, later.said.join('\n'));
+  };
+  assert.equal(await run(['job', 'on'], later.ctx), 0, later.said.join('\n'));
   const text = later.said.join('\n');
   assert.match(text, /`claude` isn't there yet[\s\S]*✓ Found `claude` in ~\/\.local\/bin[\s\S]*isn't signed in yet[\s\S]*claude auth login/);
   const cfg = loadConfig(ctx);
   assert.deepEqual([cfg.job.enabled, cfg.job.runners.map((r) => r.tool)], [true, ['claude']]);
   assert.ok(cfg.job.path?.split(path.delimiter).includes(bin), 'the scheduled job gets the folder it was found in');
+});
+
+test('setup: finding a tool in ~/.local/bin does not pass for `friday` being on the PATH', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home, read } = sandbox({ SHELL: '/bin/zsh' });
+  chat(home, 's1', 1);
+  put(path.join(home, '.local/bin/claude'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(path.join(home, '.local/bin/claude'), 0o755);
+  const p = person(ctx, ['', '', '', '', 'y', ...Array<string>(12).fill('')]);
+  assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
+  assert.equal(loadConfig(ctx).job.runners[0]?.tool, 'claude');
+  assert.match(read('.zshrc') ?? '', /\.local\/bin/);
+  assert.match(read('.claude/rules/friday.md')!, /`friday recall/, 'the files name it as the next terminal finds it');
 });
 
 test('setup: stopping, or Ctrl-C at any question, changes nothing', async () => {
@@ -529,6 +542,7 @@ test('update notice: for a person, once found, gone after the update; never in a
   const notes: string[] = [];
   const tty = process.stderr.isTTY;
   const at: Ctx = { ...ctx, look: { color: false, width: 90 }, note: (l) => notes.push(l) };
+  assert.equal(newer('0.4.0', { target: 'main', release: false, newer: true, commits: 0, version: '0.3.0' }), undefined, 'a clone ahead of main is not told to go back');
   noteUpdate(ctx, { target: 'v9.0.0', release: true, newer: true, version: '9.0.0' } satisfies UpdateResult);
   Object.defineProperty(process.stderr, 'isTTY', { value: true, configurable: true });
   try {

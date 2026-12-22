@@ -47,6 +47,7 @@ export function findCli(ctx: Ctx, a: AdapterSpec, thorough = false): string | nu
   const dirs = [...(ctx.platform === 'win32' ? INSTALLED_TO.win32 : INSTALLED_TO.unix).map((d) => resolvePath(d, ctx)), ...(thorough ? newTerminalPath(ctx) : [])];
   const found = findBin(cmd, { ...ctx, env: { ...ctx.env, PATH: dirs.join(path.delimiter), Path: undefined } });
   if (!found) return null;
+  ctx.startPath ??= ctx.env.PATH ?? ctx.env.Path ?? '';
   const key = ctx.env.PATH === undefined && ctx.env.Path !== undefined ? 'Path' : 'PATH';
   ctx.env[key] = [path.dirname(found), ctx.env[key]].filter(Boolean).join(path.delimiter);
   return found;

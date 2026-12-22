@@ -22,6 +22,8 @@ export interface Ctx {
   keys: boolean;
   /** Write without a newline, for a line that is redrawn; unset when output isn't a terminal. */
   write?: (text: string) => void;
+  /** The PATH this command was started with, once a tool found outside it was added to `env.PATH`. */
+  startPath?: string;
   /** A line beside the command's output, on stderr: errors and the new-version notice. */
   note: (line: string) => void;
   /** Where the command ran (used to tag notes with the project). */

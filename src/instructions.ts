@@ -3,13 +3,13 @@ import { toolsForInstructions } from './tools.js';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, resolvePath } from './context.js';
 import type { Config } from './config.js';
-import { exists, findBin, listDir, readText } from './fsx.js';
+import { exists, listDir, readText } from './fsx.js';
 import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { wrapBlock } from './block.js';
-import { isOurLauncher, launcherPath, pathFiles } from './self.js';
+import { fridayOnPath, isOurLauncher, launcherPath, pathFiles } from './self.js';
 
 /**
  * The command agents should run: `friday` where a new terminal finds it, else the launcher, else this exact
@@ -17,7 +17,7 @@ import { isOurLauncher, launcherPath, pathFiles } from './self.js';
  */
 export function resolveCommand(ctx: Ctx, cfg: Config): string {
   if (cfg.command) return cfg.command;
-  if (findBin('friday', ctx) || (isOurLauncher(ctx) && pathFiles(ctx).length)) return 'friday';
+  if (fridayOnPath(ctx) || (isOurLauncher(ctx) && pathFiles(ctx).length)) return 'friday';
   if (ctx.platform !== 'win32' && isOurLauncher(ctx)) return /\s/.test(launcherPath(ctx)) ? `"${launcherPath(ctx)}"` : launcherPath(ctx);
   const self = fileURLToPath(new URL('./cli.js', import.meta.url));
   return `node "${self}"`;

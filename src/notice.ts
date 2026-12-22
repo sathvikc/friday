@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import { cacheFile, readJson, writeText } from './fsx.js';
-import { buildInfo, cliPath, type UpdateResult } from './self.js';
+import { buildInfo, cliPath, compareVersions, type UpdateResult } from './self.js';
 import { paint, plural } from './ui.js';
 
 /**
@@ -24,6 +24,8 @@ const file = (ctx: Ctx) => cacheFile(ctx, 'update.json');
 /** What there is to get, in a few words: the versions when they differ, and how many changes a branch has. */
 export function newer(from: string, r: UpdateResult): string | undefined {
   const changes = r.commits ? `${plural(r.commits, 'new change')} on ${r.target}` : undefined;
+  // A clone that is ahead, or pulled and not built yet, has nothing newer to offer.
+  if (!changes && !(r.release && r.version && compareVersions(r.version, from) > 0)) return undefined;
   return r.version && r.version !== from ? `${from} → ${r.version}${changes ? ` (${changes})` : ''}` : changes;
 }
 
