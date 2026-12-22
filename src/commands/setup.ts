@@ -315,7 +315,7 @@ const config: Handler = (c) => {
     return 0;
   }
   const reset = first === 'reset' || first === 'unset';
-  // `config set key value` and `config get key` work too: other harnesses' commands are written that way.
+  // `config set key value` and `config get key` work too: other CLIs' commands are written that way.
   const key = reset || first === 'set' || first === 'get' ? second : first;
   const value = reset ? undefined : (first === 'set' ? c.pos.slice(2) : first === 'get' ? [] : c.pos.slice(1)).join(' ');
   if (!key) return c.usage(`\`friday config ${first}\` needs the name of a setting.`);

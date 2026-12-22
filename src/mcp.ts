@@ -8,7 +8,7 @@ import { type Ctx, FridayError } from './context.js';
  * sandboxed shell, so writes to ~/.friday don't hit the sandbox or a per-command approval prompt.
  * The CLI stays the universal path because orgs can switch MCP off.
  *
- * Every harness call runs the same code as the CLI command, so results and side effects (journal,
+ * Every tool call runs the same code as the CLI command, so results and side effects (journal,
  * re-render every harness, git commit) are identical whichever way an agent reaches Friday.
  */
 type Json = Record<string, unknown>;

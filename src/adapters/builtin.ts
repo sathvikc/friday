@@ -362,7 +362,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       session: { env: 'CLAUDE_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
     },
     // SessionEnd gets 1.5 seconds unless a hook asks for more, so the capture hook sets its own timeout.
-    // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every harness off.
+    // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
     // claude 2.1.340: `--model` takes an alias (haiku, sonnet, opus, fable) or a full name; `--effort` low…max.
     headless: {
       argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'],

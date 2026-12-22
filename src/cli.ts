@@ -36,7 +36,7 @@ const FOR_TOOLS = new Set(['hook', 'mcp']);
 /** Commands that decide themselves which harnesses Friday is in. */
 const SETS_UP = new Set(['install', 'uninstall', 'sync', 'update', 'config', 'init']);
 
-/** What follows `tool run <name>`, or the `--` of `server add`, belongs to that harness or server, options included. */
+/** What follows `tool run <name>`, or the `--` of `server add`, belongs to that tool or server, options included. */
 function splitRest(argv: string[]): { own: string[]; rest: string[] } {
   if (/^tools?$/.test(argv[0] ?? '') && argv[1] === 'run' && argv.length > 3) return { own: argv.slice(0, 3), rest: argv.slice(argv[3] === '--' ? 4 : 3) };
   const at = argv.indexOf('--');
