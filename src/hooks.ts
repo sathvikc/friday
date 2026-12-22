@@ -241,11 +241,12 @@ function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events:
     const hooks: Record<string, Handler[]> = {};
     for (const [event, name] of events) {
       const argv = hookArgv(ctx, event, adapter.id);
-      hooks[name] = [{ type: 'command', bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.[event] ?? 30 }];
+      // `command` is the cross-platform fallback; VS Code's Local harness reads only `command` (and per-OS overrides).
+      hooks[name] = [{ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.[event] ?? 30 }];
     }
     for (const h of user) {
       const argv = userHookArgv(ctx, h.name, adapter.id);
-      (hooks[h.event] ??= []).push({ type: 'command', bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: h.timeout, ...(h.matcher ? { matcher: h.matcher } : {}) });
+      (hooks[h.event] ??= []).push({ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: h.timeout, ...(h.matcher ? { matcher: h.matcher } : {}) });
     }
     return `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`;
   }
@@ -480,16 +481,36 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     // Copilot's start event is its prompt event, so it brings in topics too.
     parts.push(promptContext(hctx, promptOf(input), firstTime));
     const context = parts.filter(Boolean).join('\n\n');
+    traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars`);
     if (!context) return '';
     const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events[event] ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
     if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
     return JSON.stringify(out);
   }
+  traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd}`);
   if (!sessionId) return '';
   const done = capture(hctx, cfg, adapter, actual, sessionId, event);
   if ((done === 'pointer' || done === 'full') && cfg.git) gitCommit(hctx, `friday: capture ${actual} session`);
   return '';
+}
+
+/** Lines kept in hook-runs.log, newest last. */
+const TRACE_LINES = 200;
+
+/**
+ * One line per hook run in ~/.friday/.cache/hook-runs.log (tool, event, folder, context size), so a user can see
+ * whether a tool runs Friday's hooks at all. Never the context itself; never in the way of the session.
+ */
+export function traceHook(ctx: Ctx, line: string): void {
+  try {
+    const file = cache(ctx, 'hook-runs.log');
+    const lines = (readText(file) ?? '').split('\n').filter(Boolean);
+    lines.push(`${ctx.now().toISOString()} ${line}`);
+    writeText(ctx, file, `${lines.slice(-TRACE_LINES).join('\n')}\n`);
+  } catch {
+    /* tracing never fails a hook */
+  }
 }
 
 export function logHookError(ctx: Ctx, e: unknown): void {

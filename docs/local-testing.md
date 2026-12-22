@@ -27,6 +27,7 @@ To see exactly what a hook receives, add a throwaway hook next to Friday's that 
 | 1.6 | Devin CLI start context | Start `devin` in the repo | Notes arrive once per session, even though the Claude-format hook also fires | |
 | 1.7 | Devin Desktop hooks | Same in Devin Desktop | Hooks fire; note if not | |
 | 1.8 | No hook errors | After 1.1 to 1.7: `cat ~/.friday/.cache/hooks.log` | Empty, or only expected entries | |
+| 1.9 | Hooks ran at all | `tail ~/.friday/.cache/hook-runs.log` after a session in each tool | A `start` (or `prompt`) line for each tool, with the repo folder and a non-zero char count in a repo with notes. No line means the tool never ran the hook | |
 
 ## 2. Per-model instructions
 

@@ -3606,3 +3606,23 @@ test('job: before it is set up the window starts now, and job on --backfill read
   assert.ok(lines.some((l) => l.includes('reading the last 30 days')), lines.join('\n'));
 });
 
+test('hooks: Copilot entries carry a cross-platform command, and every run is traced without its context', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'copilot', '--no-mcp', '--no-import');
+  const hooks = JSON.parse(read('.copilot/hooks/friday.json')!).hooks;
+  for (const entries of Object.values(hooks) as Array<Array<{ command: string; bash: string }>>) {
+    for (const e of entries) assert.equal(e.command, e.bash);
+  }
+  const repo = path.join(home, 'w', 'api');
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/api.git']);
+  await cli({ ...ctx, cwd: repo }, 'teach', '--project', 'Squash-merge PRs in this repo');
+  const out = runHook({ ...ctx, cwd: repo }, loadConfig(ctx), 'start', 'copilot', { session_id: 's1', cwd: repo });
+  assert.match(out, /Squash-merge/);
+  const trace = read('.friday/.cache/hook-runs.log')!;
+  assert.match(trace, /copilot start session .*w[\\/]api \d+ chars/);
+  assert.ok(!trace.includes('Squash'), 'the trace never holds the context');
+});
+
