@@ -15,7 +15,7 @@ import { handleMessage, TOOLS } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
 import { runHook, startContext } from '../src/hooks.js';
 import { loadConfig } from '../src/config.js';
-import { distillPrompt, parseDistilled, plan, runJob } from '../src/job.js';
+import { distillPrompt, parseDistilled, runJob } from '../src/job.js';
 import { renderInstructions } from '../src/instructions.js';
 import { type Contradiction, factReferences, factsForSession, learnFacts, liveFacts, listFacts, normalizeCommand, readFacts, scanRepeats, toolCalls } from '../src/facts.js';
 import { scrubSecrets } from '../src/scrub.js';

@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Call, Handler } from '../args.js';
 import { type Ctx, FridayError, pretty } from '../context.js';
 import {
   appliedConfig, configPath, configProblems, DEFAULT_CONFIG, editedByHand, getSetting, loadConfig, markApplied, parseSetting, saveConfig,
-  setSetting, SETTINGS, tryConfig, type Config,
+  setSetting, SETTINGS, tryConfig,
 } from '../config.js';
 import type { AdapterSpec } from '../adapters/types.js';
 import { getAdapter, loadAdapters } from '../adapters/registry.js';
@@ -27,7 +26,7 @@ import { findTool, parseRunner, settle } from './shared.js';
 import { applySchedule, removeSchedule } from '../schedule.js';
 import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
 import { addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
-import { ago, list, plural, say, step, style, title } from '../ui.js';
+import { ago, list, plural, step, style, title } from '../ui.js';
 
 // ---------- install ----------
 

@@ -9,9 +9,8 @@ import { run } from '../src/cli.js';
 import { parseArgs } from '../src/args.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { gitEnv, gitLastError, gitLog } from '../src/git.js';
-import { recall } from '../src/memory.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
-import { sandbox, cli, put, jsonl, runOut } from './helpers.js';
+import { sandbox, cli, put, runOut } from './helpers.js';
 
 test('managed block: prepend, replace in place, remove cleanly', () => {
   const user = '# Mine\n- keep me\n';
@@ -381,7 +380,7 @@ test('template: built in by default, --eject gives the user a copy that wins', a
 });
 
 test('codex: install makes ~/.friday writable from the Codex sandbox; uninstall takes it back out', async () => {
-  const { ctx, read, home, lines } = sandbox();
+  const { ctx, read, home } = sandbox();
   const mine = 'model = "gpt-5.5"\n\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = ["/data"]\n';
   fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   fs.writeFileSync(path.join(home, '.codex/config.toml'), mine);
@@ -536,7 +535,7 @@ test('sync lists what changed per kind, --diff shows the lines, and friday diff 
 
 test('launcher: runs Friday with any Node, is never written over a foreign file, and goes with uninstall', { skip: process.platform === 'win32' }, async () => {
   const { launcherText, ensureLauncher, launcherPath, staleBuild, checkoutCommit } = await import('../src/self.js');
-  const { ctx, home, read, lines } = sandbox();
+  const { ctx, read, lines } = sandbox();
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', '--no-mcp', '--no-import');
   const file = launcherPath(ctx);

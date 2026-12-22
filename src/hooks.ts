@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { selfArgv } from './self.js';

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './context.js';
 import { DEFAULT_CONFIG, configPath, saveConfig } from './config.js';
-import { ensureDir, exists, writeText } from './fsx.js';
+import { exists, writeText } from './fsx.js';
 import { gitCommit, gitInit } from './git.js';
 import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';

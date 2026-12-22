@@ -16,7 +16,7 @@ import { isLean, renderInstructions } from '../src/instructions.js';
 import { learnFacts } from '../src/facts.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 import { setSummary } from '../src/scopes.js';
-import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, jsonl, learnWith } from './helpers.js';
+import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, learnWith } from './helpers.js';
 
 test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
   const { ctx, home, read, lines } = sandbox();

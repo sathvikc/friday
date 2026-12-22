@@ -349,7 +349,7 @@ test('uninstall: asks first, takes everything out, and --purge sets the memory a
   const mine: Ctx = { ...ctx, env: { ...ctx.env, SHELL: '/bin/zsh' }, platform: 'darwin' };
   await cli(mine, 'install', 'claude', '--no-mcp');
   addToPath(mine, path.join(home, '.zshrc'));
-  assert.match(read('.zshrc')!, /\.local\/bin/);
+  assert.match(read('.zshrc')!, /\.local[\\/]bin/);
   await cli(mine, 'teach', 'I run a small bakery');
   const no = person(mine, ['n']);
   await run(['uninstall'], no.ctx);

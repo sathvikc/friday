@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Ctx, FridayError, pretty } from './context.js';
+import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { appendText, cacheFile, readJson, readText, writeText } from './fsx.js';
 import { dayKey, journalDir, teach, timeKey } from './memory.js';
@@ -8,7 +8,7 @@ import { projectInfo } from './source.js';
 import { ago, plural, rows, title } from './ui.js';
 import { describeRunner } from './models.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
-import { askRunners, jobRunners, type JobState, jobState, promptLimit, type Runner, runnerName } from './runner.js';
+import { askRunners, jobRunners, type JobState, jobState, promptLimit, type Runner } from './runner.js';
 import { gitCommit } from './git.js';
 import { suggest } from './ideas.js';
 import { adoptLegacyFacts, type Contradiction, learnFacts, liveFacts, PROJECT_KEYS, readFacts, scanRepeats } from './facts.js';

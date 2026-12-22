@@ -63,7 +63,7 @@ function stamp(d: Date): string {
   return d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').replace('T', '-');
 }
 
-function snapshot(ctx: Ctx, set: BackupSet, dir: string): void {
+function snapshot(set: BackupSet, dir: string): void {
   const seen = new Set<string>();
   let n = 0;
   for (const entry of set.entries) {
@@ -134,7 +134,7 @@ export function withBackup<T>(ctx: Ctx, cfg: Config, reason: string, adapters: A
     mcp: { ...(cfg.mcp ?? {}) },
     entries: adapters.flatMap((a) => adapterPaths(ctx, a)).map((p) => ({ path: p, existed: false, kind: 'file' as const })),
   };
-  snapshot(ctx, set, dir);
+  snapshot(set, dir);
   let result: T;
   try {
     result = op();

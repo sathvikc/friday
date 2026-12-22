@@ -19,7 +19,7 @@ import { type JobRunner, runnerCtx } from './runner.js';
 import { applySchedule } from './schedule.js';
 import { addToPath, ensureLauncher, launcherPath, pathCommand, shellProfile } from './self.js';
 import { adapterSources } from './transcripts.js';
-import { list, plural, rows, say, step, style, title } from './ui.js';
+import { plural, rows, say, step, style, title } from './ui.js';
 
 /**
  * `friday install`: one guided setup, and the same setup without questions. Every answer is collected first and

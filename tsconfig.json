@@ -6,6 +6,8 @@
     "rootDir": ".",
     "outDir": "dist",
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noEmitOnError": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
