@@ -179,6 +179,32 @@ function version(): string {
 
 const BACKFILL_DAYS = 90;
 
+/**
+ * A hook's input from stdin. Read as a stream, not with readFileSync(0): a tool that hands over a non-blocking pipe
+ * makes that throw EAGAIN (seen from VS Code on a work Mac), and the hook then ran with no input. A tool that never
+ * closes stdin gets `ms` to send it.
+ */
+export function readHookInput(ms = 3000, stdin: NodeJS.ReadStream = process.stdin): Promise<string> {
+  if (stdin.isTTY) return Promise.resolve('');
+  return new Promise((resolve) => {
+    let data = '';
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stdin.removeAllListeners('data');
+      stdin.destroy();
+      resolve(data);
+    };
+    const timer = setTimeout(done, ms);
+    stdin.setEncoding('utf8');
+    stdin.on('data', (c: string) => (data += c));
+    stdin.once('end', done);
+    stdin.once('error', done);
+  });
+}
+
 /** `--backfill` or an answer to the backfill question: a number of days or "all". */
 function parseBackfill(v: string | undefined, fallback: number | 'all'): number | 'all' {
   const t = (v ?? '').trim().toLowerCase();
@@ -1194,7 +1220,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         // One of the user's own hooks: its output and exit code are the tool's answer, so pass them through.
         try {
           if (!fs.existsSync(path.join(ctx.fridayHome, 'friday.json'))) return 0;
-          const raw = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+          const raw = await readHookInput();
           const r = runUserHook(ctx, args.pos[1] ?? '', str(args, 'tool') ?? 'cli', raw);
           if (r.stdout) process.stdout.write(r.stdout);
           if (r.stderr) process.stderr.write(r.stderr);
@@ -1208,14 +1234,14 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         const event = args.pos[0] as HookEvent;
         if (!HOOK_EVENTS.includes(event)) throw new FridayError(`friday hook: unknown event "${args.pos[0] ?? ''}"`);
         if (!fs.existsSync(path.join(ctx.fridayHome, 'friday.json'))) return 0;
-        const raw = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+        const raw = await readHookInput();
         let input: HookInput = {};
         try {
           input = raw.trim() ? (JSON.parse(raw) as HookInput) : {};
         } catch {
           /* not JSON: run with what the environment says */
         }
-        const printed = runHook(ctx, loadConfig(ctx), event, str(args, 'tool') ?? 'cli', input);
+        const printed = runHook(ctx, loadConfig(ctx), event, str(args, 'tool') ?? 'cli', input, str(args, 'on'));
         if (printed) process.stdout.write(`${printed}\n`);
       } catch (e) {
         logHookError(ctx, e);

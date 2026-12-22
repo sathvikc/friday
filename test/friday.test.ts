@@ -1358,7 +1358,8 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
 
   const copilot = JSON.parse(read('.copilot/hooks/friday.json')!);
   assert.equal(copilot.version, 1);
-  assert.deepEqual(Object.keys(copilot.hooks), ['userPromptSubmitted', 'sessionEnd', 'preCompact']);
+  assert.deepEqual(Object.keys(copilot.hooks), ['userPromptSubmitted', 'sessionEnd', 'preCompact', 'sessionStart']);
+  assert.match(copilot.hooks.sessionStart[0].command, /hook start --tool copilot --on sessionStart$/, "VS Code's Local harness adds context only at SessionStart");
   assert.equal(copilot.hooks.userPromptSubmitted[0].timeoutSec, 5, 'runs on every prompt, so a short timeout');
   assert.match(copilot.hooks.sessionEnd[0].powershell, /^& .* hook end --tool copilot$/);
 
@@ -1378,7 +1379,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   put('.friday/friday.json', JSON.stringify({ ...cfg, capture: 'off' }));
   await cli(ctx, 'sync');
   assert.deepEqual(Object.keys(JSON.parse(read('.claude/settings.json')!).hooks), ['SessionStart', 'UserPromptSubmit']);
-  assert.deepEqual(Object.keys(JSON.parse(read('.copilot/hooks/friday.json')!).hooks), ['userPromptSubmitted']);
+  assert.deepEqual(Object.keys(JSON.parse(read('.copilot/hooks/friday.json')!).hooks), ['userPromptSubmitted', 'sessionStart']);
 
   await cli(ctx, 'uninstall', '--all');
   assert.deepEqual(JSON.parse(read('.claude/settings.json')!), { model: 'opus', hooks: { SessionStart: [userHook] } });
@@ -3624,6 +3625,11 @@ test('hooks: Copilot entries carry a cross-platform command, and every run is tr
   const trace = read('.friday/.cache/hook-runs.log')!;
   assert.match(trace, /copilot start session .*w[\\/]api \d+ chars keys=cwd,session_id env=-/);
   assert.ok(!trace.includes('Squash'), 'the trace never holds the context');
+  // VS Code's Local harness: the sessionStart run answers as SessionStart, and doesn't use up the prompt-time run.
+  const local = JSON.parse(runHook({ ...ctx, cwd: repo }, loadConfig(ctx), 'start', 'copilot', { session_id: 's2', cwd: repo }, 'sessionStart'));
+  assert.equal(local.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(runHook({ ...ctx, cwd: repo }, loadConfig(ctx), 'start', 'copilot', { session_id: 's2', cwd: repo }), /Squash-merge/);
+  assert.equal(runHook({ ...ctx, cwd: repo }, loadConfig(ctx), 'start', 'copilot', { session_id: 's2', cwd: repo }, 'sessionStart'), '', 'once per session for each event');
 });
 
 test('recall finds a project preference, and forget removes it', async () => {
@@ -3639,3 +3645,17 @@ test('recall finds a project preference, and forget removes it', async () => {
   const file = fs.readdirSync(path.join(home, '.friday/memory/projects'))[0]!;
   assert.ok(!read(`.friday/memory/projects/${file}`)!.includes('PROJECT-OK'));
 });
+
+test('hooks read their input from a pipe, and give up on a stdin that never closes', { skip: process.platform === 'win32' }, async () => {
+  const { readHookInput } = await import('../src/cli.js');
+  const { PassThrough } = await import('node:stream');
+  const pipe = new PassThrough();
+  const p = readHookInput(1000, pipe as unknown as NodeJS.ReadStream);
+  pipe.end('{"session_id":"s1"}');
+  assert.equal(await p, '{"session_id":"s1"}');
+  const silent = new PassThrough() as unknown as NodeJS.ReadStream;
+  const t = Date.now();
+  assert.equal(await readHookInput(100, silent), '');
+  assert.ok(Date.now() - t < 1000);
+});
+

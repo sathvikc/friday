@@ -173,6 +173,9 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       // postToolUse), so the first prompt of a session stands in for it; later prompts only bring in topics
       // they name, so `start` here does `prompt`'s work too.
       events: { start: 'userPromptSubmitted', end: 'sessionEnd', compact: 'preCompact' },
+      // VS Code's Local harness (the default "Local" session target) runs these hooks too, but its UserPromptSubmit
+      // can't add context; its SessionStart can, through hookSpecificOutput (code.visualstudio.com hooks reference).
+      alsoStart: { event: 'sessionStart', hookEventName: 'SessionStart' },
       timeouts: { start: 5 },
       names: { start: 'sessionStart', prompt: 'userPromptSubmitted', 'pre-tool': 'preToolUse', 'post-tool': 'postToolUse', stop: 'agentStop', end: 'sessionEnd', compact: 'preCompact' },
     },

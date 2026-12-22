@@ -42,8 +42,8 @@ export function isFridayHook(command: unknown): boolean {
 }
 
 /** The argv a hook runs: absolute node and script, since tools may start hooks without the user's PATH. */
-export function hookArgv(ctx: Ctx, event: HookEvent, tool: string): string[] {
-  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', event, '--tool', tool];
+export function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string): string[] {
+  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', event, '--tool', tool, ...(on ? ['--on', on] : [])];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(2, 0, '--home', ctx.fridayHome);
   return argv;
 }
@@ -243,6 +243,10 @@ function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events:
       const argv = hookArgv(ctx, event, adapter.id);
       // `command` is the cross-platform fallback; VS Code's Local harness reads only `command` (and per-OS overrides).
       hooks[name] = [{ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.[event] ?? 30 }];
+    }
+    if (spec.alsoStart && events.some(([e]) => e === 'start')) {
+      const argv = hookArgv(ctx, 'start', adapter.id, spec.alsoStart.event);
+      (hooks[spec.alsoStart.event] ??= []).push({ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.start ?? 30 });
     }
     for (const h of user) {
       const argv = userHookArgv(ctx, h.name, adapter.id);
@@ -457,7 +461,7 @@ export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: strin
  * Devin also runs the hooks in ~/.claude/settings.json, so a Claude Code hook can fire inside Devin:
  * the tool is corrected from Devin's environment, and `start` runs once per session.
  */
-export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, input: HookInput): string {
+export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, input: HookInput, on?: string): string {
   if (ctx.env.FRIDAY_INTERNAL) return ''; // Friday's own headless runs (the background job)
   const sessionId = String(input.session_id ?? input.sessionId ?? '');
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
@@ -474,7 +478,8 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     const epoch = fresh ? `-${ctx.now().getTime()}` : '';
     const firstTime = (topic: string) => !sessionId || once(hctx, `topic-${actual}-${sessionId}${epoch}-${topic}`);
     const parts: string[] = [];
-    if (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}`))) {
+    const via = on ? `-${on}` : '';
+    if (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}${via}`))) {
       // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
       const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
       const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
@@ -483,9 +488,10 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     // Copilot's start event is its prompt event, so it brings in topics too.
     parts.push(promptContext(hctx, promptOf(input), firstTime));
     const context = parts.filter(Boolean).join('\n\n');
-    traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
+    traceHook(hctx, `${actual} ${event}${on ? ` (${on})` : ''} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
     if (!context) return '';
-    const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events[event] ?? 'SessionStart', additionalContext: context } };
+    const named = on && adapter.hooks?.alsoStart?.event === on ? adapter.hooks.alsoStart.hookEventName : adapter.hooks?.events[event];
+    const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: named ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
     if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
     return JSON.stringify(out);

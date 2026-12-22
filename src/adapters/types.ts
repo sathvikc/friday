@@ -125,6 +125,12 @@ export interface AdapterSpec {
     timeouts?: Partial<Record<HookEvent, number>>;
     /** Shown after install, e.g. a trust step the user has to take once. */
     notice?: string;
+    /**
+     * One more event that also runs `start`, for a client of the same tool that takes context only there (VS Code's
+     * Local harness reads ~/.copilot/hooks but adds context only from SessionStart). `hookEventName` is what the
+     * answer names. Each event marks its own once-per-session, so one that can't add context doesn't use up the other.
+     */
+    alsoStart?: { event: string; hookEventName: string };
     /** The tool's event name for each event a user's own hook can use; leave one out where the tool has none. */
     names?: Partial<Record<UserHookEvent, string>>;
   };
