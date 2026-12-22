@@ -54,28 +54,35 @@ function listLines<T>(ctx: Ctx, choices: Array<Choice<T>>, s: ListState, many: b
   });
 }
 
-/** Draw a list and let the keys move it until Enter, or until `watch` has an answer of its own. */
-function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, many: boolean, watch?: () => T | undefined): Promise<T[]> {
+/** Something the keys change until it is `done`. */
+interface Screen<S extends { done?: boolean }> {
+  start: S;
+  press: (s: S, key: string) => S;
+  /** As many lines every time, or redrawing would lose count. */
+  lines: (s: S) => string[];
+  /** The line that stays once it is answered. */
+  answer: (s: S) => string;
+}
+
+/** Draw a screen and let the keys change it until Enter, or until `watch` has an answer of its own. */
+function drive<S extends { done?: boolean }, W>(ctx: Ctx, screen: Screen<S>, watch?: () => W | undefined): Promise<{ state: S } | { seen: W }> {
   const { stdin, stdout } = process;
   const clip = (l: string) => {
-    // One screen line per choice, or redrawing would lose count.
     const max = (stdout.columns || 80) - 1;
     let seen = 0;
-    return l.replace(/\x1b\[\d+m|[\s\S]/g, (t) => (t.length > 1 ? t : seen++ < max ? t : ''));
+    return l.replace(/\x1b\[\d+m|[\s\S]/gu, (t) => (t.startsWith('\x1b') ? t : seen++ < max ? t : ''));
   };
-  const help = style(ctx, 'dim', many ? '    ↑ ↓ to move, space to pick, a for all, Enter to go on' : '    ↑ ↓ to move, Enter to choose');
-  let s = start;
-  const height = choices.length + 1;
+  let s = screen.start;
+  const height = screen.lines(s).length;
   const draw = (again: boolean) => {
-    const lines = [...listLines(ctx, choices, s, many), help].map(clip);
-    stdout.write(`${again ? `\x1b[${height}A` : ''}${lines.map((l) => `\x1b[2K${l}\n`).join('')}`);
+    stdout.write(`${again ? `\x1b[${height}A` : ''}${screen.lines(s).map((l) => `\x1b[2K${clip(l)}\n`).join('')}`);
   };
   return new Promise((resolve, reject) => {
     const timer = watch && setInterval(() => {
       const seen = watch();
       if (seen === undefined) return;
       stop();
-      resolve([seen]);
+      resolve({ seen });
     }, 1500);
     const stop = () => {
       clearInterval(timer);
@@ -83,14 +90,12 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
       stdin.setRawMode(false);
       stdin.pause();
       stdout.write(`\x1b[${height}A\x1b[J\x1b[?25h`); // the list goes, the cursor comes back
-      const picked = choices.filter((_c, i) => s.on[i]).map((c) => c.label);
-      if (s.done) say(ctx, `  ${style(ctx, 'cyan', '❯')} ${picked.join(', ') || 'None'}`);
+      if (s.done) say(ctx, `  ${style(ctx, 'cyan', '❯')} ${screen.answer(s)}`);
     };
     const onKey = (data: string) => {
-      // Fast typing and pasted keys arrive together.
-      for (const key of data.match(/\x1b\[[A-D]|[\s\S]/g) ?? []) {
+      for (const key of keysIn(data)) {
         try {
-          s = press(s, key, many);
+          s = screen.press(s, key);
         } catch (e) {
           stop();
           reject(e as Error);
@@ -100,7 +105,7 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
       }
       if (s.done) {
         stop();
-        resolve(choices.filter((_c, i) => s.on[i]).map((c) => c.value));
+        resolve({ state: s });
       } else draw(true);
     };
     stdout.write('\x1b[?25l');
@@ -110,6 +115,24 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
     stdin.resume();
     stdin.on('data', onKey);
   });
+}
+
+/** Fast typing and pasted text arrive together. A line break inside pasted text is a space, not Enter. */
+export function keysIn(data: string): string[] {
+  const keys = data.match(/\x1b\[[0-9;]*[A-Za-z~]|[\s\S]/gu) ?? [];
+  return keys.map((k, i) => ((k === '\r' || k === '\n') && i < keys.length - 1 ? ' ' : k));
+}
+
+async function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, many: boolean, watch?: () => T | undefined): Promise<T[]> {
+  const help = style(ctx, 'dim', many ? '    ↑ ↓ to move, space to pick, a for all, Enter to go on' : '    ↑ ↓ to move, Enter to choose');
+  const picked = (s: ListState) => choices.filter((_c, i) => s.on[i]);
+  const r = await drive(ctx, {
+    start,
+    press: (s, key) => press(s, key, many),
+    lines: (s) => [...listLines(ctx, choices, s, many), help],
+    answer: (s) => picked(s).map((c) => c.label).join(', ') || 'None',
+  }, watch);
+  return 'seen' in r ? [r.seen] : picked(r.state).map((c) => c.value);
 }
 
 async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean, watch?: () => T | undefined): Promise<T[]> {
@@ -161,8 +184,77 @@ export async function ask(ctx: Ctx, question: string, fallback = ''): Promise<st
   return a.trim() || fallback;
 }
 
-/** A line to change in place: at a keyboard it is there to edit, anywhere else it is typed anew. Left empty, it stays as it was. */
-export async function editLine(ctx: Ctx, label: string, text: string): Promise<string> {
-  const a = ctx.keys ? await ctx.prompt(`  ${label}: `, text) : await ctx.prompt(`  ${label}, in your words ${style(ctx, 'dim', '(Enter keeps it)')}: `);
-  return a.trim() || text;
+// ---------- an answer with words ----------
+
+/** One of a few answers. Where `words` is set, what the person types while it is highlighted goes with it. */
+export interface Answer<T> {
+  label: string;
+  hint?: string;
+  value: T;
+  words?: boolean;
+}
+
+export interface AnswerState {
+  at: number;
+  words: string[];
+  done?: boolean;
+}
+
+export function pressAnswer(s: AnswerState, key: string, choices: Array<Answer<unknown>>): AnswerState {
+  const n = choices.length;
+  if (key === '\x03' || key === '\x04') throw new Cancelled();
+  if (key === '\r' || key === '\n') return { ...s, done: true };
+  if (key === '\x1b[A') return { ...s, at: (s.at + n - 1) % n };
+  if (key === '\x1b[B' || key === '\t') return { ...s, at: (s.at + 1) % n };
+  if (!choices[s.at]!.words) return s;
+  const typed = s.words[s.at]!;
+  const next = key === '\x7f' || key === '\b' ? [...typed].slice(0, -1).join('') : key === '\x15' ? '' : /^[^\x00-\x1f\x7f]$/u.test(key) ? typed + key : typed;
+  return { ...s, words: s.words.map((w, i) => (i === s.at ? next : w)) };
+}
+
+/** `yes`, `no: too strict`, `later`, or only the words: what a person typed on a line of its own. */
+export function readAnswer<T>(line: string, choices: Array<Answer<T>>): { value: T; words: string } | undefined {
+  const t = line.trim();
+  if (!t) return { value: choices[0]!.value, words: '' };
+  for (const c of choices) {
+    const name = c.label.toLowerCase();
+    const m = new RegExp(`^(?:${name}|${name[0]})(?:$|[\\s,.:;!]+)`, 'i').exec(t);
+    if (!m) continue;
+    const words = t.slice(m[0].length).trim();
+    return { value: c.value, words: c.words ? words : '' };
+  }
+  return choices[0]!.words ? { value: choices[0]!.value, words: t } : undefined;
+}
+
+/** Ask for one answer. At a keyboard the person can start typing on any that takes words. */
+export async function answer<T>(ctx: Ctx, choices: Array<Answer<T>>): Promise<{ value: T; words: string }> {
+  const wordy = choices.filter((c) => c.words).map((c) => c.label);
+  if (!ctx.keys) {
+    say(ctx, style(ctx, 'dim', `  ${choices.map((c) => `${c.label}: ${c.hint}`).join(' · ')}`));
+    for (;;) {
+      const got = readAnswer(await ctx.prompt(`  ${choices.map((c) => c.label).join(', ')}${wordy.length ? ', with your own words after it if you like' : ''} ${style(ctx, 'dim', `[${choices[0]!.label}]`)}: `), choices);
+      if (got) return got;
+      say(ctx, `  ! Type ${choices.map((c) => c.label.toLowerCase()).join(' or ')}.`);
+    }
+  }
+  const width = Math.max(...choices.map((c) => c.label.length));
+  const room = Math.max(20, (process.stdout.columns || 80) - width - 12);
+  const help = style(ctx, 'dim', `    ↑ ↓ to move, Enter to answer${wordy.length ? `. Type to add your own words to ${wordy.join(' or ')}` : ''}`);
+  const r = await drive<AnswerState, never>(ctx, {
+    start: { at: 0, words: choices.map(() => '') },
+    press: (s, key) => pressAnswer(s, key, choices),
+    lines: (s) => [
+      ...choices.map((c, i) => {
+        const here = i === s.at;
+        const typed = s.words[i]!;
+        // The end of long words stays in view, where the typing is.
+        const shown = typed ? `${typed.length > room ? `…${typed.slice(1 - room)}` : typed}${here ? style(ctx, 'cyan', '▏') : ''}` : style(ctx, 'dim', c.hint ?? '');
+        return `  ${here ? style(ctx, 'cyan', '❯') : ' '} ${here ? style(ctx, 'bold', c.label) : c.label}${' '.repeat(width - c.label.length)}  ${shown}`;
+      }),
+      help,
+    ],
+    answer: (s) => `${choices[s.at]!.label}${s.words[s.at]!.trim() ? `, ${s.words[s.at]!.trim()}` : ''}`,
+  });
+  if ('seen' in r) throw new Cancelled(); // nothing is watched
+  return { value: choices[r.state.at]!.value, words: r.state.words[r.state.at]!.trim() };
 }

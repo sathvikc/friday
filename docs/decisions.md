@@ -192,3 +192,15 @@ Sathvik: "What happens if the mac or windows or linux is restarted?" and "I was 
 - **On Windows a console window still flashes for a moment.** `--detach` makes it go at once instead of staying for the whole round. Hiding it completely takes `conhost --headless`, which Elastic, Splunk and Sigma rules report as a way around defenses; a tool meant for company computers can't do that. "Run whether the user is logged on or not" has no window either, but then a harness can't read its sign-in.
 - **The Linux timer goes by the clock** (`OnCalendar`), because `Persistent`, which catches up, does nothing for one that counts minutes.
 - **The entry is asked about, not assumed.** `friday status` and `doctor` ask the scheduler and say when the entry is gone or off; `friday sync` puts it back. When it can't be asked, they say nothing.
+
+## 2026-12-22: review in your own words (0.6.0)
+
+Sathvik: "I want to keep that simple.. like claude code asking question.. yes with text, no with text, later. that should give them to add stuff.. based on that the agent will check, understand and apply accoridngly."
+
+- **Three answers, and typing goes with the one you're on.** "Change it" led to an editor, a scope list and a project list for something a person says in four words. Those are gone. Letters and digits are never shortcuts here, because every key can start a sentence.
+- **A plain yes or no calls no model.** Only typed words do, once for all the answers of a review, with the harness picked for background work and out of the same daily budget.
+- **The words count for more than the button.** "No, only in emails" is a yes for emails. The prompt says so; a wording that can't settle it is asked again on the spot with the reason, and one that names a project that doesn't exist is never guessed.
+- **Without a harness the words wait, they aren't lost.** They stay beside the rule in `inbox/user.md` as `answer: yes, "..."`. The next background round applies them, or the next chat does: the start hook hands the agent the words and the command. One the model couldn't settle is marked `yes?`, so it isn't asked every 15 minutes.
+- **It applies at once and shows the result.** A second "is this right?" would bring back the clicks; `friday undo` is one word.
+- **One place for everything that waits.** Rules, tool drafts, ideas and what agents found are the same question. A yes to a tool draft with words drafts it again; a yes to an idea makes the next chat offer to build it. `friday status` counts them and names only `friday review`.
+- **File formats stay readable to an older Friday.** The answer sits inside the line's text, so going back a version loses nothing.

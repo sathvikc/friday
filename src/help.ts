@@ -151,8 +151,8 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
       },
       {
         name: 'review',
-        about: 'Keep, change or drop the rules Friday picked up from your chats',
-        more: 'Alone, it asks about them one by one: keep a rule, put it in your own words, add a condition, say where it applies, or drop it and say why. A dropped rule is not suggested again.',
+        about: 'Say yes, no or later to what waits for you, in your own words if you like',
+        more: 'Rules picked up from your chats, tool drafts, ideas, and what your agents found, one by one. Start typing on Yes or No to add your own words, like "only for email" or "no, just that once". The harness you picked for background work reads them and works out the wording and where a rule applies; you see the result, and `friday undo` takes it back. Without one, your words wait for your next chat. The options below are for harnesses and scripts.',
         usage: ['review', 'review --accept 1,2 --reject 3', 'review --accept 1 --text "<your wording>"'],
         options: [
           ['--accept <n,...|all>', 'Keep these'],

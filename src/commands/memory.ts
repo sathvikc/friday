@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { Call, Handler } from '../args.js';
+import type { Handler } from '../args.js';
 import { FridayError, pretty } from '../context.js';
 import { loadConfig } from '../config.js';
 import { archiveSessions, searchArchive, sessionsDir } from '../archive.js';
@@ -8,9 +8,10 @@ import { listFacts, scanRepeats } from '../facts.js';
 import { isWriteDenied, readText, writeText } from '../fsx.js';
 import { gitCommit, gitLog, gitUndo } from '../git.js';
 import { syncAll } from '../install.js';
-import { type Decision, type Proposal, proposals, review } from '../job.js';
+import { type Decision, proposals } from '../job.js';
+import { askAll, type Asked, askRule, keptReplies, otherItems, settle } from '../review.js';
 import { CURATED, curatedPath, dayKey, forget, type Hit, recall, remember, saveConversation, teach, teachSkill } from '../memory.js';
-import { ask, confirm, editLine, pickOne } from '../prompts.js';
+import { confirm } from '../prompts.js';
 import { ensureTopic, listTopics, readTopic, teachProject, teachTopic, topicContext, topicName } from '../scopes.js';
 import { detectSource, projectInfo } from '../source.js';
 import { BASE_TEMPLATE } from '../templates.js';
@@ -137,14 +138,10 @@ const forgetLines: Handler = async (c) => {
   return 0;
 };
 
-const reviewRules: Handler = async (c) => {
+const reviewAll: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
   const all = proposals(ctx);
-  if (!all.length) {
-    c.say('Nothing to review.');
-    return 0;
-  }
   const picked = (v: string | undefined) => (v === 'all' ? all.map((_p, i) => i + 1) : (v ?? '').split(',').map(Number).filter((n) => n > 0));
   const reject = picked(c.str('reject'));
   const accept = picked(c.str('accept')).filter((n) => !reject.includes(n));
@@ -153,65 +150,69 @@ const reviewRules: Handler = async (c) => {
   if ((text || project || topicTo) && !accept.length) return c.usage('--text, --project and --topic go with --accept.');
   if (project && topicTo) return c.usage('Pick one: --project or --topic.');
   const where = project ? { project } : topicTo ? { topic: topicName(topicTo) } : undefined;
-  const decisions: Decision[] = [...accept.map((n) => ({ n, keep: true, text, where })), ...reject.map((n) => ({ n, keep: false, why: c.str('why') }))];
-  if (!decisions.length) {
-    c.say(title(ctx, 'Rules from your chats', 'kept ones reach every harness'));
-    const show = (i: number) => {
-      const p = all[i]!;
+  const given: Decision[] = [...accept.map((n) => ({ n, keep: true, text, where })), ...reject.map((n) => ({ n, keep: false, why: c.str('why') }))];
+  const waiting = keptReplies(ctx);
+  if (!given.length && !waiting.length && !all.length && !otherItems(ctx).length) {
+    c.say('Nothing to review.');
+    return 0;
+  }
+  const others = otherItems(ctx);
+  if (!given.length && !ctx.interactive) {
+    if (all.length) c.say(title(ctx, 'Rules from your chats', 'kept ones reach every harness'));
+    all.forEach((p, i) => {
       c.say(`\n  ${i + 1}. ${p.text}`);
       if (p.said) c.say(`     ${style(ctx, 'dim', `You said: "${p.said}"`)}`);
-    };
-    if (!ctx.interactive) {
-      all.forEach((_p, i) => show(i));
+      if (p.answer) c.say(`     ${style(ctx, 'dim', `You answered ${p.answer.yes ? 'yes' : 'no'}: "${p.answer.words}". It isn't applied yet.`)}`);
+    });
+    if (all.length) {
       c.say('\nKeep or drop them: `friday review --accept 1,2 --reject 3`, or "all".');
       c.say('Say it your way: `friday review --accept 1 --text "..."`. Say why not: `--reject 3 --why "..."`');
-      return 0;
     }
-    for (let i = 0; i < all.length; i++) {
-      show(i);
-      const d = await decide(c, i + 1, all[i]!);
-      if (d) decisions.push(d);
+    if (others.length) {
+      c.say(`${all.length ? '\n' : ''}${title(ctx, 'Also waiting')}\n`);
+      for (const o of others) c.say(`  - ${o.brief}`);
     }
+    return 0;
   }
-  const r = review(ctx, cfg, decisions);
-  if (r.kept.length) afterChange(ctx, cfg, `friday: review (${r.kept.length} kept)`);
-  else if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: review');
+  // What waited is in the history first, so `friday undo` brings exactly this review back.
+  if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: waiting for review');
+  let asked: Asked = { decisions: given, replies: waiting, settled: 0, later: 0 };
+  if (!given.length) {
+    c.say(title(ctx, 'Review', 'say yes, no or later to what I picked up'));
+    asked = await askAll(ctx, c.say);
+    asked.replies.push(...waiting);
+  }
   c.say();
-  for (const k of r.kept) c.say(`✓ Kept: ${k.text}  ${style(ctx, 'dim', pretty(k.file, ctx))}`);
-  if (r.dropped.length) c.say(`✓ Dropped ${r.dropped.length}, and not suggested again`);
-  const later = all.length - r.kept.length - r.dropped.length;
+  let kept = 0;
+  let changed = asked.settled;
+  // What a harness couldn't make out is asked once more, with the reason.
+  for (let again = given.length ? 0 : 1; ; again--) {
+    const r = settle(ctx, cfg, asked.decisions, given.length ? [] : asked.replies);
+    kept += r.kept.length;
+    changed += r.kept.length + r.dropped.length;
+    for (const k of r.kept) c.say(`✓ Kept${k.where ? ` for ${'topic' in k.where ? k.where.topic : k.where.project}` : ''}: ${k.text}  ${style(ctx, 'dim', pretty(k.file, ctx))}`);
+    for (const d of r.dropped) c.say(`✓ Dropped, and not suggested again: ${d}`);
+    if (r.waits) c.say(`! ${r.waits}, so ${plural(asked.replies.length, 'answer')} with your own words ${asked.replies.length === 1 ? 'waits' : 'wait'}. The next background round applies ${asked.replies.length === 1 ? 'it' : 'them'}, or the next chat in any of your harnesses.`);
+    const left = proposals(ctx);
+    if (!r.unsure.length || again <= 0) {
+      for (const u of r.unsure) c.say(`· Left for later: ${u.reply.p.text}. ${u.why}`);
+      break;
+    }
+    asked = { ...asked, decisions: [], replies: [] };
+    for (const u of r.unsure) {
+      const n = left.findIndex((p) => p.text === u.reply.p.text) + 1;
+      c.say();
+      if (n) await askRule(ctx, c.say, n, left[n - 1]!, asked, u.why);
+    }
+    c.say();
+  }
+  if (kept || asked.settled) afterChange(ctx, cfg, `friday: review (${kept} kept)`);
+  else if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: review');
+  if (changed && !given.length) c.say(style(ctx, 'dim', '  Not what you meant? `friday undo` takes this review back.'));
+  const later = given.length ? proposals(ctx).length : asked.later;
   if (later) c.say(`· ${later} left for later`);
   return 0;
 };
-
-/** One rule, asked at the terminal: as it is, in the person's own words, only somewhere, or not at all. */
-async function decide(c: Call, n: number, p: Proposal): Promise<Decision | undefined> {
-  const { ctx } = c;
-  const next = await pickOne(ctx, [
-    { label: 'Keep', value: 'keep', on: true },
-    { label: 'Change it', hint: 'your own words, a condition, or only for one project or topic', value: 'change' },
-    { label: 'Drop', hint: 'you can say why', value: 'drop' },
-    { label: 'Decide later', value: 'later' },
-  ]);
-  if (next === 'keep') return { n, keep: true };
-  if (next === 'drop') return { n, keep: false, why: await ask(ctx, `Why not? It helps Friday learn what you mean. ${style(ctx, 'dim', 'Enter skips')}`) };
-  if (next === 'later') return undefined;
-  const text = await editLine(ctx, 'The rule', p.text);
-  const here = projectInfo(ctx.cwd, ctx.home)?.name;
-  const projects = [...new Set([...(here ? [here] : []), ...listFacts(ctx).map((f) => f.project)])].filter((x) => !x.startsWith('('));
-  c.say('\n  Where does it apply?');
-  const scope = await pickOne(ctx, [
-    { label: 'Everywhere', value: 'all', on: true },
-    ...(projects.length ? [{ label: 'In one project', value: 'project' }] : []),
-    { label: 'For one topic', hint: 'like email, testing or travel', value: 'topic' },
-  ]);
-  if (scope === 'project') return { n, keep: true, text, where: { project: projects.length === 1 ? projects[0]! : await pickOne(ctx, projects.slice(0, 12).map((x, i) => ({ label: x, value: x, on: i === 0 }))) } };
-  if (scope === 'topic') {
-    const typed = await ask(ctx, 'Which topic?');
-    if (typed) return { n, keep: true, text, where: { topic: topicName(typed.trim().toLowerCase().replace(/\s+/g, '-')) } };
-  }
-  return { n, keep: true, text };
-}
 
 const edit: Handler = (c) => {
   const { ctx } = c;
@@ -351,6 +352,6 @@ const save: Handler = (c) => {
 };
 
 export const memoryCommands: Record<string, Handler> = {
-  remember: rememberNote, recall: recallNotes, teach: teachAny, forget: forgetLines, review: reviewRules,
+  remember: rememberNote, recall: recallNotes, teach: teachAny, forget: forgetLines, review: reviewAll,
   edit, topic, facts, history, undo, archive, 'save-conversation': save,
 };

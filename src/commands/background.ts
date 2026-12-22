@@ -15,6 +15,7 @@ import { confirm } from '../prompts.js';
 import { type JobRunner, jobRunners, runnerCtx, suggestedRunners } from '../runner.js';
 import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
 import { askBackfill, backgroundTools, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
+import { keptReplies, settle } from '../review.js';
 import { statusLines } from '../status.js';
 import { buildQueuedTools } from '../toolqueue.js';
 import { list, plural, style, title } from '../ui.js';
@@ -182,6 +183,16 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
         if (b.drafted.length) c.say(`  ✓ Tools drafted: ${list(b.drafted)}. Look at them: \`friday tool queue\``);
         if (b.blocked.length) c.say(`  ! Couldn't draft ${list(b.blocked)}`);
         if (b.error) c.say(`  ! ${b.error}`);
+      });
+      await part('Review', () => {
+        const kept = keptReplies(ctx);
+        if (!kept.length) return;
+        const r = settle(ctx, cfg, [], kept);
+        for (const k of r.kept) c.say(`  ✓ Kept as you said: ${k.text}`);
+        for (const d of r.dropped) c.say(`  ✓ Dropped as you said: ${d}`);
+        for (const u of r.unsure) c.say(`  · Asked again in \`friday review\`: ${u.reply.p.text}`);
+        if (r.waits) c.say(`  ! ${r.waits}`);
+        if (r.kept.length || r.dropped.length || r.unsure.length) afterChange(ctx, cfg, 'friday: review, in your words');
       });
       await part('Learning', () => {
         const s = runJob(ctx, cfg, { limit: c.str('limit') ? Number(c.str('limit')) : undefined });

@@ -26,7 +26,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/commands/*.ts` | One handler per command: `setup` (install, config, update, …), `memory`, `background` (status, job, programs, …), `build` (tools, servers, adapters, …), `hook`. `shared.ts` has what they share. |
 | `src/help.ts`, `src/args.ts` | Every command, option and example, in one registry that all help reads; arguments are parsed by it. Add a command here and in `src/commands/`. |
 | `src/setup.ts` | The guided `friday install`: steps as data (what it does, how to change it later, the question, the answer in words), review, then `applySetup`. Also the runner picker `friday job use` uses. |
-| `src/prompts.ts` | `pickOne`, `pickMany`, `confirm`, `ask`: arrow keys at a terminal, a typed line anywhere else. |
+| `src/prompts.ts` | `pickOne`, `pickMany`, `answer` (yes, no or later with typed words), `confirm`, `ask`: arrow keys at a terminal, a typed line anywhere else. |
 | `src/ui.ts` | The one look: titles, columns, tables, marks, color, wrapping. Print Friday's words with `say`, content with `ctx.out`. |
 | `src/clis.ts` | A tool's terminal command: finding it (also outside the PATH), how to install it, waiting for it, whether it is signed in (`AdapterSpec.headless.cli`). |
 | `src/presence.ts` | Whether a harness is on this computer (Friday's own files don't count), and which picked ones have turned up. |
@@ -53,6 +53,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes, preferences, summary and topic index at start, topics a prompt names (`prompt` event), capture at end and before compaction; the user's own hooks (`hooks/<name>/HOOK.md`, events mapped by `AdapterSpec.hooks.names`, run by `friday hook run`). |
 | `src/import.ts` | `friday import`: copies each tool's own instructions and local memory into `memory/imports/<tool>/` (`AdapterSpec.import`). |
 | `src/job.ts` | The background job: model-free survey and plan (live projects first, busiest next, each project oldest first, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`.; the distill step also keeps a summary per project, learns into topics and saves preferences scoped to a repo or topic (`applyDistilled`). |
+| `src/review.ts` | `friday review`: everything that waits for the user as Yes, No or Later; typed words read once by the background harness (`understand`), kept beside the rule until one can. |
 | `src/activity.ts` | The activity log: model-free polls of GitHub (`gh`), Jira and user commands into `activity/<day>.md`, each event once, snapshot in `.cache/activity.json`. |
 | `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `inbox/prep/`, and the digest lines the start hook shows. |
 | `src/tools.ts` | Saved tools (`tools/<name>/TOOL.md` + script): parse, run with the secret from `secretEnv`/`secretCommand` as `FRIDAY_SECRET`, cap output at `max`, exit 3 = expired sign-in, refuse secrets in files and background runs of writers and drafts; scaffold; the list agents see. |

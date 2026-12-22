@@ -93,17 +93,18 @@ function background(ctx: Ctx, cfg: Config): Row[] {
 
 function forUser(ctx: Ctx): Row[] {
   const items: Row[] = [];
-  const add = (name: string, n: number, what: string, command: string) => {
-    if (n) items.push([name, `${what}: \`friday ${command}\``]);
+  const add = (name: string, n: number, what: string) => {
+    if (n) items.push([name, what]);
   };
   const rules = safe(() => proposals(ctx), []);
-  add('Rules', rules.length, `${plural(rules.length, 'rule')} to keep or drop`, 'review');
-  const found = safe(() => digestLines(ctx), []).filter((d) => !d.done);
-  add('Digest', found.length, `${plural(found.length, 'thing')} your programs found`, 'digest');
+  add('Rules', rules.length, `${plural(rules.length, 'rule')} to keep or drop`);
   const drafts = safe(() => readQueue(ctx), []).filter((q) => q.status === 'drafted');
-  add('Tools', drafts.length, `${plural(drafts.length, 'draft')} to approve, ${list(drafts.map((d) => d.name))}`, 'tool queue');
+  add('Tools', drafts.length, `${plural(drafts.length, 'draft')} to try, ${list(drafts.map((d) => d.name))}`);
   const ideas = safe(() => readIdeas(ctx), []).filter((i) => i.state === 'open');
-  add('Ideas', ideas.length, `${plural(ideas.length, 'idea')}, ${list(ideas.map((i) => i.name), 3)}`, 'ideas');
+  add('Ideas', ideas.length, `${plural(ideas.length, 'idea')}, ${list(ideas.map((i) => i.name), 3)}`);
+  const found = safe(() => digestLines(ctx), []).filter((d) => !d.done && !d.key?.startsWith('tool:'));
+  add('Found', found.length, `${plural(found.length, 'thing')} by your agents`);
+  if (items.length) items.push(['Answer', 'one by one: `friday review`']);
   const open = safe(() => openItems(ctx), []);
   if (open.length) items.push(['Open work', `${plural(open.length, 'task')} your chats left open, in ${list([...new Set(open.map((o) => o.project ?? 'no project'))], 3)}`]);
   return items;

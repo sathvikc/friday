@@ -782,7 +782,7 @@ test('status: what runs, what waits for the user, what was learned and where wor
   put(path.join(home, '.friday/.cache/job.lock'), '');
   text = await status();
   assert.match(text, /Learning     running now/);
-  assert.match(text, /Ideas        1 idea, release-notes: `friday ideas`/);
+  assert.match(text, /Ideas        1 idea, release-notes\n  Answer       one by one: `friday review`/);
   assert.match(text, /Open work    1 task your chats left open, in ledger/);
   assert.match(text, /Topics       kafka/);
   assert.match(text, /Projects\n  ledger\n    Pool raised to 50\. \(2026-12-07\)/);

@@ -13,18 +13,21 @@ import { DEFAULT_CONFIG, loadConfig, tryConfig } from '../src/config.js';
 import type { Ctx } from '../src/context.js';
 import { closest, COMMANDS, findCommand } from '../src/help.js';
 import { sayHello } from '../src/hello.js';
-import { waitingForUser } from '../src/ideas.js';
+import { readIdeas, waitingForUser } from '../src/ideas.js';
 import { applyDistilled, distillPrompt, knownFor, proposals, runJob } from '../src/job.js';
 import { learnProfile } from '../src/learned.js';
 import { newer, noteUpdate, updateNotice } from '../src/notice.js';
 import { detectAdapter } from '../src/presence.js';
-import { press } from '../src/prompts.js';
+import { type AnswerState, keysIn, press, pressAnswer, readAnswer } from '../src/prompts.js';
+import { addDigestLine, digestLines } from '../src/programs.js';
+import { keptReplies } from '../src/review.js';
 import { askRunners, jobRunners } from '../src/runner.js';
 import { addToPath, type Exec, removeFromPath, updateSelf, type UpdateResult } from '../src/self.js';
 import { SKILLS } from '../src/templates.js';
+import { readQueue, setQueueStatus, wantTool } from '../src/toolqueue.js';
 import { archiveSessions } from '../src/archive.js';
 import { lookFor, paint, table, visible } from '../src/ui.js';
-import { cli, learnWith, put, runOut, sandbox } from './helpers.js';
+import { cli, learnWith, makeTool, put, runOut, sandbox } from './helpers.js';
 
 // ---------- help and options ----------
 
@@ -467,40 +470,141 @@ test('hello: a model the harness refuses can be changed on the spot', { skip: pr
   assert.match((await runOut(ctx, 'job', 'test')).join('\n'), /works\. It said: "Hi"/);
 });
 
-test('review: a rule can be reworded, scoped or dropped with a reason, and a dropped one stays away', async () => {
-  const { ctx, home, read } = sandbox();
-  await cli(ctx, 'init');
-  const inbox = path.join(home, '.friday/inbox/user.md');
-  const lines = ['Always answer in English', 'Never use tables', 'Prefer short titles', 'Ask before deleting'].map((t) => `- [ ] rule: ${t} · said: "${t}" (from claude, 2026-12-06)`);
-  put(inbox, `# Inbox for you\n${lines.join('\n')}\n`);
+/** A harness that answers every call with what `file` holds, and keeps the prompt it got. */
+function answering(home: string, ctx: Ctx, file = 'answer.json'): Ctx {
+  const bin = path.join(home, 'bin');
+  put(path.join(bin, 'claude'), `#!/bin/sh\ncat > ${home}/prompt.txt\ncat ${home}/${file}\n`);
+  fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  return { ...ctx, env: { ...ctx.env, PATH: `${bin}${path.delimiter}/bin${path.delimiter}/usr/bin` } };
+}
+const waitingRules = (home: string, ...rules: string[]) => put(path.join(home, '.friday/inbox/user.md'), `# Inbox for you\n${rules.map((t) => `- [ ] rule: ${t} · said: "${t}" (from claude, 2026-12-06)`).join('\n')}\n`);
+
+test('answers: typed words go with yes or no, keys and pasted text included', () => {
+  const choices = [{ label: 'Yes', value: 'yes', words: true }, { label: 'No', value: 'no', words: true }, { label: 'Later', value: 'later' }];
+  const type = (...data: string[]) => data.flatMap(keysIn).reduce<AnswerState>((s, k) => (s.done ? s : pressAnswer(s, k, choices)), { at: 0, words: ['', '', ''] });
+  assert.deepEqual(type('\r'), { at: 0, words: ['', '', ''], done: true });
+  assert.deepEqual(type('only for email', '\r').words[0], 'only for email');
+  assert.deepEqual(type('j', 'k', '\x7f', '3', '\r').words[0], 'j3', 'letters and digits are words here, not shortcuts');
+  assert.deepEqual(type('\x1b[B', 'in ಕನ್ನಡ 👍', '\x7f', '\r'), { at: 1, words: ['', 'in ಕನ್ನಡ ', ''], done: true });
+  assert.deepEqual(type('two\nlines\r'), { at: 0, words: ['two lines', '', ''], done: true }, 'a line break in pasted text is no Enter');
+  assert.deepEqual(type('\x1b[A', 'x', '\r'), { at: 2, words: ['', '', ''], done: true }, 'Later takes no words');
+  assert.throws(() => type('\x03'), /Cancelled/);
+
+  const read = (line: string) => readAnswer(line, choices);
+  assert.deepEqual(read(''), { value: 'yes', words: '' });
+  assert.deepEqual(read('Yes, but only for email'), { value: 'yes', words: 'but only for email' });
+  assert.deepEqual(read('n: too strict'), { value: 'no', words: 'too strict' });
+  assert.deepEqual(read('later'), { value: 'later', words: '' });
+  assert.deepEqual(read('Never on Fridays'), { value: 'yes', words: 'Never on Fridays' }, 'only words: they decide');
+});
+
+test('review: yes, no or later; typed words are understood by the picked harness, asked again when unclear, and undone in one go', { skip: process.platform === 'win32' }, async () => {
+  const { ctx: base, home, read } = sandbox();
+  await cli(base, 'init');
+  await cli(base, 'install', 'claude', '--no-mcp');
+  const ctx = answering(home, base);
+  await cli(ctx, 'job', 'use', 'claude');
+  await cli(ctx, 'teach', '--topic', 'email', 'Sign with my first name');
+  waitingRules(home, 'Always answer in English', 'Never use tables', 'Prefer short titles', 'Ask before deleting', 'Use metric units', 'Write tests first');
+  put(path.join(home, 'answer.json'), JSON.stringify({ answers: [
+    { n: 1, do: 'keep', rule: 'Answer in English when I write English', where: 'everywhere' },
+    { n: 2, do: 'keep', rule: 'Prefer short titles', where: 'topic', name: 'Email' },
+    { n: 3, do: 'unsure', why: 'Which trips do you mean?' },
+    { n: 4, do: 'keep', rule: 'Write tests first', where: 'project', name: 'acme/nowhere' },
+  ] }));
   const p = person(ctx, [
-    '2', 'Answer in English when I write English', '1', // change it, everywhere
-    '3', 'only that one time (for a print)', // drop, and why
-    '2', '', '2', 'Newsletter', // as it is, but only for a topic
-    '4', // later
+    'yes, when I write English', 'no', 'no, only in emails', 'later', 'yes only for that trip', 'yes, in nowhere',
+    'no', // the unclear one, asked again
+    'later',
   ]);
   assert.equal(await run(['review'], p.ctx), 0, p.said.join('\n'));
+  const text = p.said.join('\n');
   assert.match(read('.friday/RULES.md')!, /- Answer in English when I write English/);
-  assert.doesNotMatch(read('.friday/RULES.md')!, /short titles|Always answer/);
-  assert.match(read('.friday/memory/topics/newsletter.md')!, /Prefer short titles/);
-  assert.match(read('.friday/inbox/user.md')!, /- \[-\] rule: Never use tables \(dropped 2026-12-07, because: only that one time for a print\)/);
-  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting']);
+  assert.doesNotMatch(read('.friday/RULES.md')!, /short titles|Always answer|tables/);
+  assert.match(read('.friday/memory/topics/email.md')!, /Prefer short titles/, 'the words beat the no');
+  assert.match(text, /✓ Kept for email: Prefer short titles/);
+  assert.match(text, /! Which trips do you mean\?/);
+  assert.match(text, /! I don't know a project called "acme\/nowhere"/);
+  assert.match(text, /`friday undo` takes this review back/);
+  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting', 'Write tests first']);
+  assert.match(read('.friday/inbox/user.md')!, /- \[-\] rule: Never use tables \(dropped 2026-12-07\)/);
+  const prompt = read('prompt.txt')!;
+  assert.ok(prompt.includes('2. Rule: Prefer short titles') && prompt.includes('Answer: no, "only in emails"') && /Topics: email/.test(prompt), prompt);
+  assert.ok(!prompt.includes('Never use tables'), 'a plain yes or no needs no model');
 
-  // The next round is told, and can't bring any of them back.
-  const known = knownFor(ctx, undefined);
-  assert.deepEqual(known.turnedDown, ['Never use tables (they said: only that one time for a print)']);
-  assert.match(distillPrompt(undefined, [], known), /Rules they turned down[^\n]*\n- Never use tables/);
+  await cli(ctx, 'undo');
+  assert.equal(proposals(ctx).length, 6, 'the whole review is back, both rounds of it');
+  assert.doesNotMatch(read('.friday/RULES.md')!, /when I write English/);
+  await cli(ctx, 'undo'); // and an undo of the undo
+  assert.equal(proposals(ctx).length, 2);
+
+  // The next learning round is told what was dropped, and can't bring any of them back.
   const source = { tool: 'claude', file: 'x', key: 'x', bytes: 1, mtime: new Date(2026, 11, 7), started: new Date(2026, 11, 7), cwd: () => undefined, turns: () => [] };
-  const rules = ['never use tables.', 'Always answer in English', 'answer in English when I write English', 'Ask before deleting', 'Use metric units'].map((text) => ({ text, evidence: text }));
+  const rules = ['never use tables.', 'Always answer in English', 'answer in English when I write English', 'Ask before deleting', 'Use kilometers'].map((t) => ({ text: t, evidence: t }));
   applyDistilled(ctx, loadConfig(ctx), { notes: [], open: [], closed: [], conventions: [], user: [], memory: [], soul: [], rules, ideas: [] }, [source], undefined);
-  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting', 'Use metric units']);
+  assert.deepEqual(proposals(ctx).map((x) => x.text), ['Ask before deleting', 'Write tests first', 'Use kilometers']);
+  assert.match(distillPrompt(undefined, [], knownFor(ctx, undefined)), /Rules they turned down[^\n]*\n- Never use tables/);
 
-  await cli(ctx, 'review', '--accept', '1', '--text', 'Ask before deleting anything of mine', '--reject', '2', '--why', 'I use both');
+  // Options say it without questions, for harnesses.
+  await cli(ctx, 'review', '--accept', '1', '--text', 'Ask before deleting anything of mine', '--reject', '3', '--why', 'I use both (for now)');
   assert.match(read('.friday/RULES.md')!, /anything of mine/);
-  assert.match(read('.friday/inbox/user.md')!, /Use metric units \(dropped 2026-12-07, because: I use both\)/);
+  assert.match(read('.friday/inbox/user.md')!, /Use kilometers \(dropped 2026-12-07, because: I use both for now\)/);
   await cli(ctx, 'teach', '--as', 'rules', 'ಉತ್ತರ ಚಿಕ್ಕದಾಗಿರಲಿ');
   await cli(ctx, 'teach', '--as', 'rules', 'ಯಾವಾಗಲೂ ಕೇಳು');
   assert.match(read('.friday/RULES.md')!, /ಉತ್ತರ[\s\S]*ಯಾವಾಗಲೂ/, 'rules in another script are not all the same rule');
+});
+
+test('review: with no harness to ask, the words wait beside the rule; a chat is told, and the next round applies them', { skip: process.platform === 'win32' }, async () => {
+  const { ctx: base, home, read } = sandbox();
+  await cli(base, 'init');
+  await cli(base, 'install', 'claude', '--no-mcp');
+  waitingRules(home, 'Prefer short titles', 'Use bullet points');
+  const p = person(base, ['yes, only for "email" (work)', 'yes']);
+  await run(['review'], p.ctx);
+  assert.match(p.said.join('\n'), /! No harness is picked for background work, so 1 answer with your own words waits/);
+  assert.match(read('.friday/RULES.md')!, /Use bullet points/, 'the plain yes is applied');
+  assert.deepEqual(proposals(base).map((x) => [x.text, x.said, x.answer]), [['Prefer short titles', 'Prefer short titles', { yes: true, words: 'only for "email" work' }]]);
+  assert.match(waitingForUser(base).join('\n'), /the user answered yes, "only for "email" work", to this rule: Prefer short titles[\s\S]*friday review --accept 1 --text/);
+
+  const ctx = answering(home, base);
+  await cli(ctx, 'job', 'use', 'claude');
+  await cli(ctx, 'job', 'on');
+  put(path.join(home, 'answer.json'), '{"answers": [{"n": 1, "do": "unsure", "why": "Work or private?"}]}');
+  await cli(ctx, 'job', 'run', '--scheduled');
+  assert.deepEqual(proposals(ctx)[0]!.answer, { yes: true, words: 'only for "email" work', unclear: true }, 'asked once, not every 15 minutes');
+  assert.deepEqual(keptReplies(ctx), []);
+  put(path.join(home, 'answer.json'), '{"answers": [{"n": 1, "do": "keep", "rule": "Prefer short titles", "where": "topic", "name": "work email"}]}');
+  const again = person(ctx, ['yes, for work email']);
+  await run(['review'], again.ctx);
+  assert.match(again.said.join('\n'), /Last time you answered: "only for "email" work"/);
+  assert.match(read('.friday/memory/topics/work-email.md')!, /Prefer short titles/);
+  assert.deepEqual(proposals(ctx), []);
+});
+
+test('review: drafts, ideas and what agents found wait in the same place', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'suggest', 'skill', 'weekly-report', 'you write the same report every Friday');
+  await cli(ctx, 'suggest', 'agent', 'inbox-check', 'you look at the queue every morning by hand');
+  for (const name of ['deploy-status', 'ticket-notes']) {
+    wantTool(ctx, name, 'GET the deploys of the last day, with their state and author');
+    makeTool(home, name, 'status: draft\n');
+    setQueueStatus(ctx, name, 'drafted');
+    addDigestLine(ctx, 'tool-builder', `Draft tool ${name} is ready`, `tool:${name}`);
+  }
+  addDigestLine(ctx, 'review-requests', 'PR #12 waits for you', 'pr:12');
+  const plain = (await runOut(ctx, 'review')).join('\n');
+  assert.match(plain, /Also waiting[\s\S]*friday tool approve deploy-status[\s\S]*friday ideas reject 1[\s\S]*PR #12 waits for you\. Handled: `friday digest done \d`/);
+
+  const p = person(ctx, ['yes', 'yes, show the author first', 'yes, as a table', 'no, I like doing it', 'done']);
+  assert.equal(await run(['review'], p.ctx), 0, p.said.join('\n'));
+  assert.deepEqual(readQueue(ctx).map((q) => [q.name, q.status]), [['deploy-status', 'approved'], ['ticket-notes', 'proposed']]);
+  assert.match(readQueue(ctx)[1]!.note, /The user, about the first draft: show the author first/);
+  assert.equal(read('.friday/tools/ticket-notes/TOOL.md'), null, 'the draft makes room for the next');
+  assert.deepEqual(readIdeas(ctx).map((i) => [i.name, i.state, i.words]), [['weekly-report', 'wanted', 'as a table'], ['inbox-check', 'declined', 'I like doing it']]);
+  assert.match(waitingForUser(ctx).join('\n'), /The user said yes to a skill `weekly-report`: you write the same report every Friday\. They added: "as a table"/);
+  assert.ok(digestLines(ctx).every((d) => d.done));
+  assert.deepEqual(await runOut(ctx, 'review'), ['Nothing to review.']);
 });
 
 test('setup without questions: options say it all, and learning needs a tool named', async () => {

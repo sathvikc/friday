@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import { appendText, cacheFile, readJson, readText, writeText } from './fsx.js';
 import { cleanForPrompt, curatedPath, dayKey, journalDir, sameWords, teach, timeKey } from './memory.js';
 import { projectInfo } from './source.js';
+import { scrubSecrets } from './scrub.js';
 import { ago, plural, rows, title } from './ui.js';
 import { describeRunner } from './models.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
@@ -455,18 +456,30 @@ export interface Proposal {
   from: string;
   /** The user's own words, when the job recorded them. */
   said?: string;
+  /** What they answered in `friday review` with words that still have to be understood. */
+  answer?: { yes: boolean; words: string; /** A harness read it and couldn't tell. */ unclear?: boolean };
 }
 
-const PROPOSAL_RE = /^- \[ \] (user|rule): (.+?)(?: · said: "(.*)")? \(from ([^)]+)\)$/;
+const PROPOSAL_RE = /^- \[ \] (user|rule): (.+?)(?: · said: "(.*?)")?(?: · answer: (yes|no)(\?)?, "(.*)")? \(from ([^)]+)\)$/;
 
 /** Proposed edits to USER.md and RULES.md waiting in inbox/user.md. */
 export function proposals(ctx: Ctx): Proposal[] {
   const out: Proposal[] = [];
   (readText(inboxPath(ctx, 'user')) ?? '').split('\n').forEach((l, i) => {
     const m = PROPOSAL_RE.exec(l);
-    if (m) out.push({ line: i + 1, kind: m[1] === 'rule' ? 'rules' : 'user', text: m[2]!, from: m[4]!, ...(m[3] ? { said: m[3] } : {}) });
+    if (m) out.push({ line: i + 1, kind: m[1] === 'rule' ? 'rules' : 'user', text: m[2]!, from: m[7]!, ...(m[3] ? { said: m[3] } : {}), ...(m[4] ? { answer: { yes: m[4] === 'yes', words: m[6]!, ...(m[5] ? { unclear: true } : {}) } } : {}) });
   });
   return out;
+}
+
+/** Keep an answer beside its rule until a harness can say what its words mean. */
+export function saveAnswers(ctx: Ctx, answers: Array<{ p: Proposal; yes: boolean; words: string }>, unclear = false): void {
+  if (!answers.length) return;
+  writeInbox(ctx, 'user', 'Inbox for you', (lines) => {
+    for (const { p, yes, words } of answers) {
+      lines[p.line - 1] = `- [ ] ${p.kind === 'rules' ? 'rule' : 'user'}: ${p.text}${p.said ? ` · said: "${p.said}"` : ''} · answer: ${yes ? 'yes' : 'no'}${unclear ? '?' : ''}, "${noParens(scrubSecrets(words).text)}" (from ${p.from})`;
+    }
+  });
 }
 
 /** What the user decided about a proposal, by its 1-based number in `proposals()`. */
@@ -498,9 +511,9 @@ const ownRules = (ctx: Ctx) => cleanForPrompt(splitLearned(readText(curatedPath(
  * Keep (teach) or drop proposals. A dropped one stays in inbox/user.md as `[-]` with the reason, so it is
  * never suggested again; delete the line there to allow it. The same for one kept in other words.
  */
-export function review(ctx: Ctx, cfg: Config, decisions: Decision[]): { kept: Array<{ text: string; file: string }>; dropped: string[] } {
+export function review(ctx: Ctx, cfg: Config, decisions: Decision[]): { kept: Array<{ text: string; file: string; where?: Decision['where'] }>; dropped: string[] } {
   const all = proposals(ctx);
-  const kept: Array<{ text: string; file: string }> = [];
+  const kept: Array<{ text: string; file: string; where?: Decision['where'] }> = [];
   const dropped: string[] = [];
   const line = new Map<number, string | null>();
   for (const d of decisions) {
@@ -518,7 +531,7 @@ export function review(ctx: Ctx, cfg: Config, decisions: Decision[]): { kept: Ar
       : 'project' in d.where
         ? teachProject(ctx, cfg.facts.confirmAfter, d.where.project, text)
         : teachTopic(ctx, d.where.topic, text);
-    kept.push({ text, file });
+    kept.push({ text, file, ...(d.where ? { where: d.where } : {}) });
     line.set(p.line, text === p.text && !d.where ? null : `- [x] ${kind}: ${p.text} (kept as: ${noParens(text)})`);
   }
   if (!line.size) return { kept, dropped };

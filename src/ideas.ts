@@ -24,16 +24,21 @@ export type IdeaKind = (typeof IDEA_KINDS)[number];
 
 export interface Idea {
   n: number;
-  state: 'open' | 'done' | 'declined';
+  /** `wanted`: the user said yes, and a chat hasn't made it yet. */
+  state: 'open' | 'wanted' | 'done' | 'declined';
   day: string;
   kind: IdeaKind;
   name: string;
   why: string;
+  /** What they added when they answered. */
+  words?: string;
   from?: string;
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
 const LINE_RE = /^- \[( |x|-)\] (\d{4}-\d{2}-\d{2}) (skill|tool|agent|subagent|hook) ([a-z0-9-]+): (.*?)(?: \(from ([^)]+)\))?$/;
+/** Part of the line's text, so an older Friday that rewrites the file keeps it. */
+const ANSWER_RE = / · they said (yes|no)(?:: "(.*)")?$/;
 export const ideasPath = (ctx: Ctx) => path.join(ctx.fridayHome, 'inbox', 'ideas.md');
 const HEADER = ['# Ideas', '<!-- What could be kept as a skill, tool, agent, subagent or hook. Agents ask you about open ones at session start. [x] built, [-] declined (not suggested again). -->', ''];
 
@@ -42,14 +47,17 @@ export function readIdeas(ctx: Ctx): Idea[] {
   for (const l of (readText(ideasPath(ctx)) ?? '').split('\n')) {
     const m = LINE_RE.exec(l);
     if (!m) continue;
-    out.push({ n: out.length + 1, state: m[1] === 'x' ? 'done' : m[1] === '-' ? 'declined' : 'open', day: m[2]!, kind: m[3] as IdeaKind, name: m[4]!, why: m[5]!, ...(m[6] ? { from: m[6] } : {}) });
+    const said = ANSWER_RE.exec(m[5]!);
+    const state = m[1] === 'x' ? 'done' : m[1] === '-' ? 'declined' : said?.[1] === 'yes' ? 'wanted' : 'open';
+    out.push({ n: out.length + 1, state, day: m[2]!, kind: m[3] as IdeaKind, name: m[4]!, why: m[5]!.replace(ANSWER_RE, ''), ...(said?.[2] ? { words: said[2] } : {}), ...(m[6] ? { from: m[6] } : {}) });
   }
   return out;
 }
 
 function writeIdeas(ctx: Ctx, ideas: Idea[]): void {
-  const mark = { open: ' ', done: 'x', declined: '-' } as const;
-  const lines = ideas.map((i) => `- [${mark[i.state]}] ${i.day} ${i.kind} ${i.name}: ${i.why}${i.from ? ` (from ${i.from})` : ''}`);
+  const mark = { open: ' ', wanted: ' ', done: 'x', declined: '-' } as const;
+  const said = (i: Idea) => (i.state === 'wanted' || i.words ? ` · they said ${i.state === 'declined' ? 'no' : 'yes'}${i.words ? `: "${i.words}"` : ''}` : '');
+  const lines = ideas.map((i) => `- [${mark[i.state]}] ${i.day} ${i.kind} ${i.name}: ${i.why}${said(i)}${i.from ? ` (from ${i.from})` : ''}`);
   writeText(ctx, ideasPath(ctx), [...HEADER, ...lines, ''].join('\n'));
 }
 
@@ -85,11 +93,14 @@ export function suggest(ctx: Ctx, kind: string, name: string, why: string, from?
   return { added: true, message: `Kept for later: ${kind} ${name}. Session start brings it up again.` };
 }
 
-/** Mark open ideas (numbers from `friday ideas`) built or declined. */
-export function markIdeas(ctx: Ctx, numbers: number[], state: 'done' | 'declined'): Idea[] {
+/** Mark ideas that wait (numbers from `friday ideas`) wanted, built or declined, with what the user added. */
+export function markIdeas(ctx: Ctx, numbers: number[], state: 'wanted' | 'done' | 'declined', words = ''): Idea[] {
   const ideas = readIdeas(ctx);
-  const hit = ideas.filter((i) => numbers.includes(i.n) && i.state === 'open');
-  for (const i of hit) i.state = state;
+  const hit = ideas.filter((i) => numbers.includes(i.n) && (i.state === 'open' || i.state === 'wanted'));
+  for (const i of hit) {
+    i.state = state;
+    if (words) i.words = scrubSecrets(words).text.replace(/[()"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  }
   if (hit.length) writeIdeas(ctx, ideas);
   return hit;
 }
@@ -108,8 +119,19 @@ export function waitingForUser(ctx: Ctx, max = 3): string[] {
   }
   const today = dayKey(ctx.now());
   const items: Array<{ key: string; line: string }> = [];
-  proposals(ctx).forEach((p, i) =>
+  const all = proposals(ctx);
+  all.forEach((p, i) => {
+    if (!p.answer) return;
     items.push({
+      key: `a:${p.text}:${p.answer.words}`,
+      line: `- In \`friday review\` the user answered ${p.answer.yes ? 'yes' : 'no'}, "${p.answer.words}", to this rule: ${p.text}. Work out what they mean, apply it and tell them in a line: \`friday review --accept ${i + 1} --text "<the rule as they want it>"\` (add \`--project <name>\` or \`--topic <name>\` when it's only for one), or \`--reject ${i + 1} --why "<their reason>"\`. ${p.answer.unclear ? "Ask them what they mean: the words alone didn't settle it." : "Ask only if their words can't settle it."}`,
+    });
+  });
+  for (const i of readIdeas(ctx).filter((x) => x.state === 'wanted')) {
+    items.push({ key: `w:${i.kind}:${i.name}`, line: `- The user said yes to ${i.kind === 'agent' ? 'an' : 'a'} ${i.kind} \`${i.name}\`: ${i.why}.${i.words ? ` They added: "${i.words}".` : ''} Offer to make it now or after this task (skill \`friday-create-${i.kind === 'subagent' ? 'agent' : i.kind}\`), then \`friday ideas done ${i.n}\`.` });
+  }
+  all.forEach((p, i) =>
+    !p.answer && items.push({
       key: `p:${p.kind}:${p.text}`,
       line: `- Learned ${p.kind === 'rules' ? 'a rule' : 'about the user'}: ${p.text}${p.said ? ` (they said: "${p.said}")` : ''}. Keep: \`friday review --accept ${i + 1}\` (\`--text "<their wording>"\` changes it); drop: \`--reject ${i + 1} --why "<their reason>"\`.`,
     }),

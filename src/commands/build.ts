@@ -115,10 +115,10 @@ const ideas: Handler = (c) => {
   const cfg = loadConfig(ctx);
   const part = c.part(['list', 'done', 'reject'], 'list');
   if (part === 'list') {
-    const all = readIdeas(ctx).filter((i) => c.flag('all') || i.state === 'open');
+    const all = readIdeas(ctx).filter((i) => c.flag('all') || i.state === 'open' || i.state === 'wanted');
     c.say(title(ctx, 'Ideas', 'things that could save you work'));
     if (!all.length) c.say('  None. Your harnesses add one when they see you repeat something.');
-    const state = { open: '', done: ', made', declined: ', rejected' } as const;
+    const state = { open: '', wanted: ', you said yes', done: ', made', declined: ', rejected' } as const;
     for (const i of all) {
       c.say(`  ${String(i.n).padStart(2)}. ${style(ctx, 'bold', i.name)}  ${style(ctx, 'dim', `${i.kind}, ${i.day}${state[i.state]}`)}`);
       c.say(`     ${i.why}`);

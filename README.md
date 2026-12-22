@@ -47,7 +47,7 @@ friday status                              # what's running, what waits for you,
 friday recall "flour order"                # search memory and past chats
 friday teach "keep answers short"          # something that should always hold
 friday remember "prices go up in March"    # a note, dated today
-friday review                              # keep, change or drop rules picked up from your chats
+friday review                              # say yes, no or later to what Friday picked up
 friday undo                                # take back the last change to your memory
 ```
 

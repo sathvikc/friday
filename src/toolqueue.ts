@@ -252,13 +252,26 @@ export function approveTool(ctx: Ctx, name: string): void {
 }
 
 /** The user doesn't want it: the draft goes, and the idea isn't proposed again. */
-export function rejectTool(ctx: Ctx, name: string): boolean {
+export function rejectTool(ctx: Ctx, name: string, why?: string): boolean {
   const dir = path.join(toolsDir(ctx), name);
   const raw = readText(path.join(dir, 'TOOL.md')) ?? '';
   // Only a draft is removed; a tool the user kept is theirs to delete.
   const removed = /^status\s*:\s*draft\s*$/m.test(raw) ? removePath(ctx, dir) : false;
-  setQueueStatus(ctx, name, 'rejected');
+  setQueueStatus(ctx, name, 'rejected', why);
   return removed;
+}
+
+/** The user wants the draft another way: their words join the note, and the next round drafts it again. */
+export function redraftTool(ctx: Ctx, name: string, words: string): void {
+  if (scrubSecrets(words).count) throw new FridayError('That looks like it holds a token or password. Say it without.');
+  const items = readQueue(ctx);
+  const it = items.find((i) => i.name === name);
+  if (!it) throw new FridayError(`There's no draft called "${name}".`);
+  it.note = `${it.note.slice(0, 1200)} | The user, about the first draft: ${clean(words).slice(0, 300)}`;
+  it.status = 'proposed';
+  delete it.tries;
+  removePath(ctx, path.join(toolsDir(ctx), name));
+  writeQueue(ctx, items);
 }
 
 export function describeQueue(ctx: Ctx): string[] {
