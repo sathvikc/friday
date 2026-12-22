@@ -15,8 +15,8 @@ jobs:
         node: [22, 24]
         # Two macOS versions, which also wait in two queues: one was empty of machines for an hour on 2026-12-22.
         include:
-          - { os: macos-15, node: 22 }
-          - { os: macos-latest, node: 24 }
+          - { os: macos-latest, node: 22 }
+          - { os: macos-15, node: 24 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
