@@ -131,28 +131,91 @@ const realExec: Exec = (cmd, args, cwd) => {
   return { ok: r.status === 0, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}`.trim() };
 };
 
+/** `1.2.3` as numbers, or null for anything else (pre-release tags aren't releases). */
+export function parseVersion(v: string): [number, number, number] | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+export function compareVersions(a: string, b: string): number {
+  const x = parseVersion(a) ?? [0, 0, 0];
+  const y = parseVersion(b) ?? [0, 0, 0];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+  return 0;
+}
+
+export interface UpdatePlan {
+  /** `release`: the newest `vX.Y.Z` tag on origin. `branch`: the newest commit of the branch the clone tracks. */
+  channel: 'release' | 'branch';
+  /** The tag or branch it moves to. */
+  target: string;
+  /** False when the build already is the newest release or the branch has nothing new. */
+  newer: boolean;
+  before?: string;
+  after?: string;
+  steps: string[];
+  note?: string;
+}
+
 /**
- * `friday update`: in the clone Friday runs from, pull the current branch (fast-forward only), install and build.
- * The caller then runs `sync` with the new build. Throws with what to do when it isn't a clone it can update.
+ * `friday update`, in the clone Friday runs from. By default it follows releases, the way installers of git-hosted
+ * CLIs do: fetch tags, and when a `vX.Y.Z` newer than this build exists, check that tag out, install and build.
+ * With no releases yet, or with `channel: 'branch'`, it pulls what the branch tracks (else the branch of the same
+ * name on origin). `check` only says what it would do. The caller then runs `sync` with the new build.
  */
-export function updateSelf(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec): { before?: string; after?: string; steps: string[] } {
+export function updateSelf(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec, opts: { channel?: 'release' | 'branch'; check?: boolean } = {}): UpdatePlan {
   if (!exists(path.join(root, '.git'))) {
     throw new FridayError(`${pretty(root, ctx)} isn't a git clone, so Friday can't update itself there. Reinstall it the way you installed it.`);
   }
-  const before = buildInfo(root).commit;
+  const git = (...args: string[]) => exec('git', args, root);
+  const last = (r: { output: string }) => r.output.trim().split('\n').pop() ?? '';
+  const dirty = git('status', '--porcelain', '--untracked-files=no');
+  if (dirty.ok && dirty.output.trim()) throw new FridayError(`${pretty(root, ctx)} has local changes (${dirty.output.trim().split('\n').length} file(s)), so Friday won't move it. Commit, stash or discard them first.`);
+  const build = buildInfo(root);
+  const before = build.commit;
   const steps: string[] = [];
-  // Pull what the branch tracks (a local `main` can track another branch), else the branch of the same name on
-  // origin: a clone made with --single-branch, or a branch checked out without an upstream, has no upstream.
-  const head = exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], root);
-  const local = head.ok ? head.output.trim().split('\n').pop()! : '';
-  if (!local || local === 'HEAD') throw new FridayError(`${pretty(root, ctx)} isn't on a branch, so there is nothing to pull. Check out the branch you want first.`);
-  const up = exec('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], root);
-  const tracked = up.ok ? up.output.trim().split('\n').pop()! : '';
-  const slash = tracked.indexOf('/');
-  const [remote, branch] = slash > 0 ? [tracked.slice(0, slash), tracked.slice(slash + 1)] : ['origin', local];
-  // `npm ci` installs exactly what package-lock.json says and never rewrites it, so the clone stays clean for the next pull.
+  let channel = opts.channel ?? 'release';
+  let note: string | undefined;
+  let move: string[];
+  let target: string;
+  let newer: boolean;
+
+  if (channel === 'release') {
+    const fetched = git('fetch', '--tags', '--force', 'origin');
+    if (!fetched.ok) throw new FridayError(`\`git fetch --tags origin\` failed in ${pretty(root, ctx)}: ${fetched.output.split('\n').slice(-2).join(' ')}`);
+    steps.push('git fetch --tags origin');
+    const tags = git('tag', '--list', 'v*');
+    const releases = (tags.ok ? tags.output.split('\n') : []).map((t) => t.trim()).filter((t) => parseVersion(t));
+    releases.sort((a, b) => compareVersions(b, a));
+    if (releases.length) {
+      target = releases[0]!;
+      newer = compareVersions(target, build.version) > 0;
+      move = ['checkout', '--detach', target];
+    } else {
+      channel = 'branch';
+      note = 'no releases (vX.Y.Z tags) on origin yet, so it follows the branch';
+    }
+  }
+  if (channel === 'branch') {
+    const local = last(git('rev-parse', '--abbrev-ref', 'HEAD'));
+    if (!local || local === 'HEAD') throw new FridayError(`${pretty(root, ctx)} is on a release, not a branch. \`friday update\` follows releases; check out a branch to follow it instead.`);
+    // What the branch tracks (a local `main` can track another branch), else the branch of the same name on origin.
+    const up = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}');
+    const tracked = up.ok ? last(up) : '';
+    const slash = tracked.indexOf('/');
+    const [remote, branch] = slash > 0 ? [tracked.slice(0, slash), tracked.slice(slash + 1)] : ['origin', local];
+    target = `${remote}/${branch}`;
+    const fetched = git('fetch', remote, branch);
+    if (!fetched.ok) throw new FridayError(`\`git fetch ${remote} ${branch}\` failed in ${pretty(root, ctx)}: ${fetched.output.split('\n').slice(-2).join(' ')}`);
+    steps.push(`git fetch ${remote} ${branch}`);
+    const behind = git('rev-list', '--count', 'HEAD..FETCH_HEAD');
+    newer = !behind.ok || Number(last(behind)) > 0;
+    move = ['merge', '--ff-only', 'FETCH_HEAD'];
+  }
+  if (opts.check || !newer!) return { channel, target: target!, newer: newer!, before, after: before, steps, note };
+  // `npm ci` installs exactly what package-lock.json says and never rewrites it, so the clone stays clean.
   for (const [cmd, args] of [
-    ['git', ['pull', '--ff-only', remote, branch]],
+    ['git', move!],
     ['npm', ['ci', '--no-audit', '--no-fund']],
     ['npm', ['run', 'build']],
   ] as Array<[string, string[]]>) {
@@ -165,5 +228,5 @@ export function updateSelf(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec)
     if (!r.ok) throw new FridayError(`\`${line}\` failed in ${pretty(root, ctx)}: ${r.output.split('\n').slice(-3).join(' ')}`);
     steps.push(line);
   }
-  return { before, after: ctx.dryRun ? before : buildInfo(root).commit, steps };
+  return { channel, target: target!, newer: true, before, after: ctx.dryRun ? before : buildInfo(root).commit, steps, note };
 }

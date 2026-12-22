@@ -53,7 +53,7 @@ Setup
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync [--diff]                 Re-render every installed tool after editing ~/.friday; lists what changed
   friday diff                          What a sync would change in each tool, line by line; writes nothing
-  friday update                        Pull, build and sync the clone Friday runs from (git pull --ff-only)
+  friday update [--check] [--branch]   Move to the newest release (vX.Y.Z tag), build and sync; --branch follows the tracked branch
   friday version                       Version, and the branch and commit this build came from
   friday status                        What runs in the background, what waits on you, what you built, where work stands
   friday doctor                        Check memory sizes and each tool's state
@@ -111,7 +111,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['diff', 'dry-run', 'project', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
+const BOOL_FLAGS = new Set(['branch', 'check', 'diff', 'dry-run', 'project', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
 
 interface Args {
   cmd: string;
@@ -943,13 +943,23 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
     }
 
     case 'update': {
-      // Pull, install and build in the clone Friday runs from, then sync every tool with the new build.
-      out(`Before: ${versionLine()}`);
-      const r = updateSelf(ctx);
+      // Fetch the newest release (or the tracked branch), install and build in the clone Friday runs from, then sync.
+      const cfg = loadConfig(ctx);
+      const channel = args.flags.branch ? 'branch' : (cfg.update?.channel ?? 'release');
+      out(versionLine());
+      const r = updateSelf(ctx, undefined, undefined, { channel, check: !!args.flags.check });
+      if (r.note) out(`  (${r.note})`);
       for (const st of r.steps) out(`  ${st}`);
+      if (!r.newer) {
+        out(r.channel === 'release' ? `Up to date: ${r.target} is the newest release.` : `Up to date with ${r.target}.`);
+        return 0;
+      }
+      if (args.flags.check) {
+        out(r.channel === 'release' ? `${r.target} is available. \`friday update\` installs it.` : `${r.target} has new commits. \`friday update\` pulls them.`);
+        return 0;
+      }
       if (ctx.dryRun) return 0;
       const after = spawnSync(process.execPath, [fileURLToPath(new URL('./cli.js', import.meta.url)), 'sync', ...(ctx.fridayHome !== path.join(ctx.home, '.friday') ? ['--home', ctx.fridayHome] : [])], { stdio: 'inherit' });
-      if (r.before && r.after && r.before === r.after) out('Already up to date: no new commits.');
       return after.status ?? 1;
     }
 

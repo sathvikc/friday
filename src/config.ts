@@ -119,6 +119,8 @@ export interface Config {
     pinned: string[];
     runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
   };
+  /** What `friday update` follows: `release` (default) the newest vX.Y.Z tag, `branch` the branch the clone tracks. */
+  update?: { channel: 'release' | 'branch' };
   /** Extra or corrected model facts by tool id (prices on your contract, private models); see models.ts. */
   models?: Record<string, ModelInfo[]>;
   /** Server command registered with each tool's MCP config, by tool id (so sync only re-registers on change). */

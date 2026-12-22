@@ -3731,23 +3731,43 @@ test('launcher: runs Friday with any Node, is never written over a foreign file,
   assert.equal(checkoutCommit(root), 'bbbbbbb');
   assert.match(versionLine(root), /^friday 9\.9\.9 \(main @ aaaaaaa\)\. The source is at bbbbbbb but this build is from aaaaaaa/);
 
-  // Update: pull, install, build, in that order, in the clone; a folder without .git is refused.
-  const calls: string[] = [];
-  // No upstream: the branch of the same name on origin.
-  const u = updateSelf(ctx, root, (cmd, args, cwd) => {
-    calls.push(`${cmd} ${args.join(' ')} @ ${cwd === root}`);
-    if (args.includes('@{u}')) return { ok: false, output: 'fatal: no upstream configured' };
-    return { ok: true, output: args[0] === 'rev-parse' ? 'feat/x\n' : '' };
-  });
-  assert.deepEqual(calls.filter((c) => !c.includes('@{u}')), ['git rev-parse --abbrev-ref HEAD @ true', 'git pull --ff-only origin feat/x @ true', 'npm ci --no-audit --no-fund @ true', 'npm run build @ true']);
-  // A local `main` that tracks origin/feat/y pulls feat/y, not main (seen on a work Mac).
-  calls.length = 0;
-  updateSelf(ctx, root, (cmd, args) => {
-    calls.push(`${cmd} ${args.join(' ')}`);
-    return { ok: true, output: args.includes('@{u}') ? 'origin/feat/y\n' : args[0] === 'rev-parse' ? 'main\n' : '' };
-  });
-  assert.ok(calls.includes('git pull --ff-only origin feat/y'), calls.join('\n'));
-  assert.equal(u.before, 'aaaaaaa');
+  // Update follows releases: the newest vX.Y.Z tag newer than this build is checked out, then installed and built.
+  const fake = (out: Record<string, string>, fail: string[] = []) => {
+    const calls: string[] = [];
+    const exec = (cmd: string, args: string[]) => {
+      const line = `${cmd} ${args.join(' ')}`;
+      calls.push(line);
+      const key = Object.keys(out).find((k) => line.startsWith(k));
+      return { ok: !fail.some((f) => line.startsWith(f)), output: key ? out[key]! : '' };
+    };
+    return { calls, exec };
+  };
+  let f = fake({ 'git tag': 'v9.9.8\nv10.0.0\nv9.10.0-rc1\n' });
+  let u = updateSelf(ctx, root, f.exec);
+  assert.equal(u.target, 'v10.0.0', 'numeric order, not text, and no pre-releases');
+  assert.ok(f.calls.includes('git checkout --detach v10.0.0'), f.calls.join('\n'));
+  assert.deepEqual(f.calls.slice(-2), ['npm ci --no-audit --no-fund', 'npm run build']);
+  f = fake({ 'git tag': 'v9.9.9\n' });
+  u = updateSelf(ctx, root, f.exec);
+  assert.equal(u.newer, false, 'the build is the newest release');
+  assert.ok(!f.calls.some((c) => c.startsWith('npm')));
+  // --check moves nothing.
+  f = fake({ 'git tag': 'v10.0.0\n' });
+  assert.equal(updateSelf(ctx, root, f.exec, { check: true }).newer, true);
+  assert.ok(!f.calls.some((c) => c.startsWith('git checkout') || c.startsWith('npm')));
+  // No releases yet: follow what the branch tracks (a local `main` can track feat/y), else origin's same-named branch.
+  f = fake({ 'git rev-parse --abbrev-ref HEAD': 'main\n', 'git rev-parse --abbrev-ref --symbolic-full-name': 'origin/feat/y\n', 'git rev-list': '2\n' });
+  u = updateSelf(ctx, root, f.exec);
+  assert.equal(u.channel, 'branch');
+  assert.match(u.note!, /no releases/);
+  assert.ok(f.calls.includes('git fetch origin feat/y') && f.calls.includes('git merge --ff-only FETCH_HEAD'), f.calls.join('\n'));
+  f = fake({ 'git rev-parse --abbrev-ref HEAD': 'feat/x\n', 'git rev-list': '0\n' }, ['git rev-parse --abbrev-ref --symbolic-full-name']);
+  u = updateSelf(ctx, root, f.exec, { channel: 'branch' });
+  assert.ok(f.calls.includes('git fetch origin feat/x'));
+  assert.equal(u.newer, false);
+  // Local changes: nothing moves.
+  f = fake({ 'git status': ' M src/cli.ts\n' });
+  assert.throws(() => updateSelf(ctx, root, f.exec), /local changes/);
   assert.throws(() => updateSelf(ctx, home), /isn't a git clone/);
 });
 
