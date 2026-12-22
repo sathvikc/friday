@@ -1,8 +1,8 @@
 # Friday
 
-One personal AI across the AI tools you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux.
+One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux.
 
-Each of those tools starts every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. Teach something in one and the others know it. Everything is plain text files in `~/.friday`, on your computer. There is no new app, no API key and no dependency to review.
+A harness is the app an AI works in. Each one starts every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. Teach something in one and the others know it. Everything is plain text files in `~/.friday`, on your computer. There is no new app, no API key and no dependency to review.
 
 It works for any role. It starts with nothing about you, and learns from what you tell it and, if you turn that on, from your chats.
 
@@ -27,27 +27,27 @@ git clone https://github.com/sathvikc/friday ~/.local/share/friday
 cd ~/.local/share/friday && ./install.sh      # Windows: .\install.ps1
 ```
 
-Setup goes one step at a time and says what each step does, how to skip it and how to change it later. Nothing is changed until you confirm at the end:
+Setup asks a few questions, one at a time. Each has a suggested answer and says how to change it later, and nothing is changed until you confirm at the end:
 
-1. **Tools:** which ones to add Friday to.
-2. **You and your AI:** its name, and a line about you.
-3. **What your tools already know:** copy their instructions and memories, or not.
-4. **Old chats:** make them searchable, or leave them out.
-5. **Background learning:** off unless you turn it on; you pick the tool, model and effort.
-6. **The `friday` command:** put it on your PATH.
+1. **Which harnesses should I work in?** One you don't have yet is added once it's there, and one that isn't on the list gets a prompt that adds it.
+2. **What would you like to call me?** And a line about you.
+3. **Can I copy the instructions you already gave them?**
+4. **Can I search your past chats?** Only what you and the AI wrote; the copy stays on your computer.
+5. **Can I learn from your chats?** Off unless you say yes. You pick the harness, model and effort, and can test them there.
+6. **Can I add the `friday` command to your terminal?**
 
-Then start a new chat in any of your tools and ask: "What do you know about me?"
+Then start a new chat in any of your harnesses and ask: "What do you know about me?" Run `friday install` again any time: it starts from your current answers.
 
 ## Everyday use
 
-Mostly you just talk to your tools. They save and look up memory themselves. When you want to do it by hand:
+Mostly you just talk to your harnesses. They save and look up memory themselves. When you want to do it by hand:
 
 ```sh
 friday status                              # what's running, what waits for you, where work stands
 friday recall "flour order"                # search memory and past chats
 friday teach "keep answers short"          # something that should always hold
 friday remember "prices go up in March"    # a note, dated today
-friday review                              # keep or drop rules picked up from your chats
+friday review                              # keep, change or drop rules picked up from your chats
 friday undo                                # take back the last change to your memory
 ```
 
@@ -78,11 +78,11 @@ Friday looks for a new version once a day and tells you in the terminal. An upda
 
 ## Taking it out
 
-`friday uninstall` removes Friday from your tools and gives their files back as they were. Your memory stays in `~/.friday`; `friday uninstall --purge` sets that aside too. `friday files` lists everything Friday wrote outside its own folder.
+`friday uninstall` removes Friday from your harnesses and gives their files back as they were. Your memory stays in `~/.friday`; `friday uninstall --purge` sets that aside too. `friday files` lists everything Friday wrote outside its own folder.
 
 ## More
 
-- [How it works](docs/how-it-works.md): files, what each tool gets, hooks, background work, your own tools and agents, adding a tool Friday doesn't know.
-- [Which fact goes in which file](docs/memory-files.md), [roadmap](docs/roadmap.md), [decisions](docs/decisions.md), [what was checked about each tool](docs/harnesses.md).
+- [How it works](docs/how-it-works.md): files, what each harness gets, hooks, background work, your own tools and agents, adding a harness Friday doesn't know.
+- [Which fact goes in which file](docs/memory-files.md), [roadmap](docs/roadmap.md), [decisions](docs/decisions.md), [what was checked about each harness](docs/harnesses.md).
 
 To work on Friday itself: `npm install`, `npm test`, and read [AGENTS.md](AGENTS.md) first.

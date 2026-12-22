@@ -29,6 +29,8 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/prompts.ts` | `pickOne`, `pickMany`, `confirm`, `ask`: arrow keys at a terminal, a typed line anywhere else. |
 | `src/ui.ts` | The one look: titles, columns, tables, marks, color, wrapping. Print Friday's words with `say`, content with `ctx.out`. |
 | `src/clis.ts` | A tool's terminal command: finding it (also outside the PATH), how to install it, waiting for it, whether it is signed in (`AdapterSpec.headless.cli`). |
+| `src/presence.ts` | Whether a harness is on this computer (Friday's own files don't count), and which picked ones have turned up. |
+| `src/hello.ts` | The test of a harness and model: one hello, and why it failed in plain words. |
 | `src/config.ts` | `friday.json`: defaults, `SETTINGS` (every setting, described once), checking, upgrading an older file. |
 | `src/upgrade.ts` | What an older `~/.friday` needs on the first command of a new version; shipped skills the user didn't edit are refreshed. |
 | `src/learned.ts` | The "Learned from your chats" part of USER, MEMORY and SOUL: the user's own lines always win. |
@@ -38,7 +40,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude). |
 | `src/adapters/types.ts` | `AdapterSpec`, the contract for built-in and user JSON adapters. |
 | `src/adapters/registry.ts` | Loads built-ins + `~/.friday/adapters/*.json`, detection. |
-| `src/adapters/check.ts` | Onboarding a tool: `friday adapter new` (a skeleton, or a built-in's shape with paths moved), `friday adapter check` (each part on this machine, paths another tool owns refused). Skill `friday-add-harness` drives it. |
+| `src/adapters/check.ts` | Onboarding a tool: `friday adapter new` (a skeleton, or a built-in's shape with paths moved), `friday adapter check` (each part on this machine, paths another harness owns refused), the prompt and guide for one that isn't listed. Skill `friday-add-harness` drives it. |
 | `src/instructions.ts` | Renders what a tool receives: template + memory files + overlay, inline or `@import`. |
 | `src/templates.ts` | `BASE_TEMPLATE` (the core) and `DETAIL_TEMPLATE` (longer guidance, left out for tools in `lean.harnesses`), files created by `init`, built-in skills. |
 | `src/install.ts` | Writes instructions (managed block or own file), backups, skills, uninstall, sync. |
@@ -87,6 +89,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 - **Mac and Windows matter.** Every path goes through `resolvePath` with per-OS variants where tools differ (Devin uses `%APPDATA%` on Windows). Add a test with `platform: 'win32'` when you add a path.
 - Every behaviour change gets a test in the file for its area: `test/install`, `memory`, `job`, `agents` or `setup` `.test.ts` (sandboxed `Ctx` from `test/helpers.ts`, `interactive: false`, fixed clock).
 - **Anyone may use Friday, not only developers.** No role in templates or examples; messages say what happened and what to do next, in plain words.
+- **Say "harness" for Copilot, Devin, Codex and the like, "tool" for a tool** (a script in `tools/`, an MCP tool), in everything a person or an agent reads.
 - **Adding a setting:** `DEFAULT_CONFIG` and one line in `SETTINGS`. Never rename a key: an older version may read the same file.
 - **Commits:** imperative subject, body explains why. Don't commit `dist/` or `node_modules/`.
 

@@ -26,7 +26,7 @@ To see exactly what a hook receives, add a throwaway hook next to Friday's that 
 | 1.6 | Devin CLI start context | Start `devin` in the repo | Notes arrive once per session, even though the Claude-format hook also fires | |
 | 1.7 | Devin Desktop hooks | Same in Devin Desktop | Hooks fire; note if not | |
 | 1.8 | No hook errors | After 1.1 to 1.7: `cat ~/.friday/.cache/hooks.log` | Empty, or only expected entries | |
-| 1.9 | Hooks ran at all | `tail ~/.friday/.cache/hook-runs.log` after a session in each tool | A `start` (or `prompt`) line for each tool, with the repo folder and a non-zero char count in a repo with notes. No line means the tool never ran the hook | |
+| 1.9 | Hooks ran at all | `tail ~/.friday/.cache/hook-runs.log` after a session in each harness | A `start` (or `prompt`) line for each harness, with the repo folder and a non-zero char count in a repo with notes. No line means the tool never ran the hook | |
 
 ## 2. Per-model instructions
 
@@ -38,7 +38,7 @@ Create `~/.friday/instructions/model/claude-opus.md` with `- Start every answer 
 | 2.2 | Claude Code reports its model | Start `claude` on Opus with the input-saving hook, then `cat /tmp/claude-start.json` | Has `model` (string or object with `id`); answers start with OPUS-OK | |
 | 2.3 | Switching model mid-session | `/model` to Sonnet in the same session | Note what happens: the start hook doesn't re-run, so the Opus text stays until `/clear` | |
 | 2.4 | Codex reports its model | Start `codex` with a GPT-5 model | Hook input has `model`; answers start with GPT5-CODEX-OK | |
-| 2.5 | Copilot and Devin | Check whether `COPILOT_MODEL` / `DEVIN_MODEL` are set inside their sessions (`env \| grep MODEL` from the agent) | If not set, per-model files can't reach these tools; record it in `docs/harnesses.md` | |
+| 2.5 | Copilot and Devin | Check whether `COPILOT_MODEL` / `DEVIN_MODEL` are set inside their sessions (`env \| grep MODEL` from the agent) | If not set, per-model files can't reach these harnesses; record it in `docs/harnesses.md` | |
 
 Delete the two test files afterwards.
 
@@ -49,7 +49,7 @@ Delete the two test files afterwards.
 | 3.1 | Upgrade migration | On a machine with an older `~/.friday`: `friday archive` once | `sessions/` gone from `~/.friday/.gitignore`; `sessions/.index.json` has `"version":2`; `git -C ~/.friday status` shows sessions as new files | |
 | 3.2 | Secret scan of the real archive (with `"scrub": true`) | Set `"scrub": true` in `~/.friday/friday.json`, run `friday archive`, then `grep -rEn 'AKIA[0-9A-Z]{16}\|gh[pousr]_[A-Za-z0-9]{36}\|sk-[A-Za-z0-9_-]{20}\|BEGIN [A-Z ]*PRIVATE KEY\|xox[abposr]-' ~/.friday/memory/sessions ~/.friday/memory/sessions/saved` (and `gitleaks detect --source ~/.friday` if installed) | No hits; only `[redacted:…]` markers | |
 | 3.3 | False positives | Open 3 or 4 archived sessions with code or config in them | No ordinary code wrongly redacted (e.g. `password: string`). Note any pattern that misfires | |
-| 3.4 | End of session archives it | Finish a short session in each tool, then `ls -t ~/.friday/memory/sessions/<tool>/*/ \| head -2` and `git -C ~/.friday log -1 --format=%s` | The session's file is updated within seconds; last commit "friday: capture <tool> session" | |
+| 3.4 | End of session archives it | Finish a short session in each harness, then `ls -t ~/.friday/memory/sessions/<harness>/*/ \| head -2` and `git -C ~/.friday log -1 --format=%s` | The session's file is updated within seconds; last commit "friday: capture <harness> session" | |
 | 3.5 | No duplicate copy | `ls ~/.friday/memory/sessions/saved/` after 3.4 | Nothing new there unless you asked to save a conversation | |
 | 3.6 | Devin CLI session id | After a Devin CLI session, compare the hook's `session_id` (from the input-saving hook) with the row id in `~/.local/share/devin/cli/sessions.db` | They match, and the archive has the session | |
 | 3.7 | Devin Desktop | In Devin Desktop, settle something and end the session | The agent offers or runs `save-conversation`; the file lands in `memory/sessions/saved/` | |
@@ -99,7 +99,7 @@ Run each in at least Claude Code and one other tool.
 
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
-| 7.1 | Instruction size | `friday doctor` | Token cost per tool close to the snapshot sizes in `test/snapshots/` plus your own memory | |
+| 7.1 | Instruction size | `friday doctor` | Token cost per harness close to the snapshot sizes in `test/snapshots/` plus your own memory | |
 | 7.2 | Uninstall | `friday uninstall --all`, then `friday files` | Nothing left; your own hooks and settings untouched | |
 
 ## 8. Activity log and programs
@@ -116,10 +116,10 @@ Run `friday init` once first, so an existing home gets `programs/`. GitHub is of
 | 8.6 | Jira Data Center | `"jira": {"url": "https://jira.<company>", "api": "server"}` with a PAT | Same as 8.5 | |
 | 8.7 | Token from keychain | `"tokenCommand": ["security", "find-generic-password", "-s", "jira", "-w"]` (macOS) with no env var | Poll works; the token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
 | 8.8 | Scheduler polls | With the job on, leave the machine for two hours | `friday activity status` shows recent polls; the job's PATH finds `gh` | |
-| 8.9 | Stale PRs | Ask any tool for an agent that flags your PRs idle 2+ days (skill friday-create-agent writes `programs/<name>.md` with `check: stale-prs`); have such a PR, `friday program run <name>`, `friday digest` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
+| 8.9 | Stale PRs | Ask any harness for an agent that flags your PRs idle 2+ days (skill friday-create-agent writes `programs/<name>.md` with `check: stale-prs`); have such a PR, `friday program run <name>`, `friday digest` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
 | 8.10 | Review requests | Be asked to review a PR, wait 4h, ask for an agent with `check: review-requests`, `friday program run <name>` | One line | |
 | 8.11 | Digest in sessions | Start Claude Code, Codex, Copilot CLI and Devin in turn, ask "did Friday mention anything?" | The first session that day mentions the items once; later ones don't repeat them | |
-| 8.12 | Ticket prep agent | Ask any tool for an agent that drafts a plan for each new ticket assigned to you (`check: new-tickets`, `then: prepare`), have a To Do ticket assigned, `friday program run <name>` | `inbox/prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday job status` | |
+| 8.12 | Ticket prep agent | Ask any harness for an agent that drafts a plan for each new ticket assigned to you (`check: new-tickets`, `then: prepare`), have a To Do ticket assigned, `friday program run <name>` | `inbox/prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday job status` | |
 | 8.13 | Takeover | Open a PR whose title has the ticket key, run that agent again | The ticket's line is ticked "(resolved …)"; no new call | |
 | 8.14 | Proceed | In a session: "proceed with <KEY>" | The agent reads the plan, checks the ticket and branch first, and doesn't push or open a PR until you say so | |
 | 8.15 | Own check | A program with `command: ["/path/to/script"]` printing one JSON line, then one printing `{"wakeAgent": false}` | One digest line; the second leaves the digest as it was | |
@@ -136,7 +136,7 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 | 9.4 | Expired cookie | Sign out of the app in the browser, run the tool | `... didn't accept the session cookie (sign in again in the browser, then refresh it ...)`; `friday tool list` shows the error | |
 | 9.5 | Windows | 9.1 on Windows, the secret from `secretCommand` (a PowerShell `Get-Secret` or `cmdkey`-based script) | Same as 9.1 | |
 | 9.6 | Agents see kept tools | After 9.1, open Codex, Copilot CLI and Devin and ask the same question | Each runs `friday tool run <name>` (or MCP `run_tool`) instead of calling the API itself | |
-| 9.7 | Note, don't build | Mid-task in each tool, have it query an internal system twice by hand | It runs `friday tool want <name> "<note>"` once and carries on; `friday tool queue` shows one line, counted again if another tool notes the same name | |
+| 9.7 | Note, don't build | Mid-task in each harness, have it query an internal system twice by hand | It runs `friday tool want <name> "<note>"` once and carries on; `friday tool queue` shows one line, counted again if another harness notes the same name | |
 | 9.8 | Background draft | `friday job run` with Claude Code or Codex as runner (`friday job use claude/haiku`) | `Tools: drafted <name>.`; `tools/<name>/TOOL.md` says `status: draft`; `friday digest` has the "ready to try" line; one call counted in `friday job status` | |
 | 9.9 | Draft quality | Read the drafted script | Read-only calls to the host in the note only, secret from `FRIDAY_SECRET`, exit 3 on 401/403/redirect, only the fields the note named | |
 | 9.10 | Approve | `friday tool run <name> <args>`, then `friday tool approve <name>` | The tool appears in `friday render claude` under "Tools for the user's systems"; drafts never do | |
@@ -152,12 +152,12 @@ The container that built these has no logged-in tools, no real sessions and no d
 |---|---|---|---|---|
 | 10.1 | Create an agent by asking | In Claude Code: "every weekday at 9, list my merge requests nobody reviewed" (with a GitLab tool from 9.1) | It uses skill friday-create-agent, writes `programs/<name>.md` off, runs `friday program run <name> --force`, shows the digest, and turns it on only when you agree | |
 | 10.2 | One-off background agent | "Tonight, draft a summary of this week's incidents" | A program with `every: once`; after the next `friday job run`, a plan in `inbox/prep/` and a digest line; it never runs again (`friday program list` shows `once`) | |
-| 10.3 | Same in the other tools | 10.1 in Codex, Copilot CLI and Devin | Each finds the skill and writes the same kind of file | |
-| 10.4 | Browser use everywhere | `friday server add browser`, then in each tool: "open example.com and tell me its heading" | `claude mcp list`, `codex mcp list`, `copilot mcp list`, `devin mcp list` show `browser`; each tool drives a browser through it. Needs Node's `npx` on the PATH GUI apps see | |
-| 10.5 | Server removal | `friday server remove browser` | Gone from all four tools; a server you added by hand to one tool is still there | |
+| 10.3 | Same in the other harnesses | 10.1 in Codex, Copilot CLI and Devin | Each finds the skill and writes the same kind of file | |
+| 10.4 | Browser use everywhere | `friday server add browser`, then in each harness: "open example.com and tell me its heading" | `claude mcp list`, `codex mcp list`, `copilot mcp list`, `devin mcp list` show `browser`; each harness drives a browser through it. Needs Node's `npx` on the PATH GUI apps see | |
+| 10.5 | Server removal | `friday server remove browser` | Gone from all four tools; a server you added by hand to one harness is still there | |
 | 10.6 | Computer use | Add the computer-use MCP server your company approves: `friday server add computer -- <command>` | It shows in all four tools; note which server and OS in docs/harnesses.md so it can become a preset (R34) | |
 | 10.7 | Curator waits | Fresh home with the job on; check `friday curator status` after the first `job run` | Last run is set but nothing was curated (the first look only starts the clock); the next pass is a week later and only after 2h with no session changing | |
-| 10.8 | Curator on real data | On a home with agent-made skills, `friday curator run` | Stale ones get a digest line; nothing older than 120 days unused is left outside `archived/`; `friday curator restore <name>` brings one back and `friday sync` puts the skill back in every tool | |
+| 10.8 | Curator on real data | On a home with agent-made skills, `friday curator run` | Stale ones get a digest line; nothing older than 120 days unused is left outside `archived/`; `friday curator restore <name>` brings one back and `friday sync` puts the skill back in every harness | |
 | 10.9 | Merge quality | Have two skills that do the same job, `friday curator run` with a real runner | One merged skill keeps every case and command from both; the other is in `archived/skills/`; a second run makes no model call | |
 | 10.10 | One run at a time | Start `friday job run` twice at once | The second says another run is going; `friday job status` counts calls from one run only | |
 
@@ -172,11 +172,11 @@ Built against throwaway homes and the CLIs' help text, never a logged-in session
 | 11.2 | Subagent in Copilot CLI | `friday sync`, then `/agent` in `copilot` | `friday-<name>` in the list, no warning about unknown fields | |
 | 11.3 | Subagent in Codex | `friday sync`, then ask Codex to spawn `friday-<name>` | It starts it with the instructions from the TOML; with `CODEX_HOME` set, the file is under it and still found | |
 | 11.4 | Subagent in Devin | `friday sync`, then ask Devin to use `friday-<name>` | Found under `~/.config/devin/agents/` (Windows `%APPDATA%\devin\agents\`) | |
-| 11.5 | Hook blocks in each tool | A `pre-tool` hook matching shell commands that exits 2 on `rm -rf` (skill `friday-create-hook` has the example), then ask each tool to run `rm -rf /tmp/x` | Blocked in all four, with the hook's message shown to the model. Record Devin's real tool names in docs/harnesses.md | |
+| 11.5 | Hook blocks in each harness | A `pre-tool` hook matching shell commands that exits 2 on `rm -rf` (skill `friday-create-hook` has the example), then ask each harness to run `rm -rf /tmp/x` | Blocked in all four, with the hook's message shown to the model. Record Devin's real tool names in docs/harnesses.md | |
 | 11.6 | Prompt hook adds context | A `prompt` hook that prints one line | Claude Code and Codex show it to the model; Copilot only with `additionalContext` JSON | |
 | 11.7 | Codex trust | After `friday sync` with a new hook | Codex asks once to trust it; nothing runs before you do | |
-| 11.8 | Ideas at start | `friday suggest skill release-notes "we wrote release notes by hand three times"`, then open a new session in any tool | The agent asks about it once, briefly; on yes it uses `friday-create-skill` and runs `friday ideas done 1`; a second session the same day doesn't ask again | |
-| 11.9 | Inline suggestion | Work through a multi-step task you'll repeat, in any tool | One line at the end of a reply offering to keep it; nothing built until you say yes | |
+| 11.8 | Ideas at start | `friday suggest skill release-notes "we wrote release notes by hand three times"`, then open a new session in any harness | The agent asks about it once, briefly; on yes it uses `friday-create-skill` and runs `friday ideas done 1`; a second session the same day doesn't ask again | |
+| 11.9 | Inline suggestion | Work through a multi-step task you'll repeat, in any harness | One line at the end of a reply offering to keep it; nothing built until you say yes | |
 | 11.10 | Distilled notes at start | After a `friday job run` with a real runner, open a new session in the same project | The start context does **not** list notes from one session; `friday facts --all` shows them as `1/3` (changed 2026-12-15, see 12.2) | |
 
 ## 12. Learned facts, counted repeats, lean harnesses
@@ -190,10 +190,10 @@ Built 2026-12-15 against hand-made transcripts and a throwaway home. These need 
 | 12.2b | A contradiction is fixed, not lost | In a repo with a `used` fact (say a test command), change the command and use the new one in a session; let the job run | `friday facts` shows the new command with `was:` the old one, still `used`; the next session in that repo starts with it marked as changed | |
 | 12.3 | Copilot and Devin calls | After a Copilot CLI session that ran a failing command twice and one in Devin CLI, `friday facts scan` | Their commands are counted too. If not, record the real JSON shape of a shell call and its result in docs/harnesses.md and fix `toolCalls` | |
 | 12.4 | A query becomes a tool idea | Run the same `curl` or `gh api` call in three sessions in one repo, then `friday facts scan` and `friday tool queue` | One proposed tool named after the API path; no counted fact for it | |
-| 12.5 | Lean core in Claude Code and Codex | Run `friday sync`, then in each tool ask about a past decision, state a preference, and finish some work | It still runs `recall` first, `teach` for your words and `remember` for findings, about as often as before. If it stops, move that tool out of `lean.harnesses` and note what it missed | |
+| 12.5 | Lean core in Claude Code and Codex | Run `friday sync`, then in each harness ask about a past decision, state a preference, and finish some work | It still runs `recall` first, `teach` for your words and `remember` for findings, about as often as before. If it stops, move that harness out of `lean.harnesses` and note what it missed | |
 | 12.6 | Lean in Devin or Copilot | Add `"lean": {"harnesses": ["claude","codex","copilot"]}`, `friday sync` | Copilot's file loses the "More on…" sections; try the same three asks as 12.5 | |
 
-## 13. Each tool for real, and adding a new one
+## 13. Each harness for real, and adding a new one
 
 Checked here on 2026-12-15 (cloud container, throwaway home, no sign-in): Copilot CLI 1.0.126 lists Friday's instructions and skills after install; `gh copilot` is that same CLI. Not run here: any session with a model, VS Code, Devin (its installer is a downloaded script) or a fourth tool (the install of Gemini CLI to try `friday-add-harness` on was not allowed here). These need your machine and your sign-ins; free model tiers in VS Code Copilot and Devin are enough for one prompt each.
 
@@ -203,7 +203,7 @@ Checked here on 2026-12-15 (cloud container, throwaway home, no sign-in): Copilo
 | 13.2 | Copilot CLI / `gh copilot` | `copilot instruction list` and `copilot skill list`, then `copilot -p "what do you know about me?"` (or `gh copilot -- -p …`) | Lists as above; the answer uses Friday's memory; a session-start hook adds project notes in a repo with facts | |
 | 13.3 | Devin CLI | `friday install devin`, `devin rules list`, `devin skills list`, then `devin -p "what do you know about me?"` on a free model | AGENTS.md always-on, `friday-*` skills listed, answer from Friday's memory | |
 | 13.4 | Add a tool by asking | Install a tool Friday doesn't ship (Gemini CLI, opencode or Cursor CLI). In it, ask "add yourself to Friday" | The agent uses `friday-add-harness`: runs `friday adapter new <id> --like …`, reads the tool's help, edits paths, `friday adapter check <id>` shows no problems, shows `install --dry-run`, installs on your yes, and proves it loaded. Note every path it got wrong | |
-| 13.5 | Same, from another tool | In Claude Code, ask "add Gemini CLI to Friday" | Same result without running inside the new tool; it says which parts it couldn't verify | |
+| 13.5 | Same, from another harness | In Claude Code, ask "add Gemini CLI to Friday" | Same result without running inside the new tool; it says which parts it couldn't verify | |
 
 ## 14. Memory by scope, the new layout, `friday status`
 
@@ -213,10 +213,10 @@ Built 2026-12-16 against a throwaway home and hand-made sessions. These need you
 |---|---|---|---|---|
 | 14.1 | Your home moves without loss | `cp -a ~/.friday /tmp/friday-before`, then any `friday` command, then `diff -r /tmp/friday-before ~/.friday` and `ls ~/.friday` | Top level: the four files, `friday.json`, `.env`, `memory/`, `inbox/` and the folders you used. Journal, activity, sessions, topics, facts (now `memory/projects/`) and imports are all under `memory/`; nothing lost (any clash kept as `*.old.md`); IDENTITY's name and vibe are in SOUL.md | |
 | 14.2 | Codex trusts the new hook | `friday sync`, start `codex`, open `/hooks` | A new `UserPromptSubmit` entry for Friday; trust it | |
-| 14.3 | Topic by prompt, Claude Code and Codex | `friday topic new kafka --description "Kafka at work" --when "kafka, consumer lag"`, `friday teach --topic kafka "use the shared consumer config"`, then in each tool ask "why is consumer lag growing?" | The answer follows the Kafka preference; a second Kafka prompt in the same session adds nothing new (`~/.friday/.cache/hooks.log` stays empty) | |
+| 14.3 | Topic by prompt, Claude Code and Codex | `friday topic new kafka --description "Kafka at work" --when "kafka, consumer lag"`, `friday teach --topic kafka "use the shared consumer config"`, then in each harness ask "why is consumer lag growing?" | The answer follows the Kafka preference; a second Kafka prompt in the same session adds nothing new (`~/.friday/.cache/hooks.log` stays empty) | |
 | 14.4 | Topic by prompt, Devin | Same as 14.3 in `devin`; save the hook input with a throwaway `UserPromptSubmit` hook (see Setup) | The topic arrives. Record the prompt's field name in docs/harnesses.md (`prompt`, `userPrompt` or another) | |
 | 14.5 | Topic in Copilot | Same as 14.3 as the first prompt of a `copilot` session | The topic arrives with the first prompt only | |
-| 14.6 | Project preference | In a repo, `friday teach --project "squash-merge PRs here"`, start a new session in any tool, ask how it will merge | It says squash, and names the repo's own rule instead if the repo has one | |
+| 14.6 | Project preference | In a repo, `friday teach --project "squash-merge PRs here"`, start a new session in any harness, ask how it will merge | It says squash, and names the repo's own rule instead if the repo has one | |
 | 14.7 | Summary and scoped learning | Let the job run for a day, then open `~/.friday/memory/projects/<owner-repo>.md` and `friday status` | A dated Summary that matches where your work stood; a preference you said for one repo or topic is saved there with a journal line; one for everywhere waits in `friday review` | |
 | 14.8 | `friday status` | Run it while `friday job run` is running in another terminal | "running now", your programs, what waits on you, your own skills and tools (not Friday's), recent projects with summaries | |
 
@@ -228,8 +228,11 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 |---|---|---|---|---|
 | 15.1 | An existing home moves over | `friday update`, then any command | One notice that background learning stays as it was; memory, rules and settings unchanged (`friday history`, `friday config`) | |
 | 15.2 | Guided setup on macOS | `friday install` | It starts from how things are; the scheduler step ends without a warning; `friday job` shows runs after 15 minutes | |
-| 15.3 | A missing command | `friday job use`, pick a tool whose command you don't have, install it in another terminal | Setup goes on by itself within seconds | |
+| 15.3 | A missing command | `friday job use`, pick a harness whose command you don't have, install it in another terminal | Setup goes on by itself within seconds | |
 | 15.4 | Not signed in | Same with a tool you're signed out of | Claude Code and Codex say how to sign in; Copilot and Devin only remind you | |
 | 15.5 | Try a branch and go back | `friday update --branch`, pick one, `friday version`, `friday update --default` | Each names the branch and the way back | |
 | 15.6 | Learned facts | After a day of chats, `friday edit user` | Lines under "Learned from your chats" that you did say; delete one and it stays gone | |
 | 15.7 | Windows | `.\install.ps1` in PowerShell, then the same as 15.2 to 15.5 in Windows Terminal | Arrow keys work, the task shows in Task Scheduler | |
+| 15.8 | The model test | `friday job use`, pick each harness you're signed in to, test it; then a made-up model name | The real one says hello; the made-up one says the harness doesn't take it, and you can pick again | |
+| 15.9 | A harness you don't have | `friday install`, pick one that isn't there, "Wait for it"; later install it and run `friday sync` | No folder for it before; it is added after | |
+| 15.10 | One that isn't listed | `friday adapter prompt "Gemini CLI"`, paste it into Gemini CLI | It follows the guide, writes the adapter and asks before installing | |
