@@ -3733,11 +3733,20 @@ test('launcher: runs Friday with any Node, is never written over a foreign file,
 
   // Update: pull, install, build, in that order, in the clone; a folder without .git is refused.
   const calls: string[] = [];
+  // No upstream: the branch of the same name on origin.
   const u = updateSelf(ctx, root, (cmd, args, cwd) => {
     calls.push(`${cmd} ${args.join(' ')} @ ${cwd === root}`);
+    if (args.includes('@{u}')) return { ok: false, output: 'fatal: no upstream configured' };
     return { ok: true, output: args[0] === 'rev-parse' ? 'feat/x\n' : '' };
   });
-  assert.deepEqual(calls, ['git rev-parse --abbrev-ref HEAD @ true', 'git pull --ff-only origin feat/x @ true', 'npm ci --no-audit --no-fund @ true', 'npm run build @ true']);
+  assert.deepEqual(calls.filter((c) => !c.includes('@{u}')), ['git rev-parse --abbrev-ref HEAD @ true', 'git pull --ff-only origin feat/x @ true', 'npm ci --no-audit --no-fund @ true', 'npm run build @ true']);
+  // A local `main` that tracks origin/feat/y pulls feat/y, not main (seen on a work Mac).
+  calls.length = 0;
+  updateSelf(ctx, root, (cmd, args) => {
+    calls.push(`${cmd} ${args.join(' ')}`);
+    return { ok: true, output: args.includes('@{u}') ? 'origin/feat/y\n' : args[0] === 'rev-parse' ? 'main\n' : '' };
+  });
+  assert.ok(calls.includes('git pull --ff-only origin feat/y'), calls.join('\n'));
   assert.equal(u.before, 'aaaaaaa');
   assert.throws(() => updateSelf(ctx, home), /isn't a git clone/);
 });
