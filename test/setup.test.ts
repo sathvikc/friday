@@ -74,6 +74,8 @@ test('look: color and wrapping only for a person at a terminal', () => {
   assert.ok(lines.at(-1)!.includes('\x1b[36mfriday job\x1b[39m'), 'a command is cyan, not in backticks');
   const command = `      ${'a-long-command '.repeat(10)}`;
   assert.equal(paint(tty, command), command, 'a command to copy is never broken');
+  const near = paint({ ...tty, look: { color: false, width: 40 } }, "  Go back to the main version any time: `friday update --default`").split("\n");
+  assert.equal(near[1]?.trim(), "`friday update --default`", "a command in a sentence stays on one line");
   assert.equal(paint({ ...ctx, look: { color: false, ascii: true } }, '✓ done …'), '+ done ...', 'old Windows consoles');
   assert.deepEqual(table(ctx, ['A', 'Long name'], [['xyz', '1']]), ['  A     Long name', '  xyz   1']);
 });

@@ -34,7 +34,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (stale) bad(stale);
   const command = pathCommand(ctx);
   if (cfg.harnesses.length && !isOurLauncher(ctx)) bad(`No \`friday\` command at ${pretty(launcherPath(ctx), ctx)}: \`friday sync\` puts it there.`);
-  else if (command && cfg.harnesses.length) lines.push(`  · To run \`friday\` from any terminal, add its folder to your PATH: ${command}`);
+  else if (command && cfg.harnesses.length) lines.push(`  · To run \`friday\` from any terminal, add its folder to your PATH:`, `      ${command}`);
   else if (cfg.harnesses.length) good('The `friday` command works from any terminal.');
 
   section('Settings');

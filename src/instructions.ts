@@ -9,11 +9,16 @@ import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { wrapBlock } from './block.js';
+import { isOurLauncher, launcherPath, pathFiles } from './self.js';
 
-/** The command agents should run. `friday` if it's on PATH, otherwise this exact install. */
+/**
+ * The command agents should run: `friday` where a new terminal finds it, else the launcher, else this exact
+ * install. A PATH line setup just added counts, or the files would differ between this terminal and the next.
+ */
 export function resolveCommand(ctx: Ctx, cfg: Config): string {
   if (cfg.command) return cfg.command;
-  if (findBin('friday', ctx)) return 'friday';
+  if (findBin('friday', ctx) || (isOurLauncher(ctx) && pathFiles(ctx).length)) return 'friday';
+  if (ctx.platform !== 'win32' && isOurLauncher(ctx)) return /\s/.test(launcherPath(ctx)) ? `"${launcherPath(ctx)}"` : launcherPath(ctx);
   const self = fileURLToPath(new URL('./cli.js', import.meta.url));
   return `node "${self}"`;
 }

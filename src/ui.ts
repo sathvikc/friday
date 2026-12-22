@@ -42,17 +42,20 @@ export const visible = (s: string) => s.replace(ANSI, '').length;
 const ASCII: Record<string, string> = { '✓': '+', '✗': 'x', '·': '-', '…': '...', '→': '->', '❯': '>', '◉': '[x]', '◯': '[ ]', '●': '(o)', '○': '( )', '—': '-', '−': '-' };
 const MARKS: Record<string, Style> = { '✓': 'green', '!': 'yellow', '✗': 'red' };
 
+/** Stands in for a space the wrapping mustn't break at. Not whitespace to a regex, unlike a no-break space. */
+const GLUE = '\u0001';
+
 /** Where a wrapped line continues: under its value column when it has one, else under its text. */
 function hang(line: string): number {
   const plain = line.replace(ANSI, '');
   const column = /^(\s*\S+(?: \S+)*? {2,})\S/.exec(plain)?.[1]?.length ?? 0;
   if (column && column <= 44) return column;
-  return /^\s*(?:(?:[-✓!✗]|\d+[.)]) +)?/.exec(plain)![0].length;
+  return /^\s*(?:(?:[-·✓!✗]|\d+[.)]) +)?/.exec(plain)![0].length;
 }
 
 function wrap(line: string, width: number): string {
-  // Six spaces in means something to copy, like a command: breaking it would break the paste.
-  if (visible(line) <= width || line.startsWith('      ')) return line;
+  // Exactly six spaces in means something to copy, like a command: breaking it would break the paste.
+  if (visible(line) <= width || /^ {6}\S/.test(line)) return line;
   const indent = Math.min(hang(line), Math.floor(width / 2));
   const lead = /^\s*/.exec(line)![0];
   const out: string[] = [];
@@ -74,13 +77,14 @@ export function paint(ctx: Ctx, text: string): string {
   return text
     .split('\n')
     .map((raw) => {
-      let line = raw;
+      // A command never breaks over two lines, unless it is too long to help it.
+      let line = ctx.look.width ? raw.replace(/`[^`]{1,50}`/g, (code) => code.replaceAll(' ', GLUE)) : raw;
       if (ctx.look.color) {
         line = line.replace(/`([^`]+)`/g, (_m, code: string) => style(ctx, 'cyan', code));
         line = line.replace(/^(\s*)([✓!✗])(?= )/, (_m, lead: string, mark: string) => lead + style(ctx, MARKS[mark]!, mark));
       }
       if (ctx.look.ascii) line = line.replace(/[✓✗·…→❯◉◯●○—−]/g, (c) => ASCII[c]!);
-      return ctx.look.width ? wrap(line, ctx.look.width) : line;
+      return ctx.look.width ? wrap(line, ctx.look.width).replaceAll(GLUE, ' ') : line;
     })
     .join('\n');
 }
