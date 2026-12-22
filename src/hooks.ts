@@ -465,6 +465,8 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
   const hctx: Ctx = { ...ctx, cwd, env: { ...ctx.env, FRIDAY_SOURCE: actual } };
   const adapter = loadAdapters(ctx).find((a) => a.id === actual);
   if (!adapter) return '';
+  // What the tool sent and which tool-set variables exist, by name only, so a trace shows which harness ran the hook.
+  const shape = `keys=${Object.keys(input).sort().join(',') || '-'} env=${Object.keys(ctx.env).filter((k) => /^(VSCODE|COPILOT|DEVIN|CLAUDE|CODEX|TERM_PROGRAM)/.test(k)).sort().join(',') || '-'}`;
 
   if (event === 'start' || event === 'prompt') {
     // A topic reaches a session once; after /clear or a compaction the earlier context is gone, so it can come again.
@@ -481,14 +483,14 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     // Copilot's start event is its prompt event, so it brings in topics too.
     parts.push(promptContext(hctx, promptOf(input), firstTime));
     const context = parts.filter(Boolean).join('\n\n');
-    traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars`);
+    traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
     if (!context) return '';
     const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: adapter.hooks?.events[event] ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
     if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
     return JSON.stringify(out);
   }
-  traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd}`);
+  traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${shape}`);
   if (!sessionId) return '';
   const done = capture(hctx, cfg, adapter, actual, sessionId, event);
   if ((done === 'pointer' || done === 'full') && cfg.git) gitCommit(hctx, `friday: capture ${actual} session`);
@@ -499,8 +501,9 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
 const TRACE_LINES = 200;
 
 /**
- * One line per hook run in ~/.friday/.cache/hook-runs.log (tool, event, folder, context size), so a user can see
- * whether a tool runs Friday's hooks at all. Never the context itself; never in the way of the session.
+ * One line per hook run in ~/.friday/.cache/hook-runs.log (tool, event, folder, context size, and the names of the
+ * input's fields and of tool-set variables), so a user can see whether and how a tool runs Friday's hooks. Never the
+ * context or any value; never in the way of the session.
  */
 export function traceHook(ctx: Ctx, line: string): void {
   try {

@@ -3622,7 +3622,7 @@ test('hooks: Copilot entries carry a cross-platform command, and every run is tr
   const out = runHook({ ...ctx, cwd: repo }, loadConfig(ctx), 'start', 'copilot', { session_id: 's1', cwd: repo });
   assert.match(out, /Squash-merge/);
   const trace = read('.friday/.cache/hook-runs.log')!;
-  assert.match(trace, /copilot start session .*w[\\/]api \d+ chars/);
+  assert.match(trace, /copilot start session .*w[\\/]api \d+ chars keys=cwd,session_id env=-/);
   assert.ok(!trace.includes('Squash'), 'the trace never holds the context');
 });
 
