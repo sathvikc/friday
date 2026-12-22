@@ -96,7 +96,7 @@ ${argv.map((a) => `    <string>${xml(a)}</string>`).join('\n')}
   }
   if (ctx.platform === 'linux') {
     const [service, timer] = scheduleFiles(ctx);
-    writeText(ctx, service!, `[Unit]\nDescription=Friday: distill finished AI sessions into memory\n\n[Service]\nType=oneshot\nNice=10\nExecStart=${argv.map(sh).join(' ')}\n`);
+    writeText(ctx, service!, `[Unit]\nDescription=Friday: distill finished AI sessions into memory\n\n[Service]\nType=oneshot\nNice=10\nStandardOutput=append:${logFile(ctx)}\nStandardError=append:${logFile(ctx)}\nExecStart=${argv.map(sh).join(' ')}\n`);
     writeText(ctx, timer!, `[Unit]\nDescription=Run Friday's background job every ${every} minutes\n\n[Timer]\nOnBootSec=1min\n${repeats(every)}\n\n[Install]\nWantedBy=timers.target\n`);
     if (ctx.dryRun) return { status: 'written', files: [service!, timer!] };
     if (findBin('systemctl', ctx)) {

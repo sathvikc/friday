@@ -579,11 +579,11 @@ test('job schedule: a Linux timer that catches up, a Windows task that runs on b
     put(path.join(bin, name), `#!/bin/sh\necho "$@" >> ${home}/asked\n${body}\n`);
     fs.chmodSync(path.join(bin, name), 0o755);
   };
+  await cli(ctx, 'install', 'claude', '--no-mcp');
   if (process.platform !== 'win32') {
     const linux = { ...ctx, env: { PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` } };
     fake('systemctl', `case "$*" in *is-active*) cat ${home}/state; [ "$(cat ${home}/state)" = active ];; esac`);
     put(path.join(home, 'state'), 'active\n');
-    await cli(linux, 'install', 'claude', '--no-mcp');
     await cli(linux, 'job', 'use', 'claude');
     await cli(linux, 'job', 'on');
     const timer = read('.config/systemd/user/friday-job.timer')!;
