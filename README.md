@@ -165,7 +165,8 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday init [--name N]` | Create `~/.friday`. Safe to re-run: only missing files are created. |
 | `friday install [tool…] [--all\|--yes]` | Add Friday to tools. Asks which ones (found tools pre-selected); `--yes` takes every found tool. |
 | `friday uninstall [tool…] [--all]` | Remove cleanly. |
-| `friday sync` | Re-render after editing files in `~/.friday` by hand. |
+| `friday sync [--diff]` | Re-render after editing files in `~/.friday` by hand. Lists what changed in each tool by kind (instructions, skills, hooks, subagents, MCP) with line counts; `--diff` adds the changed lines. |
+| `friday diff` | What a sync would change in each tool, line by line. Writes nothing. |
 | `friday status` | What runs in the background, what waits on you, what you built, where your recent projects stand. |
 | `friday doctor` | Memory size against caps, per-tool state (current / stale / missing), token cost. |
 | `friday adapters [--json]` | Supported tools, paths, capabilities. |

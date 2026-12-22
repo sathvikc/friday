@@ -3659,3 +3659,37 @@ test('hooks read their input from a pipe, and give up on a stdin that never clos
   assert.ok(Date.now() - t < 1000);
 });
 
+
+test('sync lists what changed per kind, --diff shows the lines, and friday diff previews without writing', async () => {
+  const { ctx, home, read } = sandbox();
+  fs.mkdirSync(path.join(home, '.copilot'), { recursive: true });
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'copilot', '--no-mcp', '--no-import');
+  const run2 = async (...argv: string[]) => {
+    const got: string[] = [];
+    await run(argv, { ...ctx, out: (l) => got.push(l) });
+    return got.filter((l) => !l.startsWith('  mcp ') && !l.startsWith('Backup '));
+  };
+  assert.deepEqual(await run2('sync'), ['GitHub Copilot', '  no changes']);
+
+  fs.appendFileSync(path.join(home, '.friday/RULES.md'), '- Prefer named exports.\n');
+  put(path.join(home, '.friday/skills/deploy/SKILL.md'), '---\nname: deploy\ndescription: Deploy it\n---\n1. build\n2. ship\n');
+  const target = read('.copilot/instructions/friday.instructions.md');
+  const preview = await run2('diff');
+  assert.equal(read('.copilot/instructions/friday.instructions.md'), target, 'diff writes nothing');
+  assert.ok(!fs.existsSync(path.join(home, '.agents/skills/deploy')), 'diff installs no skill');
+  assert.ok(preview.includes('  instructions ~/.copilot/instructions/friday.instructions.md (+1 −0)'), preview.join('\n'));
+  assert.ok(preview.includes('  skills       ~/.agents/skills: deploy added'), preview.join('\n'));
+  assert.ok(preview.includes('  + - Prefer named exports.'), preview.join('\n'));
+  assert.equal(preview.at(-1), 'Nothing was written. `friday sync` applies it.');
+
+  const applied = await run2('sync');
+  assert.ok(applied.includes('  instructions ~/.copilot/instructions/friday.instructions.md (+1 −0)'), applied.join('\n'));
+  assert.ok(!applied.some((l) => l.startsWith('  + ')), 'no line diff without --diff');
+  assert.ok(fs.existsSync(path.join(home, '.agents/skills/deploy/SKILL.md')));
+
+  fs.rmSync(path.join(home, '.friday/skills/deploy'), { recursive: true });
+  const removed = await run2('sync', '--diff');
+  assert.ok(removed.includes('  skills       ~/.agents/skills: deploy removed'), removed.join('\n'));
+  assert.deepEqual(await run2('diff'), ['GitHub Copilot', '  nothing would change', 'Every tool is current.']);
+});

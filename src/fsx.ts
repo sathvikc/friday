@@ -25,7 +25,11 @@ export function exists(p: string): boolean {
 export function writeText(ctx: Ctx, p: string, content: string): boolean {
   const prev = readText(p);
   if (prev === content) return false;
-  if (ctx.dryRun) {
+  if (ctx.changes) {
+    // A dry run writes nothing, so a file shared by two tools (~/.agents/skills) would be "changed" twice.
+    if (!ctx.changes.some((c) => c.path === p && c.after === content)) ctx.changes.push({ path: p, before: prev, after: content });
+    if (ctx.dryRun) return true;
+  } else if (ctx.dryRun) {
     ctx.out(`  [dry-run] ${prev === null ? 'create' : 'update'} ${pretty(p, ctx)}`);
     return true;
   }
@@ -47,7 +51,13 @@ export function appendText(ctx: Ctx, p: string, content: string): void {
 
 export function removePath(ctx: Ctx, p: string): boolean {
   if (!fs.existsSync(p)) return false;
-  if (ctx.dryRun) {
+  if (ctx.changes) {
+    if (!ctx.changes.some((c) => c.path === p && c.after === null)) {
+      const dir = fs.statSync(p).isDirectory();
+      ctx.changes.push({ path: p, before: dir ? null : readText(p), after: null, ...(dir ? { dir } : {}) });
+    }
+    if (ctx.dryRun) return true;
+  } else if (ctx.dryRun) {
     ctx.out(`  [dry-run] remove ${pretty(p, ctx)}`);
     return true;
   }

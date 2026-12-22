@@ -19,6 +19,16 @@ export interface Ctx {
   cwd: string;
   /** Ancestor process command lines, nearest first (used to detect which tool called Friday). */
   ancestors: () => string[];
+  /** When set, every file Friday writes or removes is recorded here (before and after), for `sync` and `diff`. */
+  changes?: FileChange[];
+}
+
+/** One file Friday changed: null `before` is a new file, null `after` a removed one; `dir` marks a removed folder. */
+export interface FileChange {
+  path: string;
+  before: string | null;
+  after: string | null;
+  dir?: boolean;
 }
 
 export function createCtx(over: Partial<Ctx> = {}): Ctx {

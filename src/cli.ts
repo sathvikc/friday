@@ -7,6 +7,7 @@ import { type Config, loadConfig, saveConfig } from './config.js';
 import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { checkAdapter, newAdapter } from './adapters/check.js';
+import { describeChanges } from './changes.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
@@ -49,7 +50,8 @@ Setup
                                        --import / --no-import answers the import question;
                                        --backfill <days|all> how far back the job reads sessions)
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
-  friday sync                          Re-render every installed tool after editing ~/.friday
+  friday sync [--diff]                 Re-render every installed tool after editing ~/.friday; lists what changed
+  friday diff                          What a sync would change in each tool, line by line; writes nothing
   friday status                        What runs in the background, what waits on you, what you built, where work stands
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
@@ -106,7 +108,7 @@ Flags
 
 Tools: devin, copilot (VS Code, Copilot CLI, Copilot app), codex, claude`;
 
-const BOOL_FLAGS = new Set(['dry-run', 'project', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
+const BOOL_FLAGS = new Set(['diff', 'dry-run', 'project', 'all', 'yes', 'json', 'force', 'help', 'version', 'eject', 'deep', 'no-mcp', 'session', 'import', 'no-import']);
 
 interface Args {
   cmd: string;
@@ -912,22 +914,41 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       return 0;
     }
 
+    case 'diff':
     case 'sync': {
       const cfg = loadConfig(ctx);
       if (!cfg.harnesses.length) {
         out('Nothing installed yet. Run `friday install`.');
         return 0;
       }
+      // `friday diff` is `friday sync --dry-run --diff`: what a sync would change, line by line, writing nothing.
+      const preview = args.cmd === 'diff';
+      const sctx: Ctx = { ...ctx, dryRun: ctx.dryRun || preview, changes: [] };
+      const showDiff = preview || !!args.flags.diff;
       const installed = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
-      const { result, backup } = withBackup(ctx, cfg, 'sync', installed, () =>
+      const { result, backup } = withBackup(sctx, cfg, 'sync', installed, () =>
         // MCP first: the instructions mention the MCP tools only once they're registered.
-        installed.map((a) => ({ mcp: registerMcp(ctx, cfg, a), reports: syncAll(ctx, { ...cfg, harnesses: [a.id] }) })),
+        installed.map((a) => {
+          const from = sctx.changes!.length;
+          const mcp = registerMcp(sctx, cfg, a);
+          const reports = syncAll(sctx, { ...cfg, harnesses: [a.id] });
+          return { mcp, reports, changes: sctx.changes!.slice(from) };
+        }),
       );
+      let any = false;
       for (const [i, r] of result.entries()) {
-        out(installed[i]!.name);
-        for (const rep of r.reports) for (const l of describeReport(ctx, rep)) out(l);
-        for (const l of describeMcp(r.mcp)) out(l);
+        const a = installed[i]!;
+        // MCP lines in the same columns as the rest.
+        const mcp = describeMcp(r.mcp).map((l) => l.replace(/^ {2}mcp {8}/, `  ${'mcp'.padEnd(13)}`).replace(/^ {2}\[dry-run\] /, `  ${'mcp'.padEnd(13)}would run: `));
+        const files = describeChanges(sctx, a, r.changes, { diff: showDiff });
+        any ||= files.length > 0 || mcp.some((l) => /registered|removed|would run/.test(l));
+        out(a.name);
+        for (const l of files.length ? files : [preview ? '  nothing would change' : '  no changes']) out(l);
+        for (const l of mcp) out(l);
+        // Warnings from the render (a skill or subagent left alone, a hook file that isn't JSON) still show.
+        for (const rep of r.reports) for (const l of describeReport(sctx, rep).filter((x) => x.includes('!'))) out(l);
       }
+      if (preview) out(any ? 'Nothing was written. `friday sync` applies it.' : 'Every tool is current.');
       if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this sync).`);
       if (cfg.git) gitCommit(ctx, 'friday: sync');
       return 0;

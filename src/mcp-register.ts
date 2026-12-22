@@ -63,8 +63,9 @@ function registerOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string, 
   const k = recordKey(adapter, name);
   const recorded = cfg.mcp?.[k];
   if (recorded && recorded.join('\0') === command.join('\0')) return { id: adapter.id, name, status: 'current' };
-  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(add) };
+  // A missing CLI is reported the same way in a dry run, so a preview matches what the sync would do.
   if (!findBin(add[0]!, ctx)) return { id: adapter.id, name, status: 'no-cli', manual: display(add) };
+  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(add) };
   exec(ctx, expand(adapter.mcp!.remove, command, name)); // replace any stale entry; fails harmlessly when none
   const r = exec(ctx, add);
   if (!r.ok) return { id: adapter.id, name, status: 'failed', manual: display(add), detail: r.output.split('\n').slice(-3).join(' ') };
