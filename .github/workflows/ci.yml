@@ -2,6 +2,8 @@ name: ci
 on:
   push:
   pull_request:
+  # To test a commit again when GitHub had no Mac for it: a job is dropped after 15 minutes without a machine.
+  workflow_dispatch:
 # A newer push makes the older run pointless, and Mac runners are few.
 concurrency:
   group: ci-${{ github.ref }}
@@ -13,10 +15,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         node: [22, 24]
-        # Two macOS versions, which also wait in two queues: one was empty of machines for an hour on 2026-12-22.
+        # One Mac tests both, since Mac machines are few: Node 24 is a step at the end.
         include:
           - { os: macos-latest, node: 22 }
-          - { os: macos-15, node: 24 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -47,3 +48,9 @@ jobs:
           .\install.ps1 claude --yes --anyway
           node "$env:FRIDAY_DIR\dist\src\cli.js" doctor
           node scripts/check-schedule.mjs "$env:FRIDAY_DIR\dist\src\cli.js"
+      - if: runner.os == 'macOS'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: runner.os == 'macOS'
+        run: npm test
