@@ -9,6 +9,7 @@ import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { wrapBlock } from './block.js';
+import { splitLearned } from './learned.js';
 import { fridayOnPath, isOurLauncher, launcherPath, pathFiles } from './self.js';
 
 /**
@@ -72,10 +73,13 @@ function importLines(ctx: Ctx, adapter: AdapterSpec): string {
   if (!syntax) return '';
   const order: CuratedKey[] = ['soul', 'user', 'rules', 'memory'];
   const home = homeLabel(ctx);
-  return order
-    .filter((k) => exists(curatedPath(ctx, k)))
-    .map((k) => syntax.replace('{path}', `${home}/${CURATED[k]}`))
-    .join('\n');
+  const files = order.filter((k) => exists(curatedPath(ctx, k)));
+  // Inlined memory says this where the learned part starts; an imported file is read as it is.
+  const learned = files.some((k) => splitLearned(readText(curatedPath(ctx, k)) ?? '').learned.length);
+  return [
+    ...files.map((k) => syntax.replace('{path}', `${home}/${CURATED[k]}`)),
+    ...(learned ? ['', 'In these files, lines under "Learned from your chats" were picked up from earlier sessions. Where one disagrees with a line above it, the line above wins.'] : []),
+  ].join('\n');
 }
 
 /** Where this tool's instructions go (honours preferExisting, e.g. Codex's AGENTS.override.md). */

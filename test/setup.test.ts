@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { getAdapter } from '../src/adapters/registry.js';
+import { renderInstructions } from '../src/instructions.js';
 import { parseArgs } from '../src/args.js';
 import { HANDLERS, run } from '../src/cli.js';
 import { loadConfig, tryConfig } from '../src/config.js';
@@ -375,6 +377,7 @@ test('learned: chats build USER, MEMORY and SOUL below what the user wrote, whic
   learnProfile(ctx, cfg, [{ file: 'user', text: 'Has two staff' }, { file: 'soul', text: 'Likes short answers' }, { file: 'memory', text: 'The shop opens at 7' }]);
   const user = read('.friday/USER.md')!;
   assert.ok(user.indexOf('I run a small bakery') < user.indexOf('## Learned from your chats') && user.indexOf('## Learned from your chats') < user.indexOf('- Has two staff'));
+  assert.match(renderInstructions(ctx, cfg, getAdapter(ctx, 'claude')), /the line above wins/, 'a tool that imports the files is told which part wins');
   // Taught later: still above the learned part.
   await cli(ctx, 'teach', '--as', 'user', 'I live in Ghent');
   const later = read('.friday/USER.md')!;
