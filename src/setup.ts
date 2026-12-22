@@ -163,7 +163,7 @@ const quiet = (ctx: Ctx): Ctx => ({ ...ctx, dryRun: true, out: () => {} });
 const learning = (c: Choices): string => {
   if (!c.learn.on || !c.learn.runners.length) return 'Off';
   const who = c.learn.runners.map((r) => describeRunner(r, c.tools.find((a) => a.id === r.tool)?.name)).join(c.learn.order === 'take-turns' ? ' and ' : ', then ');
-  const back = !c.oldChats || c.learn.backfill === 0 ? 'new chats only' : c.learn.backfill === 'all' ? 'all older chats too' : `the last ${plural(c.learn.backfill, 'day')} too`;
+  const back = !c.oldChats || c.learn.backfill === 0 ? 'new chats only' : c.learn.backfill === 'all' ? 'all older chats too' : `chats from the last ${plural(c.learn.backfill, 'day')} too`;
   return `On, with ${who}${c.learn.order === 'take-turns' && c.learn.runners.length > 1 ? ', taking turns' : ''}; ${back}`;
 };
 

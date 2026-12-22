@@ -20,7 +20,7 @@ import { importFrom } from '../import.js';
 import { installWarnings, syncAll } from '../install.js';
 import { mcpChanges, mcpWarnings, registerMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
-import { noteUpdate } from '../notice.js';
+import { newer, noteUpdate } from '../notice.js';
 import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
@@ -329,9 +329,9 @@ const update: Handler = async (c) => {
     saveConfig(ctx, cfg);
   }
   noteUpdate(ctx, c.flag('check') || ctx.dryRun ? r : undefined);
-  const wayBack = 'Go back to the released version any time: `friday update --default`';
+  const wayBack = 'Go back to the main version any time: `friday update --default`';
   if (c.flag('check') || ctx.dryRun) {
-    c.say(r.newer ? `\n${r.release ? `Version ${where} is out; you have ${build.version}.` : r.commits ? `${plural(r.commits, 'new change')} on ${where}.` : `This would switch to ${where}.`} \`friday update\` gets it.` : `\nYou have the newest ${r.release ? 'version' : `of ${where}`}: ${build.version}.`);
+    c.say(r.newer ? `\n${newer(build.version, r) ? `Update available: ${newer(build.version, r)}.` : `This would switch to ${where}.`} \`friday update${branch ? ` --branch ${where}` : back ? ' --default' : ''}\` gets it.` : `\nYou have the newest ${r.release ? 'version' : `of ${where}`}: ${build.version}.`);
     if (following && !branch) c.say(wayBack);
     return 0;
   }
@@ -356,7 +356,7 @@ const version: Handler = (c) => {
   c.say(`friday ${b.version}${buildOrigin(b) ? ` (${buildOrigin(b)})` : ''}`);
   const stale = staleBuild(c.ctx);
   if (stale) c.say(`! ${stale}`);
-  if (cfg?.update.channel === 'branch') c.say(`Follows ${cfg.update.branch ?? 'the branch its clone tracks'}. Back to the released version: \`friday update --default\``);
+  if (cfg?.update.channel === 'branch') c.say(`Follows ${cfg.update.branch ?? 'the branch its clone tracks'}. Back to the main version: \`friday update --default\``);
   return 0;
 };
 

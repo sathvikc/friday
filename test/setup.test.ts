@@ -478,7 +478,7 @@ test('update: follows main until there is a release, then releases; a branch by 
   assert.deepEqual(c.npm, [], 'nothing new, nothing built');
 
   const main2 = c.commit('a.txt', 'two');
-  assert.deepEqual(go(release, { check: true }), { target: 'main', release: false, newer: true, commits: 1 });
+  assert.deepEqual(go(release, { check: true }), { target: 'main', release: false, newer: true, commits: 1, version: '0.3.0' });
   assert.notEqual(head(), main2, '--check moves nothing');
   go(release);
   assert.equal(head(), main2);
@@ -501,7 +501,7 @@ test('update: follows main until there is a release, then releases; a branch by 
   c.commit('package.json', '{"version":"0.10.0"}\n');
   for (const t of ['v0.9.0', 'v0.10.0', 'v0.11.0-rc1']) execFileSync('git', ['-C', c.origin, 'tag', t]);
   c.commit('a.txt', 'after the release');
-  assert.deepEqual(go(release), { target: 'v0.10.0', release: true, newer: true });
+  assert.deepEqual(go(release), { target: 'v0.10.0', release: true, newer: true, version: '0.10.0' });
   assert.equal(go(release).newer, false, "what's on main after the release waits for the next one");
 });
 
@@ -527,7 +527,7 @@ test('update notice: for a person, once found, gone after the update; never in a
   const notes: string[] = [];
   const tty = process.stderr.isTTY;
   const at: Ctx = { ...ctx, look: { color: false, width: 90 }, note: (l) => notes.push(l) };
-  noteUpdate(ctx, { target: 'v9.0.0', release: true, newer: true } satisfies UpdateResult);
+  noteUpdate(ctx, { target: 'v9.0.0', release: true, newer: true, version: '9.0.0' } satisfies UpdateResult);
   Object.defineProperty(process.stderr, 'isTTY', { value: true, configurable: true });
   try {
     updateNotice(at, loadConfig(ctx));

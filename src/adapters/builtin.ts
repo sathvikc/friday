@@ -214,7 +214,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       // docs.github.com "Installing GitHub Copilot CLI", 2026-12-22; `copilot login --help` (1.0.129). No command says whether it's signed in.
       cli: {
         install: { default: 'curl -fsSL https://gh.io/copilot-install | bash', win32: 'winget install GitHub.Copilot' },
-        docs: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+        docs: 'https://github.com/github/copilot-cli',
         signIn: 'copilot login',
       },
     },

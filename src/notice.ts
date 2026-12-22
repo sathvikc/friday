@@ -21,10 +21,17 @@ interface Found {
 const DAY = 86_400_000;
 const file = (ctx: Ctx) => cacheFile(ctx, 'update.json');
 
+/** What there is to get, in a few words: the versions when they differ, and how many changes a branch has. */
+export function newer(from: string, r: UpdateResult): string | undefined {
+  const changes = r.commits ? `${plural(r.commits, 'new change')} on ${r.target}` : undefined;
+  return r.version && r.version !== from ? `${from} → ${r.version}${changes ? ` (${changes})` : ''}` : changes;
+}
+
 /** Keep what a check found. */
 export function noteUpdate(ctx: Ctx, r: UpdateResult | undefined): void {
   const build = buildInfo();
-  const text = !r?.newer ? undefined : r.release ? `Update available: ${build.version} → ${r.target.slice(1)}` : r.commits ? `Update available: ${plural(r.commits, 'new change')} on ${r.target}` : undefined;
+  const what = r?.newer && newer(build.version, r);
+  const text = what ? `Update available: ${what}` : undefined;
   writeText(ctx, file(ctx), `${JSON.stringify({ at: ctx.now().getTime(), build: build.commit, ...(text ? { text } : {}) } satisfies Found)}\n`);
 }
 

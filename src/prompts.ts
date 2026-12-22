@@ -128,12 +128,22 @@ export const pickMany = <T>(ctx: Ctx, choices: Array<Choice<T>>): Promise<T[]> =
 /** `watch` is asked every moment while the list is open; what it answers is the pick. */
 export const pickOne = async <T>(ctx: Ctx, choices: Array<Choice<T>>, watch?: () => T | undefined): Promise<T> => (await pick(ctx, choices, false, watch))[0]!;
 
+/** Enter leaves a question looking unanswered, so the answer it kept is written in. Only where the line is still one line. */
+function showAnswer(ctx: Ctx, question: string, answer: string): void {
+  const width = ctx.look.width;
+  if (!ctx.keys || !ctx.write || !width || question.length + answer.length + 12 > width) return;
+  ctx.write('\x1b[1A\r\x1b[2K');
+  say(ctx, `  ${question} ${style(ctx, 'cyan', answer)}`);
+}
+
 export async function confirm(ctx: Ctx, question: string, yes: boolean): Promise<boolean> {
   for (;;) {
     const a = (await ctx.prompt(`  ${question} ${style(ctx, 'dim', yes ? '[Y/n]' : '[y/N]')} `)).trim().toLowerCase();
-    if (!a) return yes;
-    if (a === 'y' || a === 'yes') return true;
-    if (a === 'n' || a === 'no') return false;
+    const answer = !a ? yes : a === 'y' || a === 'yes' ? true : a === 'n' || a === 'no' ? false : undefined;
+    if (answer !== undefined) {
+      showAnswer(ctx, question, answer ? 'Yes' : 'No');
+      return answer;
+    }
     say(ctx, '  ! Type y or n.');
   }
 }
@@ -141,5 +151,6 @@ export async function confirm(ctx: Ctx, question: string, yes: boolean): Promise
 /** A line of text; Enter gives `fallback`. */
 export async function ask(ctx: Ctx, question: string, fallback = ''): Promise<string> {
   const a = await ctx.prompt(`  ${question}${fallback ? ` ${style(ctx, 'dim', `[${fallback}]`)}` : ''}: `);
+  if (!a.trim() && fallback) showAnswer(ctx, `${question}:`, fallback);
   return a.trim() || fallback;
 }

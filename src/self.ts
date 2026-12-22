@@ -210,6 +210,8 @@ export interface UpdateResult {
   newer: boolean;
   /** Commits the build doesn't have yet, when following a branch. */
   commits?: number;
+  /** The version there. */
+  version?: string;
 }
 
 /** Shows a step while it runs; the caller decides how. */
@@ -266,7 +268,8 @@ export function updateSelf(ctx: Ctx, follow: Follow, opts: { switching?: boolean
   const move = opts.switching ? head !== wanted : release ? compareVersions(target, build.version) > 0 : commits > 0;
   // Someone pulled without building: nothing to move, but the build in use is behind the files.
   const unbuilt = !!build.commit && !head.startsWith(build.commit);
-  const result: UpdateResult = { target, release, newer: move || unbuilt, ...(release ? {} : { commits }) };
+  const version = release ? target.slice(1) : /"version":\s*"([^"]+)"/.exec(git('show', `${ref}:package.json`).output)?.[1];
+  const result: UpdateResult = { target, release, newer: move || unbuilt, ...(version ? { version } : {}), ...(release ? {} : { commits }) };
   if (opts.check || ctx.dryRun || !result.newer) return result;
 
   const dirty = git('status', '--porcelain', '--untracked-files=no').output.trim();

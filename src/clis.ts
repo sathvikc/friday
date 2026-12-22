@@ -88,7 +88,7 @@ export async function waitForCli(ctx: Ctx, a: AdapterSpec, other: boolean): Prom
     say(ctx, `\n  Background work uses ${a.name}'s terminal command, \`${cmd}\`, and it isn't installed yet. The app or editor extension alone doesn't include it.`);
     if (how) say(ctx, `\n  To install it, run this in another ${ctx.platform === 'win32' ? 'PowerShell window' : 'terminal'}:\n      ${how}`);
     if (cli?.note) say(ctx, `  ${cli.note}`);
-    if (cli?.docs) say(ctx, `  Other ways to install it:\n      ${cli.docs}`);
+    if (cli?.docs) say(ctx, `\n  Other ways to install it:\n      ${cli.docs}`);
     say(ctx, ctx.keys ? '\n  This goes on by itself once it is installed.' : '');
     for (;;) {
       const next = await pickOne<'check' | 'other' | 'skip'>(ctx, [{ label: 'Check now', value: 'check', on: true }, ...elsewhere], () => (findCli(ctx, a) ? 'check' : undefined));
@@ -96,7 +96,7 @@ export async function waitForCli(ctx: Ctx, a: AdapterSpec, other: boolean): Prom
       if (findCli(ctx, a, true)) break;
       say(ctx, `  ! \`${cmd}\` isn't there yet.`);
     }
-    say(ctx, `  ✓ Found \`${cmd}\` in ${pretty(path.dirname(findCli(ctx, a)!), ctx)}`);
+    say(ctx, `\n  ✓ Found \`${cmd}\` in ${pretty(path.dirname(findCli(ctx, a)!), ctx)}`);
     if (cli?.signIn && !cli.signedIn) say(ctx, `  If you haven't signed in to it yet, run \`${cli.signIn}\` in the other terminal.`);
   }
   while (signedIn(ctx, a) === false) {

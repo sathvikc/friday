@@ -121,7 +121,7 @@ export function mcpChanges(reports: McpReport[]): string[] {
 export function mcpWarnings(reports: McpReport[], opts: { sync?: boolean } = {}): string[] {
   return reports.flatMap((r) => {
     const what = r.name === MCP_NAME ? "Friday's MCP server" : `MCP server ${r.name}`;
-    if (r.status === 'no-cli') return opts.sync ? [] : [`${what} wasn't added, because the \`${r.manual!.split(' ')[0]}\` command isn't on this computer. Your AI uses Friday from the terminal instead.`];
+    if (r.status === 'no-cli') return opts.sync ? [] : [`${what} wasn't added, because the \`${r.manual!.split(' ')[0]}\` command isn't on this computer. Your AI uses Friday from the terminal until it is, and then \`friday sync\` adds the server.`];
     if (r.status === 'failed') return [`${what} wasn't added: ${r.detail || 'the tool refused it'}. To try by hand: ${r.manual}`];
     return [];
   });
