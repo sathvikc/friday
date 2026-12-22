@@ -19,7 +19,7 @@ import { splitLearned } from './learned.js';
 import { describeRunner, modelsFor } from './models.js';
 import { ask, type Choice, confirm, pickMany, pickOne } from './prompts.js';
 import { type JobRunner, runnerCtx } from './runner.js';
-import { applySchedule } from './schedule.js';
+import { applySchedule, scheduleProblem } from './schedule.js';
 import { addToPath, ensureLauncher, launcherPath, pathCommand, shellProfile } from './self.js';
 import { adapterSources, isJobRun } from './transcripts.js';
 import { list, plural, rows, say, size, step, style, title } from './ui.js';
@@ -472,7 +472,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   }
   const s = applySchedule(ctx, cfg, c.learn.on ? (c.oldChats ? c.learn.backfill : 0) : undefined);
   say(ctx, c.learn.on ? `  ✓ Learning: ${learning(c).replace('From', 'from')}` : '  · Learning: not now');
-  if (s.manual) say(ctx, `  ! Your computer's scheduler couldn't be set up. To start it yourself, run:\n      ${s.manual}`);
+  if (s.manual) say(ctx, `  ${scheduleProblem(s)}`);
   if (!ctx.dryRun) {
     markApplied(ctx);
     if (cfg.git) gitCommit(ctx, `friday: install ${[...c.tools, ...c.waiting].map((a) => a.id).join(', ')}`);

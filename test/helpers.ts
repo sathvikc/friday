@@ -7,9 +7,10 @@ import { run } from '../src/cli.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { type Item } from '../src/activity.js';
 
-export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; read: (p: string) => string | null } {
+export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; started: string[][]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
   const lines: string[] = [];
+  const started: string[][] = [];
   const ctx = createCtx({
     home,
     env: { PATH: '', ...env },
@@ -19,6 +20,7 @@ export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: str
     interactive: false,
     cwd: home,
     ancestors: () => [],
+    detach: (argv) => started.push(argv),
   });
   const read = (p: string) => {
     try {
@@ -27,7 +29,7 @@ export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: str
       return null;
     }
   };
-  return { ctx, home, lines, read };
+  return { ctx, home, lines, started, read };
 }
 
 /** A sandbox home has no harness in it, so `install` is told to go ahead `--anyway`; tests of a missing one call `run`. */

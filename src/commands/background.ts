@@ -13,7 +13,7 @@ import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js'
 import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from '../programs.js';
 import { confirm } from '../prompts.js';
 import { type JobRunner, jobRunners, runnerCtx, suggestedRunners } from '../runner.js';
-import { applySchedule } from '../schedule.js';
+import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
 import { askBackfill, backgroundTools, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
 import { statusLines } from '../status.js';
 import { buildQueuedTools } from '../toolqueue.js';
@@ -74,7 +74,7 @@ async function pick(c: Call, cfg: Config): Promise<boolean> {
 function saveJob(c: Call, cfg: Config, backfill?: number | 'all'): void {
   if (!c.ctx.dryRun) saveConfig(c.ctx, cfg);
   const s = applySchedule(c.ctx, cfg, backfill);
-  if (s.manual) c.say(`! Your computer's scheduler couldn't be set up. To start it yourself, run:\n      ${s.manual}`);
+  if (s.manual) c.say(scheduleProblem(s));
   if (cfg.git && !c.ctx.dryRun) gitCommit(c.ctx, 'friday: background learning');
 }
 
@@ -140,10 +140,16 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
     if (!(await pick(c, cfg))) return 0;
     saveConfig(ctx, cfg);
   }
+  if (c.flag('detach')) {
+    detachRound(ctx);
+    if (!scheduled) c.say('✓ Started a background round. `friday job` shows how it goes.');
+    return 0;
+  }
   if (!takeLock(ctx, 'run')) {
     c.say('A background round is already running. `friday job` shows how it goes.');
     return 0;
   }
+  noteRound(ctx);
   let failed = false;
   const part = async (name: string, work: () => unknown) => {
     try {
@@ -163,7 +169,7 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
     });
     await part('Programs', () => {
       for (const r of runPrograms(ctx, cfg).filter((x) => x.ran || x.error)) {
-        if (r.ran) c.say(`  ✓ ${r.name}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
+        if (r.ran) c.say(`  ✓ ${r.name}${r.late ? ', late' : ''}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
         if (!r.error) continue;
         failed = true;
         c.say(`  ! ${r.name}: ${r.error}`);
@@ -272,7 +278,7 @@ const program: Handler = async (c) => {
     if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: program ${p.name} ${part}`);
     const s = applySchedule(ctx, cfg);
     c.say(`✓ ${p.name} is ${part}${part === 'on' && p.then === 'prepare' ? ". It uses model calls from background learning's daily limit." : ''}`);
-    if (s.manual) c.say(`! Your computer's scheduler couldn't be set up. To start it yourself, run:\n      ${s.manual}`);
+    if (s.manual) c.say(scheduleProblem(s));
     return 0;
   }
   // The check reads what the last look at the sources found, so look first.

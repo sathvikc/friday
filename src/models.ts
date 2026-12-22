@@ -73,6 +73,7 @@ function discover(ctx: Ctx, adapter: AdapterSpec): ModelInfo[] | null {
     maxBuffer: 32 * 1024 * 1024,
     shell: /\.(cmd|bat)$/i.test(bin),
     env: { ...ctx.env, FRIDAY_INTERNAL: '1' },
+    windowsHide: true,
   });
   if (r.status !== 0) return null;
   const models = parseCatalog(spec.format, r.stdout ?? '');

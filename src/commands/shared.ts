@@ -7,7 +7,7 @@ import { closest } from '../help.js';
 import { pendingSync, syncAll } from '../install.js';
 import { modelsFor } from '../models.js';
 import type { JobRunner } from '../runner.js';
-import { applySchedule } from '../schedule.js';
+import { applySchedule, scheduleProblem } from '../schedule.js';
 import { list, say } from '../ui.js';
 
 /** A tool by its id or its name, with a hint for a typo. */
@@ -50,6 +50,6 @@ export function settle(ctx: Ctx, cfg: Config): void {
   const silent: Ctx = { ...ctx, changes: ctx.dryRun ? undefined : [] };
   if (cfg.harnesses.length) syncAll(silent, cfg, { tolerateDenied: true });
   const s = applySchedule(ctx, cfg);
-  if (s.manual) say(ctx, `! Your computer's scheduler couldn't be set up. To start background learning yourself:\n      ${s.manual}`);
+  if (s.manual) say(ctx, scheduleProblem(s));
   if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: settings');
 }

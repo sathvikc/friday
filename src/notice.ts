@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import { cacheFile, readJson, writeText } from './fsx.js';
@@ -46,13 +45,6 @@ export function updateNotice(ctx: Ctx, cfg: Config | undefined): void {
   if (ctx.now().getTime() - found.at < DAY) return;
   // Marked first, so a computer without a network tries once a day, not on every command.
   writeText(ctx, file(ctx), `${JSON.stringify({ ...found, at: ctx.now().getTime() })}\n`);
-  spawn(process.execPath, [cliPath(), 'update', '--check', '--home', ctx.fridayHome], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    // Never wait for a password nobody will type.
-    env: { ...ctx.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' },
-  })
-    .on('error', () => {})
-    .unref();
+  // Never wait for a password nobody will type.
+  ctx.detach([process.execPath, cliPath(), 'update', '--check', '--home', ctx.fridayHome], { env: { ...ctx.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' } });
 }

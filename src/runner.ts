@@ -78,6 +78,16 @@ export function promptLimit(ctx: Ctx, adapter: AdapterSpec): number | undefined 
 }
 
 /**
+ * What a harness sets for the commands of one chat. A round started from that chat would pass it on, and the harness
+ * it runs would take itself for a part of the chat (Claude Code refuses to start inside another Claude Code).
+ */
+const CHAT_ENV = /^(CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SSE_PORT|SESSION_ID)|CLAUDE_(PROJECT_DIR|ENV_FILE)|AI_AGENT|CODEX_(THREAD_ID|SANDBOX.*)|DEVIN_PROJECT_DIR|COPILOT_(AGENT_SESSION_ID|CLI|CLI_VERSION|PROJECT_DIR))$/;
+
+export function headlessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !CHAT_ENV.test(k))), FRIDAY_INTERNAL: '1' };
+}
+
+/**
  * Run the tool headless from an empty folder (no repo instructions load). The prompt goes on stdin, unless the
  * argv takes `{prompt}` (as an argument) or `{promptFile}` (the path of a file holding it).
  */
@@ -123,7 +133,8 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
       timeout: limit,
       killSignal: 'SIGKILL',
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...ctx.env, FRIDAY_INTERNAL: '1' },
+      env: headlessEnv(ctx.env),
+      windowsHide: true,
     });
     if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
       throw new FridayError(`${adapter.name} didn't answer within ${Math.round(limit / 60_000)} min, so it was stopped (a headless run can wait on a permission prompt nobody sees)`);

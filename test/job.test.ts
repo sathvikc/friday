@@ -10,13 +10,13 @@ import { run } from '../src/cli.js';
 import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { batches, distillPrompt, grounded, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
-import { jobRunners } from '../src/runner.js';
+import { headlessEnv, jobRunners } from '../src/runner.js';
 import { parseCatalog } from '../src/models.js';
 import { isLean, renderInstructions } from '../src/instructions.js';
 import { learnFacts } from '../src/facts.js';
 import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
 import { setSummary } from '../src/scopes.js';
-import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, learnWith } from './helpers.js';
+import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, learnWith, runOut } from './helpers.js';
 
 test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
   const { ctx, home, read, lines } = sandbox();
@@ -569,6 +569,72 @@ test('job schedule: LaunchAgent on macOS, systemd timer files on Linux, removed 
   await cli({ ...lctx, dryRun: true }, 'install', 'codex', '--no-mcp');
   assert.equal(fs.existsSync(path.join(lhome, '.config/systemd/user/friday-job.timer')), false, 'dry-run writes nothing');
   void home;
+});
+
+test('job schedule: a Linux timer that catches up, a Windows task that runs on battery, and status when it is switched off', async () => {
+  const { ctx, home, read } = sandbox();
+  const bin = path.join(home, 'bin');
+  // Each scheduler answers as the real one would, and notes what it was asked.
+  const fake = (name: string, body: string) => {
+    put(path.join(bin, name), `#!/bin/sh\necho "$@" >> ${home}/asked\n${body}\n`);
+    fs.chmodSync(path.join(bin, name), 0o755);
+  };
+  if (process.platform !== 'win32') {
+    const linux = { ...ctx, env: { PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` } };
+    fake('systemctl', `case "$*" in *is-active*) cat ${home}/state; [ "$(cat ${home}/state)" = active ];; esac`);
+    put(path.join(home, 'state'), 'active\n');
+    await cli(linux, 'install', 'claude', '--no-mcp');
+    await cli(linux, 'job', 'use', 'claude');
+    await cli(linux, 'job', 'on');
+    const timer = read('.config/systemd/user/friday-job.timer')!;
+    assert.match(timer, /OnCalendar=\*:0\/15\nPersistent=true/);
+    assert.ok((await runOut(linux, 'doctor')).some((l) => l.includes('Your computer starts background work every 15 minutes')));
+    put(path.join(home, 'state'), 'inactive\n');
+    assert.ok((await runOut(linux, 'status')).some((l) => l.includes("scheduler doesn't start background work")));
+    put(path.join(home, 'state'), 'Failed to connect to bus\n');
+    assert.ok(!(await runOut(linux, 'status')).some((l) => l.includes('scheduler')), "nothing is claimed when it can't be asked");
+    await cli(linux, 'config', 'job.every', '25');
+    assert.match(read('.config/systemd/user/friday-job.timer')!, /OnUnitActiveSec=25min/);
+    await cli(linux, 'config', 'job.every', '120');
+    assert.match(read('.config/systemd/user/friday-job.timer')!, /OnCalendar=0\/2:00/);
+
+    // On a Mac an entry that is written but not loaded is loaded again.
+    const mac = { ...linux, platform: 'darwin' as NodeJS.Platform };
+    fake('launchctl', `[ "$1" != print ]`);
+    await cli(mac, 'sync');
+    fs.rmSync(path.join(home, 'asked'));
+    await cli(mac, 'sync');
+    assert.match(read('asked')!, /bootstrap gui\/\d+ .*friday\.job\.plist/);
+  }
+
+  const win = { ...ctx, platform: 'win32' as NodeJS.Platform };
+  await cli(win, 'job', 'use', 'claude');
+  await cli(win, 'job', 'on');
+  const task = read('.friday/.cache/friday-job.xml')!;
+  assert.match(task, /<DisallowStartIfOnBatteries>false</);
+  assert.match(task, /<Interval>PT120M<|<Interval>PT15M</);
+  assert.match(task, /job run --scheduled.* --detach<\/Arguments>/);
+});
+
+test('job: a chat starts a round when the last one is old, and only when background work is on', async () => {
+  const { ctx, started } = sandbox();
+  const chat = (at: Date) => runHook({ ...ctx, now: () => at }, loadConfig(ctx), 'start', 'claude', { session_id: String(at.getTime()) });
+  await cli(ctx, 'install', 'claude', '--no-mcp');
+  chat(new Date(2026, 11, 7, 9));
+  assert.equal(started.length, 0, 'nothing is on');
+  await cli(ctx, 'job', 'use', 'claude');
+  await cli(ctx, 'job', 'on');
+  chat(new Date(2026, 11, 7, 10));
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0]!.slice(-3), ['job', 'run', '--scheduled']);
+  chat(new Date(2026, 11, 7, 10, 10));
+  assert.equal(started.length, 1, 'the last round is 10 minutes old');
+  chat(new Date(2026, 11, 7, 10, 20));
+  assert.equal(started.length, 2);
+  assert.deepEqual(headlessEnv({ PATH: '/bin', CLAUDECODE: '1', CODEX_SANDBOX: 'x', CODEX_HOME: '/c', ANTHROPIC_MODEL: 'm' }), { PATH: '/bin', CODEX_HOME: '/c', ANTHROPIC_MODEL: 'm', FRIDAY_INTERNAL: '1' }, "the chat's own variables stay out of the round");
+
+  await cli(ctx, 'job', 'run', '--scheduled', '--detach');
+  assert.equal(started.length, 3);
 });
 
 test('snapshot: rendered instructions per tool, with and without MCP', async () => {

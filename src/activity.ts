@@ -155,7 +155,7 @@ export const githubFetch: Fetchers['github'] = (ctx, cfg, since) => {
   const out: Item[] = [];
   for (const [role, q] of queries) {
     const argv = ['api', '-X', 'GET', 'search/issues', '-f', `q=${q}`, '-f', 'per_page=100', ...(host ? ['--hostname', host] : [])];
-    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: 60_000, env: ctx.env, shell: /\.(cmd|bat)$/i.test(bin) });
+    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: 60_000, env: ctx.env, shell: /\.(cmd|bat)$/i.test(bin), windowsHide: true });
     if (r.status !== 0) throw new FridayError(`gh: ${`${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').slice(-1)[0] || `exit ${r.status}`}`);
     const items = (JSON.parse(r.stdout || '{}') as { items?: SearchItem[] }).items ?? [];
     for (const it of items) {
@@ -224,7 +224,7 @@ export function jiraToken(ctx: Ctx, j: JiraConfig): string {
   if (j.tokenCommand?.length) {
     const bin = path.isAbsolute(j.tokenCommand[0]!) ? j.tokenCommand[0]! : findBin(j.tokenCommand[0]!, ctx);
     if (!bin) throw new FridayError(`${j.tokenCommand[0]} (jira.tokenCommand) is not on PATH`);
-    const r = spawnSync(bin, j.tokenCommand.slice(1), { encoding: 'utf8', timeout: 30_000, env: ctx.env });
+    const r = spawnSync(bin, j.tokenCommand.slice(1), { encoding: 'utf8', timeout: 30_000, env: ctx.env, windowsHide: true });
     if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
     throw new FridayError('jira.tokenCommand printed no token');
   }
@@ -269,7 +269,7 @@ export const commandFetch: Fetchers['command'] = (ctx, source) => {
   if (!source.argv?.length) throw new FridayError('a source needs a tool or an argv');
   const bin = path.isAbsolute(source.argv[0]!) ? source.argv[0]! : findBin(source.argv[0]!, ctx);
   if (!bin) throw new FridayError(`${source.argv[0]} is not on PATH`);
-  const r = spawnSync(bin, source.argv.slice(1), { encoding: 'utf8', timeout: 120_000, cwd: ctx.fridayHome, env: { ...ctx.env, FRIDAY_INTERNAL: '1' } });
+  const r = spawnSync(bin, source.argv.slice(1), { encoding: 'utf8', timeout: 120_000, cwd: ctx.fridayHome, env: { ...ctx.env, FRIDAY_INTERNAL: '1' }, windowsHide: true });
   if (r.status !== 0) throw new FridayError(`exit ${r.status ?? r.signal}`);
   return parseItems(source.id, r.stdout);
 };

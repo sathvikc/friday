@@ -316,6 +316,7 @@ export function runCheck(ctx: Ctx, p: Program, now: Date): CheckResult {
       timeout: 5 * 60_000,
       cwd: ctx.fridayHome,
       env: { ...ctx.env, FRIDAY_INTERNAL: '1', FRIDAY_ACTIVITY: activitySnapshotPath(ctx), FRIDAY_PROGRAM: p.name },
+      windowsHide: true,
     });
     if (r.status !== 0) throw new FridayError(`${p.name}: command exited ${r.status ?? r.signal}`);
     return parseCheckOutput(r.stdout ?? '');
@@ -430,17 +431,40 @@ const safeName = (key: string) => key.replace(/^[^:]*:/, '').replace(/[^\w.-]+/g
 
 // ---------- running ----------
 
-/** Whether a program may run now: on, inside its hours and days, and `every` has passed. */
-export function isDue(p: Program, last: string | undefined, now: Date): boolean {
+/** The hours a program is in at `now`, or came out of last: when they started and ended. `22-6` runs past midnight. */
+function lastWindow([from, to]: [number, number], now: Date): { start: Date; end: Date } {
+  const start = new Date(now);
+  start.setHours(from, 0, 0, 0);
+  if (start > now) start.setDate(start.getDate() - 1);
+  const end = new Date(start);
+  end.setHours(to, 0, 0, 0);
+  if (to <= from) end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+/**
+ * Whether a program runs now: it is on, this is one of its days and hours, and `every` has passed since the last run.
+ * One that ran before and slept through its hours gets them back once, `late`, until midnight of the day they ended
+ * on: a week away means one run, not seven.
+ */
+export function isDue(p: Program, last: string | undefined, now: Date): false | 'now' | 'late' {
   if (!p.enabled) return false;
-  if (p.days && !p.days.includes(now.getDay())) return false;
-  if (p.hours && !(now.getHours() >= p.hours[0] && now.getHours() < p.hours[1])) return false;
-  return !last || now.getTime() - Date.parse(last) >= p.every * 60_000 - 60_000;
+  const passed = (since: number) => !last || since - Date.parse(last) >= p.every * 60_000 - 60_000;
+  if (!p.hours) return (!p.days || p.days.includes(now.getDay())) && passed(now.getTime()) && 'now';
+  const { start, end } = lastWindow(p.hours, now);
+  if (p.days && !p.days.includes(start.getDay())) return false;
+  const inside = now < end;
+  // Once a day or less often counts by the day, so a run at 8:15 doesn't push tomorrow's 8:00 to 8:15, then 8:30.
+  const again = p.every % 1440 === 0 && last ? Date.parse(last) < start.getTime() && passed(start.getTime() + DAY - 60_000) : passed(now.getTime());
+  if (inside) return again && 'now';
+  return !!last && Date.parse(last) < start.getTime() && again && dayKey(end) === dayKey(now) && 'late';
 }
 
 export interface ProgramRun {
   name: string;
   ran: boolean;
+  /** Its hours had passed: the computer was asleep or off. */
+  late?: boolean;
   raised: string[];
   resolved: number;
   prepared: number;
@@ -452,8 +476,10 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
   const st: ProgramState = all[p.name] ?? { items: {} };
   const now = ctx.now();
   const res: ProgramRun = { name: p.name, ran: false, raised: [], resolved: 0, prepared: 0 };
-  if (!opts.force && !isDue(p, st.lastRun, now)) return res;
+  const due = isDue(p, st.lastRun, now);
+  if (!opts.force && !due) return res;
   res.ran = true;
+  res.late = !opts.force && due === 'late';
   st.lastRun = now.toISOString();
   try {
     const check = runCheck(ctx, p, now);
@@ -485,7 +511,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
     }
 
     // Ration: new, changed since the user ticked it, or still open after `remind` hours.
-    const due = check.items.filter((it) => {
+    const open = check.items.filter((it) => {
       const s = st.items[it.key];
       const version = it.version ?? it.text;
       if (!s) return true;
@@ -494,7 +520,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
     });
 
     const runners = p.then === 'prepare' ? jobRunners(ctx, cfg) : [];
-    for (const it of due.slice(0, p.max)) {
+    for (const it of open.slice(0, p.max)) {
       const version = it.version ?? it.text;
       let text = it.text;
       let prep = st.items[it.key]?.prep;
@@ -527,7 +553,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
       }
       let end = at + 1;
       while (end < lines.length && lines[end]!.startsWith('- ')) end++;
-      lines.splice(end, 0, `- [ ] ${p.name}: ${text}${it.url ? ` ${it.url}` : ''} <!-- k:${it.key} -->`);
+      lines.splice(end, 0, `- [ ] ${p.name}: ${text}${it.url ? ` ${it.url}` : ''}${res.late ? ` (late: it runs from ${hoursOf(p)})` : ''} <!-- k:${it.key} -->`);
       st.items[it.key] = { first: st.items[it.key]?.first ?? iso, last: iso, version, status: 'open', ...(prep ? { prep } : {}) };
       res.raised.push(text);
     }
@@ -570,10 +596,12 @@ const weekdays = (days: number[]): string => {
   return row ? `${name(days[0]!)} to ${name(days.at(-1)!)}` : days.map(name).join(' ');
 };
 
+const hoursOf = (p: Program) => (p.hours ? `${p.hours[0]}:00 to ${p.hours[1]}:00` : '');
+
 /** When a program runs, in words: `every 2 hours, 8:00 to 18:00, Mon to Fri`. */
 function schedule(p: Program): string {
   const every = !Number.isFinite(p.every) ? 'once' : p.every === 1440 ? 'every day' : p.every >= 60 && p.every % 60 === 0 ? `every ${p.every === 60 ? 'hour' : `${p.every / 60} hours`}` : `every ${p.every} minutes`;
-  return [every, p.hours ? `${p.hours[0]}:00 to ${p.hours[1]}:00` : '', p.days ? weekdays(p.days) : ''].filter(Boolean).join(', ');
+  return [every, hoursOf(p), p.days ? weekdays(p.days) : ''].filter(Boolean).join(', ');
 }
 
 export function describePrograms(ctx: Ctx): string[] {

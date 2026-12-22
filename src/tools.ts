@@ -126,7 +126,7 @@ function secretFor(ctx: Ctx, t: Tool): string | undefined {
   if (t.secretCommand?.length) {
     const bin = path.isAbsolute(t.secretCommand[0]!) ? t.secretCommand[0]! : findBin(t.secretCommand[0]!, ctx);
     if (!bin) throw new FridayError(`${t.name}: ${t.secretCommand[0]} (its secretCommand) is not on PATH`);
-    const r = spawnSync(bin, t.secretCommand.slice(1), { encoding: 'utf8', timeout: 30_000, env: ctx.env });
+    const r = spawnSync(bin, t.secretCommand.slice(1), { encoding: 'utf8', timeout: 30_000, env: ctx.env, windowsHide: true });
     const v = r.status === 0 ? (r.stdout ?? '').trim() : '';
     if (!v) throw new FridayError(`${t.name}: its secretCommand printed nothing (exit ${r.status ?? r.signal}).`);
     return v;
@@ -163,6 +163,7 @@ export function runTool(ctx: Ctx, t: Tool, args: string[], opts: { background?: 
     timeout: opts.timeoutMs ?? 120_000,
     maxBuffer: 32 * 1024 * 1024,
     env: { ...ctx.env, ...(secret ? { FRIDAY_SECRET: secret } : {}), FRIDAY_TOOL: t.name },
+    windowsHide: true,
   });
   const out = (r.stdout ?? '').replace(/\s+$/, '');
   const err = errorLines(r.stderr ?? '');

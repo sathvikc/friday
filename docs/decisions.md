@@ -180,3 +180,15 @@ Sathvik, after going through the 0.4.0 pictures: "Should we update the name from
 - **Review takes words, and a no is remembered.** A rule can be reworded, get a condition, or apply to one project or topic. A dropped one was only deleted, so the next chat could bring it back; now it stays in the inbox as `[-]` with the reason, the learning prompt sees it, and code refuses the same rule again.
 - **`backup restore` puts back all of what it says.** It left Claude Code's MCP server (kept in a file too large to back up) and the schedule. After a first install there is no "undo" on the last screen, because restoring can't take the memory away; `friday uninstall` is there instead.
 - **Not in this version:** judging its own results and changing its skills from that. Today it learns, corrects, suggests and merges.
+
+## 2026-12-22: background work after a restart (0.5.1)
+
+Sathvik: "What happens if the mac or windows or linux is restarted?" and "I was thinking the friday deamon itself should be running in the bg 24/7".
+
+- **No resident process.** A daemon needs launchd, systemd or Task Scheduler to start it after a restart, so it adds to them instead of replacing them. It would hold about 60 MB all day, keep running the old version after an update, and be one more always-on program for a company to approve. A round with nothing to do takes about 0.1 s. Build one when Friday has to answer something from outside within seconds, like a text message; nothing does today.
+- **A chat starts a round too.** The start hook starts one, in a process of its own, when the last is older than `job.every` and background work is on. That covers a computer that just woke up, and one where scheduled tasks are blocked. The harness's per-chat variables are taken out for the harness the round runs, because it would think it is inside that chat (`headlessEnv`).
+- **Missed hours come back once.** An agent that ran before and slept through its hours runs late the same day and says so in the digest. Older misses are dropped, as Claude Code's desktop app does with its scheduled tasks. A daily agent counts by the day, not by 24 hours, so it doesn't drift through its hours. Hours may run past midnight (`22-6`); before, such an agent never ran.
+- **The Windows task is written in full.** `schtasks /SC MINUTE` leaves Microsoft's defaults, which don't start a task on battery and stop it when the plug comes out.
+- **On Windows a console window still flashes for a moment.** `--detach` makes it go at once instead of staying for the whole round. Hiding it completely takes `conhost --headless`, which Elastic, Splunk and Sigma rules report as a way around defenses; a tool meant for company computers can't do that. "Run whether the user is logged on or not" has no window either, but then a harness can't read its sign-in.
+- **The Linux timer goes by the clock** (`OnCalendar`), because `Persistent`, which catches up, does nothing for one that counts minutes.
+- **The entry is asked about, not assumed.** `friday status` and `doctor` ask the scheduler and say when the entry is gone or off; `friday sync` puts it back. When it can't be asked, they say nothing.

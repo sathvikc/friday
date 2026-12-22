@@ -64,7 +64,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/facts.ts` | The project file (`memory/projects/<repo>.md`: Summary, Preferences, Learned, Counted; lines the user adds are kept): learned ones pending until `facts.confirmAfter` sessions confirm them, on contradiction fixed in place, dropped when removing it affects little, or kept in doubt (`factReferences` checks what in ~/.friday relies on it); counted ones from shell calls in transcripts (`toolCalls`, `normalizeCommand`, `scanRepeats`, cached in `.cache/repeats.json`), repeated queries sent to the tool queue. |
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |
 | `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday job use`. |
-| `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler. |
+| `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler; whether that entry is active; starting a round from a chat (`roundFromChat`). `scripts/check-schedule.mjs` tries it with the real scheduler in CI. |
 | `src/doctor.ts` | Health report: settings, caps, per-tool current / stale / missing, runners whose command is gone, token cost. |
 | `src/status.ts` | `friday status` and MCP `status`: background work (job, programs, curator), what waits on the user, what they built, recent projects. Model-free. |
 | `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |

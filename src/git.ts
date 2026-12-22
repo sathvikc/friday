@@ -34,7 +34,7 @@ function gitRun(ctx: Ctx, args: string[]): { ok: boolean; out: string; err: stri
       '-c', `core.hooksPath=${path.join(gitDir(ctx), 'friday-no-hooks')}`,
       ...args,
     ],
-    { cwd: ctx.fridayHome, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: gitEnv(process.env) },
+    { cwd: ctx.fridayHome, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: gitEnv(process.env), windowsHide: true },
   );
   const err = `${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').filter(Boolean).pop() ?? '';
   return { ok: r.status === 0, out: r.stdout ?? '', err };

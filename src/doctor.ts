@@ -11,8 +11,9 @@ import { fileModeContent, instructionTarget, renderInstructions } from './instru
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
 import { jobRunners, runnerCtx } from './runner.js';
+import { lastRound, needsSchedule, scheduleActive, SCHEDULER_OFF } from './schedule.js';
 import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, pathFiles, staleBuild } from './self.js';
-import { list, plural, title } from './ui.js';
+import { ago, list, plural, title } from './ui.js';
 
 /** `friday doctor`: is everything set up right, and if not, the command that fixes it. */
 export interface DoctorResult {
@@ -47,6 +48,11 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday job use`');
 
   for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));
+  if (needsSchedule(ctx, cfg)) {
+    const active = scheduleActive(ctx);
+    if (active === false) bad(`${SCHEDULER_OFF}: \`friday sync\``);
+    else if (active) good(`Your computer starts background work every ${plural(cfg.job.every, 'minute')}, last ${ago(ctx, lastRound(ctx))}.`);
+  }
 
   section('Memory');
   for (const c of capStatus(ctx, cfg)) {

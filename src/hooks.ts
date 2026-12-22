@@ -18,6 +18,7 @@ import { gitCommit } from './git.js';
 import { openItems } from './job.js';
 import { digestForSession } from './programs.js';
 import { waitingForUser } from './ideas.js';
+import { roundFromChat } from './schedule.js';
 import { readFacts } from './facts.js';
 import { topicContext, topicIndex, topicsForProject, topicsForPrompt } from './scopes.js';
 
@@ -163,6 +164,7 @@ export function runUserHook(ctx: Ctx, name: string, tool: string, input: string)
     timeout: h.timeout * 1000,
     maxBuffer: 8 * 1024 * 1024,
     env: { ...ctx.env, FRIDAY_TOOL: tool, FRIDAY_HOOK_DIR: dir, FRIDAY_HOOK_EVENT: h.on },
+    windowsHide: true,
   });
   if (r.error) throw new FridayError(`hook ${name}: ${r.error.message}`);
   return { code: r.status ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
@@ -491,6 +493,7 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     // Copilot's start event is its prompt event, so it brings in topics too.
     parts.push(promptContext(hctx, promptOf(input), firstTime));
     const context = parts.filter(Boolean).join('\n\n');
+    if (event === 'start' || missedStart) roundFromChat(ctx, cfg);
     traceHook(hctx, `${actual} ${event}${on ? ` (${on})` : ''} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
     if (!context) return '';
     const named = on && adapter.hooks?.alsoStart?.event === on ? adapter.hooks.alsoStart.hookEventName : adapter.hooks?.events[event];

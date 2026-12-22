@@ -16,6 +16,7 @@ import { dayKey, skillsSourceDir } from './memory.js';
 import { describeRunner } from './models.js';
 import { digestLines, readPrograms } from './programs.js';
 import { jobRunners, jobState } from './runner.js';
+import { needsSchedule, scheduleActive, SCHEDULER_OFF } from './schedule.js';
 import { listTopics } from './scopes.js';
 import { buildInfo } from './self.js';
 import { loadSubagents } from './subagents.js';
@@ -85,6 +86,7 @@ function background(ctx: Ctx, cfg: Config): Row[] {
   const on = programs.filter((p) => p.enabled).map((p) => p.name);
   if (on.length) items.push(['Programs', list(on)]);
   if (broken.length) items.push(['Problem', `${list(broken.map((b) => b.name))} can't be read: \`friday program\``]);
+  if (needsSchedule(ctx, cfg) && scheduleActive(ctx) === false) items.push(['Problem', `${SCHEDULER_OFF}: \`friday sync\` turns it on`]);
   if (cfg.activity.enabled && activitySources(cfg).length) items.push(['Activity', `${list(activitySources(cfg))}, last looked ${ago(ctx, activityState(ctx).lastPoll)}`]);
   return items;
 }

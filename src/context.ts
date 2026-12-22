@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -31,6 +33,8 @@ export interface Ctx {
   cwd: string;
   /** Ancestor process command lines, nearest first (used to detect which tool called Friday). */
   ancestors: () => string[];
+  /** Start a command that goes on after this one ends, with its output in `log`. */
+  detach: (argv: string[], opts?: { env?: NodeJS.ProcessEnv; log?: string }) => void;
   /** When set, every file Friday writes or removes is recorded here (before and after), for `sync` and `diff`. */
   changes?: FileChange[];
 }
@@ -67,7 +71,16 @@ export function createCtx(over: Partial<Ctx> = {}): Ctx {
     note: over.note ?? ((line) => process.stderr.write(line + '\n')),
     cwd: over.cwd ?? process.cwd(),
     ancestors: over.ancestors ?? processAncestors,
+    detach: over.detach ?? ((argv, opts) => detach(argv, { env, cwd: home, ...opts })),
   };
+}
+
+function detach(argv: string[], opts: { env: NodeJS.ProcessEnv; cwd: string; log?: string }): void {
+  const log = opts.log ? fs.openSync(opts.log, 'a') : undefined;
+  spawn(argv[0]!, argv.slice(1), { detached: true, windowsHide: true, stdio: ['ignore', log ?? 'ignore', log ?? 'ignore'], cwd: opts.cwd, env: opts.env })
+    .on('error', () => {})
+    .unref();
+  if (log !== undefined) fs.closeSync(log);
 }
 
 function expandHome(p: string, home: string): string {

@@ -256,6 +256,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
           ['--backfill <days|all>', 'With on: how many days of older chats to learn from'],
           ['--take-turns, --in-order', 'With use: spread the work over the harnesses, or use the next only when the first fails'],
           ['--limit <n>', 'With run: most model calls to make'],
+          ['--detach', 'With run: let it go on by itself, and give the terminal back'],
           ['--scheduled', 'With run: how your computer starts it'],
         ],
         examples: [

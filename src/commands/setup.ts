@@ -24,7 +24,7 @@ import { detectAdapter } from '../presence.js';
 import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
-import { applySchedule, removeSchedule } from '../schedule.js';
+import { applySchedule, removeSchedule, scheduleProblem } from '../schedule.js';
 import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
 import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
 import { ago, list, plural, step, style, title } from '../ui.js';
@@ -237,7 +237,7 @@ function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean } = {}): bo
   if (launcher.status === 'written') any = true;
   if (!opts.preview && !c.ctx.dryRun) {
     const s = applySchedule(c.ctx, cfg);
-    if (s.manual) c.say(`  ! Your computer's scheduler couldn't be set up. To start background learning yourself:\n      ${s.manual}`);
+    if (s.manual) c.say(`  ${scheduleProblem(s)}`);
     markApplied(c.ctx);
     if (cfg.git) gitCommit(c.ctx, 'friday: sync');
   }

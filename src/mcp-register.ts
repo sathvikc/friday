@@ -39,8 +39,8 @@ function exec(ctx: Ctx, argv: string[]): { ok: boolean; output: string } {
   // Windows npm shims are .cmd files, which only run through a shell.
   const viaShell = /\.(cmd|bat)$/i.test(bin);
   const r = viaShell
-    ? spawnSync([bin, ...argv.slice(1)].map(shellQuote).join(' '), { env: ctx.env, encoding: 'utf8', timeout: 60_000, shell: true })
-    : spawnSync(bin, argv.slice(1), { env: ctx.env, encoding: 'utf8', timeout: 60_000 });
+    ? spawnSync([bin, ...argv.slice(1)].map(shellQuote).join(' '), { env: ctx.env, encoding: 'utf8', timeout: 60_000, shell: true, windowsHide: true })
+    : spawnSync(bin, argv.slice(1), { env: ctx.env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
   return { ok: r.status === 0, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? r.error.message : ''}`.trim() };
 }
 

@@ -235,4 +235,7 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 | 15.7 | Windows | `.\install.ps1` in PowerShell, then the same as 15.2 to 15.5 in Windows Terminal | Arrow keys work, the task shows in Task Scheduler | |
 | 15.8 | The model test | `friday job use`, pick each harness you're signed in to, test it; then a made-up model name | The real one says hello; the made-up one says the harness doesn't take it, and you can pick again | |
 | 15.9 | A harness you don't have | `friday install`, pick one that isn't there, "Wait for it"; later install it and run `friday sync` | No folder for it before; it is added after | |
+| 15.11 | Restart and sleep | Background work on; restart, sign in, wait a minute, `friday doctor`; then close the lid over an agent's hours and open it later | "last just now" after the restart; the agent runs once, and its line in `friday digest` says late | |
+| 15.12 | Windows on battery | Background work on, unplug, wait 15 minutes, `friday doctor` | It ran; at most a short flash of a window | |
+| 15.13 | A chat starts a round | Switch the entry off (macOS: System Settings, Login Items), start a chat in each harness, `friday status` | It says the scheduler is off; `~/.friday/.cache/job.log` has a round from when the chat started | |
 | 15.10 | One that isn't listed | `friday adapter prompt "Gemini CLI"`, paste it into Gemini CLI | It follows the guide, writes the adapter and asks before installing | |

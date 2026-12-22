@@ -197,7 +197,7 @@ test('programs: parsing, schedule windows, and command check output', () => {
   const p = parseProgram('x', '/x.md', '---\nenabled: true\nevery: 2h\nhours: 9-18\ndays: mon-fri\ncheck: stale-prs   # mine\nstale: 3\n---\n<!-- note -->\nPrepare a plan.\n');
   assert.deepEqual([p.enabled, p.every, p.hours, p.days, p.check, p.options.stale, p.then, p.body], [true, 120, [9, 18], [1, 2, 3, 4, 5], 'stale-prs', '3', 'digest', 'Prepare a plan.']);
   const mon930 = new Date(2026, 11, 7, 9, 30);
-  assert.equal(isDue(p, undefined, mon930), true);
+  assert.equal(isDue(p, undefined, mon930), 'now');
   assert.equal(isDue(p, new Date(2026, 11, 7, 8, 30).toISOString(), mon930), false, 'every 2h');
   assert.equal(isDue(p, undefined, new Date(2026, 11, 7, 19, 0)), false, 'outside hours');
   assert.equal(isDue(p, undefined, new Date(2026, 11, 6, 10, 0)), false, 'Sunday');
@@ -210,6 +210,32 @@ test('programs: parsing, schedule windows, and command check output', () => {
     { key: 'plain line', text: 'plain line' },
   ]);
   assert.deepEqual(parseCheckOutput('').items, []);
+});
+
+test('programs: hours slept through come back once, the same day, and a daily one keeps its hour', async () => {
+  const daily = parseProgram('brief', '/b.md', '---\nenabled: true\nevery: 1d\nhours: 8-10\ndays: mon-fri\n---\nSay hello.\n');
+  const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m); // Dec 7 is a Monday
+  const due = (last: Date | undefined, now: Date, p = daily) => isDue(p, last?.toISOString(), now);
+  assert.equal(due(at(7, 8, 15), at(8, 8)), 'now', 'a run at 8:15 leaves tomorrow at 8:00');
+  assert.equal(due(at(8, 8), at(8, 9)), false, 'once a day');
+  assert.equal(due(at(7, 8), at(8, 11)), 'late');
+  assert.equal(due(at(8, 11), at(8, 11, 15)), false, 'late once');
+  assert.equal(due(at(8, 9), at(8, 11)), false, 'it did run today');
+  assert.equal(due(at(1, 8), at(8, 23, 50)), 'late', 'a week away is one run');
+  assert.equal(due(at(11, 8), at(12, 11)), false, 'not on a Saturday');
+  assert.equal(due(at(10, 8), at(12, 0, 30)), false, "yesterday's are gone");
+  assert.equal(due(undefined, at(8, 11)), false, 'one that never ran waits for its hours');
+  const weekly = { ...daily, every: 7 * 1440, days: [1] };
+  assert.deepEqual([due(at(7, 9), at(14, 8), weekly), due(at(7, 9), at(14, 12), weekly)], ['now', 'late']);
+  const night = { ...daily, hours: [22, 6] as [number, number], days: undefined };
+  assert.deepEqual([due(at(7, 23), at(8, 21), night), due(at(7, 23), at(8, 22), night), due(at(7, 23), at(9, 3), night), due(at(7, 23), at(9, 7), night)], [false, 'now', 'now', 'late'], 'past midnight');
+
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  put(path.join(home, '.friday/programs/brief.md'), '---\nenabled: true\nevery: 1d\nhours: 7-8\ncheck: none\n---\nStand up.\n');
+  put(path.join(home, '.friday/.cache/programs.json'), JSON.stringify({ brief: { lastRun: at(6, 7).toISOString(), items: {} } }));
+  assert.deepEqual(runPrograms(ctx, loadConfig(ctx)).map((r) => [r.name, r.ran, r.late]), [['brief', true, true]]);
+  assert.match(read('.friday/inbox/digest.md')!, /- \[ \] brief: .*\(late: it runs from 7:00 to 8:00\)/);
 });
 
 test('programs: stale PRs are raised once, reminded, resolved when they move, and stay done when ticked', async () => {
