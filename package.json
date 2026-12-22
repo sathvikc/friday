@@ -1,6 +1,6 @@
 {
   "name": "friday",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Turn the AI coding tools you already have (Devin, GitHub Copilot, Codex, Claude Code) into one personal AI with a shared soul, memory and skills.",
   "type": "module",
   "private": true,
