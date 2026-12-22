@@ -388,7 +388,7 @@ async function askMissing(ctx: Ctx, c: Choices, missing: AdapterSpec[], kept: bo
   const one = missing.length === 1;
   say(ctx, `\n  I can't find ${list(missing.map((a) => a.name))} on this computer.`);
   const next = await pickOne<'wait' | 'leave' | 'anyway'>(ctx, [
-    { label: `Wait for ${one ? 'it' : 'them'}`, hint: `I write nothing now, and tell you once I see ${one ? 'it' : 'them'} here`, value: 'wait', on: !kept },
+    { label: `Wait for ${one ? 'it' : 'them'}`, hint: `I write nothing now, and add myself once I see ${one ? 'it' : 'them'} here`, value: 'wait', on: !kept },
     { label: `Leave ${one ? 'it' : 'them'} out`, value: 'leave' },
     { label: `${one ? 'It is' : 'They are'} here`, hint: `I missed ${one ? 'it' : 'them'}, so add me anyway`, value: 'anyway', on: kept },
   ]);
@@ -486,7 +486,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   if (path && !c.path) say(ctx, `  To run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
   if (c.path) say(ctx, '  Open a new terminal, so it finds the `friday` command.');
   if (c.tools.length) say(ctx, `  Start a new chat in ${c.tools.length > 1 ? 'any of your harnesses' : c.tools[0]!.name} and ask me: "What do you know about me?"`);
-  if (c.waiting.length) say(ctx, `  Once ${list(c.waiting.map((a) => a.name))} ${c.waiting.length > 1 ? 'are' : 'is'} here, \`friday sync\` adds me. Nothing runs to watch for ${c.waiting.length > 1 ? 'them' : 'it'}: I look when I'm running anyway.`);
+  if (c.waiting.length) say(ctx, `  Once ${list(c.waiting.map((a) => a.name))} ${c.waiting.length > 1 ? 'are' : 'is'} here, your next \`friday\` command adds me. Nothing runs to watch for ${c.waiting.length > 1 ? 'them' : 'it'}.`);
   if (c.other) {
     say(ctx, `\n  To add ${c.other === UNNAMED ? 'yours' : c.other}, paste this into it, or into any AI here that can run commands:\n`);
     say(ctx, `      ${harnessPrompt(ctx, c.other)}`);

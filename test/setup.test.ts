@@ -345,7 +345,7 @@ test('setup: a harness that is not here is waited for, with nothing written, and
   const ctx: Ctx = { ...base, env: { ...base.env, PATH: bin } };
   const p = person(ctx, ['1,4', '', ...Array<string>(12).fill('')]);
   assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
-  assert.match(p.said.join('\n'), /can't find Devin on this computer[\s\S]*Harnesses +Claude Code\. Devin once it is on this computer[\s\S]*Nothing runs to watch for it/);
+  assert.match(p.said.join('\n'), /can't find Devin on this computer[\s\S]*Harnesses +Claude Code\. Devin once it is on this computer[\s\S]*your next `friday` command adds me\. Nothing runs to watch for it/);
   assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).waiting], [['claude'], ['devin']]);
   assert.equal(fs.existsSync(path.join(home, '.config/devin')), false, 'nothing is written for it');
   assert.match((await runOut(ctx, 'status')).join('\n'), /Not here +Devin, picked for when you install it/);
@@ -356,8 +356,11 @@ test('setup: a harness that is not here is waited for, with nothing written, and
   fs.chmodSync(path.join(bin, 'devin'), 0o755);
   assert.match((await runOut(ctx, 'status')).join('\n'), /New here +Devin: `friday sync` adds Friday/);
   assert.match(waitingForUser(ctx).join('\n'), /Devin is on this computer now.*friday sync/);
-  const said = await runOut(ctx, 'sync');
-  assert.ok(said.some((l) => l.includes('Devin is on this computer now')), said.join('\n'));
+  assert.deepEqual(loadConfig(ctx).waiting, ['devin'], 'an agent asking, with no terminal, only hears of it');
+  const said: string[] = [];
+  await run(['status'], { ...ctx, look: { color: false, width: 80 }, out: (l) => said.push(l), note: () => {} });
+  assert.match(said.join('\n'), /Devin is on this computer now[\s\S]*Instructions[\s\S]*Harnesses +Devin, Claude Code/, 'the next command at a terminal adds it');
+  assert.match((await runOut(ctx, 'sync')).join('\n'), /Devin: already up to date/);
   assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).waiting], [['devin', 'claude'], []]);
   assert.ok(read('.config/devin/AGENTS.md'));
 

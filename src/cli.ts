@@ -8,15 +8,16 @@ import { buildCommands } from './commands/build.js';
 import { hook } from './commands/hook.js';
 import { memoryCommands } from './commands/memory.js';
 import { setupCommands } from './commands/setup.js';
-import { DEFAULT_CONFIG, editedByHand, loadConfig, tryConfig } from './config.js';
+import { editedByHand, loadConfig, tryConfig } from './config.js';
 import { Cancelled, createCtx, type Ctx, FridayError, pretty } from './context.js';
 import { isWriteDenied } from './fsx.js';
+import { gitCommit } from './git.js';
 import { findCommand, overview, page } from './help.js';
 import { serve } from './mcp.js';
 import { updateNotice } from './notice.js';
-import { arrived } from './presence.js';
 import { buildInfo, buildOrigin, versionLine } from './self.js';
-import { list, lookFor, paint, say, style } from './ui.js';
+import { addArrived } from './setup.js';
+import { lookFor, paint, say, style } from './ui.js';
 import { upgradeHome } from './upgrade.js';
 
 /** Started by the tools themselves. stdout is the protocol, so anything Friday says goes to stderr. */
@@ -31,6 +32,9 @@ export const HANDLERS: Record<string, Handler> = { ...setupCommands, ...memoryCo
 
 /** Commands a tool runs: their output is the tool's, so Friday adds no word of its own. */
 const FOR_TOOLS = new Set(['hook', 'mcp']);
+
+/** Commands that decide themselves which harnesses Friday is in. */
+const SETS_UP = new Set(['install', 'uninstall', 'sync', 'update', 'config', 'init']);
 
 /** What follows `tool run <name>`, or the `--` of `server add`, belongs to that harness or server, options included. */
 function splitRest(argv: string[]): { own: string[]; rest: string[] } {
@@ -68,13 +72,18 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
   if (FOR_TOOLS.has(command.name)) return HANDLERS[command.name]!(call);
 
   for (const l of upgraded) say(ctx, `· ${l}`);
+  // A harness that was picked before it was here: added now that someone is at the terminal to see it. An agent's
+  // command or a background one leaves it, since it may run in a sandbox or with nobody looking.
+  if (ctx.look.width && !ctx.dryRun && !SETS_UP.has(command.name)) {
+    const cfg = tryConfig(ctx);
+    const added = cfg ? addArrived(ctx, cfg) : [];
+    if (added.length && cfg!.git) gitCommit(ctx, `friday: install ${added.map((a) => a.id).join(', ')}`);
+  }
   const code = await HANDLERS[command.name]!(call);
   if (ctx.dryRun && command.name !== 'install') say(ctx, '\nA dry run: nothing was changed.');
   // Beside the answer, not in it: on stderr, and only for a person.
   if (ctx.look.width) {
     if (editedByHand(ctx)) ctx.note(paint(ctx, '\nfriday.json was edited. `friday sync` brings your harnesses in line with it.'));
-    const here = command.name === 'status' || command.name === 'doctor' ? [] : arrived(ctx, tryConfig(ctx) ?? DEFAULT_CONFIG);
-    if (here.length) ctx.note(paint(ctx, `\n${list(here.map((a) => a.name))} ${here.length > 1 ? 'are' : 'is'} on this computer now. \`friday sync\` adds Friday.`));
     if (command.name !== 'update') updateNotice(ctx, tryConfig(ctx));
   }
   return code;

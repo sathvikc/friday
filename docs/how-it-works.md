@@ -141,7 +141,7 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 
 ### A harness you don't have yet
 
-Pick one that isn't on this computer and Friday only notes it, under `waiting` in `friday.json`: no files, no folders. Nothing runs to watch for it. When Friday runs anyway (a command, or a chat starting in another harness), it takes one quick look, and once the harness is there it says so; `friday sync` or `friday install <harness>` then adds it. If Friday just can't find it, `friday install <harness> --anyway` adds it at once. A folder that holds only Friday's own files never counts as the harness, and `friday uninstall` removes the folders Friday made, when they are empty.
+Pick one that isn't on this computer and Friday only notes it, under `waiting` in `friday.json`: no files, no folders. Nothing runs to watch for it. When Friday runs anyway, it takes one quick look: the next `friday` command you run in a terminal adds it and says so, and a chat starting in another harness mentions it. `friday install <harness>` adds it at once. If Friday just can't find it, `friday install <harness> --anyway` adds it at once. A folder that holds only Friday's own files never counts as the harness, and `friday uninstall` removes the folders Friday made, when they are empty.
 
 ### Adding a harness
 
