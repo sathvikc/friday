@@ -234,7 +234,8 @@ export function fetchOrigin(ctx: Ctx, root = sourceRoot(), exec: Exec = realExec
   if (!r.ok) throw new FridayError(`Couldn't reach Friday's repository: ${lastLines(r, 2)}`);
 }
 
-const lastLines = (r: { output: string }, n: number) => r.output.trim().split('\n').slice(-n).join(' ');
+/** The end of what a command said, without npm's pointer to its own log. */
+const lastLines = (r: { output: string }, n: number) => r.output.trim().split('\n').filter((l) => l.trim() && !/complete log of this run/.test(l)).slice(-n).join(' ');
 
 /**
  * `friday update`, in the clone Friday runs from. It follows releases (the newest `vX.Y.Z` tag; `main` while

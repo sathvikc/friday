@@ -2,6 +2,10 @@ name: ci
 on:
   push:
   pull_request:
+# A newer push makes the older run pointless, and Mac runners are few.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     strategy:
