@@ -162,6 +162,16 @@ export interface AdapterSpec {
     tier?: string[];
     /** What install offers for background work: usually the tool's cheapest capable setting. */
     recommended?: { model?: string; effort?: string; tier?: string };
+    /** Getting that command, for someone who has the app or the editor extension but not it. From the tool's own docs. */
+    cli?: {
+      install: string | { default: string; win32: string };
+      docs?: string;
+      /** Another way worth knowing. */
+      note?: string;
+      signIn?: string;
+      /** Arguments that make it exit 0 when signed in and something else when not. */
+      signedIn?: string[];
+    };
   };
   /** The tool's models: what Friday ships, plus what the tool's own CLI lists (see models.ts). */
   models?: {

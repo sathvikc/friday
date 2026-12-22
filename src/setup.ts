@@ -3,8 +3,9 @@ import { type Config, DEFAULT_CONFIG, loadConfig, markApplied, saveConfig, tryCo
 import type { AdapterSpec, ModelInfo } from './adapters/types.js';
 import { detectAdapter, loadAdapters } from './adapters/registry.js';
 import { archiveSessions } from './archive.js';
+import { command, findCli, waitForCli } from './clis.js';
 import { withBackup } from './backup.js';
-import { findBin, readText, writeText } from './fsx.js';
+import { readText, writeText } from './fsx.js';
 import { gitCommit } from './git.js';
 import { initHome } from './home.js';
 import { importFrom } from './import.js';
@@ -61,21 +62,29 @@ export function defaultChoices(ctx: Ctx): Choices {
 
 // ---------- picking who works in the background ----------
 
-/** Tools that can work in the background here: the ones with a command Friday can run. */
-export function backgroundTools(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): AdapterSpec[] {
-  const rctx = runnerCtx(ctx, cfg);
-  return tools.filter((a) => a.headless && findBin(a.headless.argv[0]!, rctx));
-}
+/** Tools that can work in the background: the ones with a terminal command, installed yet or not. */
+export const backgroundTools = (tools: AdapterSpec[]): AdapterSpec[] => tools.filter((a) => a.headless);
 
 const TYPE = '\0type';
 const DEFAULT = '\0default';
 
-async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<JobRunner> {
-  let adapter = tools[0]!;
-  if (tools.length > 1) {
-    say(ctx, '\n  Which tool?');
-    adapter = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, value: a, on: i === 0 })));
+/** A tool whose command is here, installing it along the way when it isn't; null when the person skips. */
+async function pickTool(ctx: Ctx, tools: AdapterSpec[]): Promise<AdapterSpec | null> {
+  for (;;) {
+    let adapter = tools[0]!;
+    if (tools.length > 1) {
+      const have = tools.map((a) => !!findCli(ctx, a));
+      say(ctx, '\n  Which tool?');
+      adapter = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `needs its ${command(a)} command first`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
+    }
+    const next = await waitForCli(ctx, adapter, tools.length > 1);
+    if (next !== 'other') return next === 'ready' ? adapter : null;
   }
+}
+
+async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<JobRunner | null> {
+  const adapter = await pickTool(ctx, tools);
+  if (!adapter) return null;
   const known = step(ctx, `Asking ${adapter.name} for its models`, () => modelsFor(runnerCtx(ctx, cfg), cfg, adapter), (m) => (m.length ? `${adapter.name} lists ${plural(m.length, 'model')}` : `${adapter.name} doesn't list its models`));
   const rec = adapter.headless!.recommended;
   say(ctx, `\n  Which model of ${adapter.name}?`);
@@ -102,12 +111,13 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
   return runner;
 }
 
-/** Ask which tools do background work, with which model, and how they share it. */
+/** Ask which tools do background work, with which model, and how they share it. None picked: the person skipped. */
 export async function pickRunners(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<{ runners: JobRunner[]; order: Config['job']['order'] }> {
   const runners: JobRunner[] = [];
   const name = (r: JobRunner) => describeRunner(r, tools.find((a) => a.id === r.tool)?.name);
   do {
     const r = await pickRunner(ctx, cfg, tools);
+    if (!r) break;
     if (!runners.some((x) => name(x) === name(r))) runners.push(r);
     say(ctx, `  ✓ ${runners.map(name).join(', then ')}\n`);
   } while (await confirm(ctx, 'Add another, to step in or share the work?', false));
@@ -160,7 +170,8 @@ const learning = (c: Choices): string => {
 function steps(ctx: Ctx): Step[] {
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
   const chats = (c: Choices) => c.tools.reduce((n, a) => n + adapterSources(ctx, a).length, 0);
-  const notes = (c: Choices) => c.tools.reduce((n, a) => n + importFrom(quiet(ctx), a).files.length, 0);
+  const noteFiles = (c: Choices) => [...new Set(c.tools.flatMap((a) => importFrom(quiet(ctx), a).files.map((f) => f.source)))];
+  const notes = (c: Choices) => noteFiles(c).length;
   return [
     {
       name: 'Tools',
@@ -205,7 +216,9 @@ function steps(ctx: Ctx): Step[] {
           c.notes = false;
           return;
         }
-        c.notes = await confirm(ctx, `Copy ${plural(n, 'file')}?`, c.notes);
+        for (const f of noteFiles(c).slice(0, 6)) say(ctx, `      ${pretty(f, ctx)}`);
+        if (n > 6) say(ctx, `      and ${n - 6} more`);
+        c.notes = await confirm(ctx, `Copy ${n === 1 ? 'it' : `these ${n}`}?`, c.notes);
       },
       answer: (c) => (c.notes && notes(c) ? `Copy ${plural(notes(c), 'file')}` : 'Copy nothing'),
     },
@@ -225,17 +238,25 @@ function steps(ctx: Ctx): Step[] {
       about: `Friday can read your finished chats while you work and pick up what's worth remembering: facts about you and your projects, decisions, open work. One of your tools does it, on that tool's quota: at most ${cfg.job.callsPerDay} model calls a day. You pick the tool and model.`,
       later: '`friday job on`, `friday job off`, `friday job use`',
       ask: async (c) => {
-        const able = backgroundTools(ctx, cfg, c.tools);
+        const able = backgroundTools(c.tools);
         if (!able.length) {
-          say(ctx, `  Not possible yet: it needs the terminal command of one of your tools (${list(c.tools.filter((a) => a.headless).map((a) => `\`${a.headless!.argv[0]}\``)) || 'none of these has one'}), and none is on this computer.`);
+          say(ctx, '  None of the tools you picked can do this.');
           c.learn.on = false;
           return;
         }
         c.learn.on = await confirm(ctx, 'Turn it on?', c.learn.on);
         if (!c.learn.on) return;
-        const now = c.learn.runners.filter((r) => able.some((a) => a.id === r.tool));
+        const now = c.learn.runners.filter((r) => able.some((a) => a.id === r.tool && findCli(ctx, a)));
         if (now.length && (await confirm(ctx, `Keep ${now.map((r) => describeRunner(r, able.find((a) => a.id === r.tool)!.name)).join(', then ')}?`, true))) c.learn.runners = now;
-        else Object.assign(c.learn, await pickRunners(ctx, cfg, able));
+        else {
+          const picked = await pickRunners(ctx, cfg, able);
+          if (!picked.runners.length) {
+            c.learn.on = false;
+            say(ctx, '  Background learning stays off. Set it up any time with `friday job on`.');
+            return;
+          }
+          Object.assign(c.learn, picked);
+        }
         if (c.oldChats) c.learn.backfill = await askBackfill(ctx, c.learn.backfill);
       },
       answer: learning,
@@ -245,7 +266,7 @@ function steps(ctx: Ctx): Step[] {
           {
             name: 'The `friday` command',
             about: `To run \`friday\` from any terminal, its folder has to be on your PATH. Friday can add one line to ${pretty(shellProfile(ctx)!, ctx)}.`,
-            later: '`friday uninstall` takes the line out again',
+            later: `delete the lines between "friday:start" and "friday:end" in ${pretty(shellProfile(ctx)!, ctx)}`,
             ask: async (c: Choices) => {
               c.path = (await confirm(ctx, 'Add it?', true)) ? shellProfile(ctx) : undefined;
             },

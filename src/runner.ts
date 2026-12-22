@@ -4,7 +4,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty } from './context.js';
 import type { Config } from './config.js';
-import { findBin, readJson, readText, resolveCmdShim, writeText } from './fsx.js';
+import { describeRunner } from './models.js';
+import { findCli } from './clis.js';
+import { readJson, readText, resolveCmdShim, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
@@ -100,7 +102,7 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
     const fill = (a: string) =>
       a === '{prompt}' ? prompt : a.replace('{promptFile}', promptFile).replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
     const argv = [...spec.argv, ...extra].map(fill);
-    const bin = path.isAbsolute(argv[0]!) ? argv[0]! : findBin(argv[0]!, ctx);
+    const bin = findCli(ctx, adapter);
     if (!bin) throw new ToolMissing(`${argv[0]} isn't on PATH for the background job.`);
     // Never through a shell: the prompt is text from the user's sessions. A Windows shim is run as what it wraps.
     let command = bin;
@@ -212,7 +214,7 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
       answer = (opts.run ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
       res.started = true;
     } catch (e) {
-      res.errors.push(`${runnerName(r)}: ${(e as Error).message}`);
+      res.errors.push(`${describeRunner(r, r.adapter.name)}: ${(e as Error).message}`);
       if (e instanceof PromptTooLong) res.unusable = res.errors.at(-1);
       else if (!(e instanceof ToolMissing)) res.started = true;
       continue;
@@ -220,7 +222,7 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
     try {
       return { ...res, value: read(answer), by: runnerName(r) };
     } catch (e) {
-      res.unusable = `${runnerName(r)}: ${(e as Error).message}`;
+      res.unusable = `${describeRunner(r, r.adapter.name)}: ${(e as Error).message}`;
       res.errors.push(res.unusable);
     }
   }

@@ -21,7 +21,7 @@ import { loadSubagents } from './subagents.js';
 import { SKILLS } from './templates.js';
 import { readQueue } from './toolqueue.js';
 import { loadTools } from './tools.js';
-import { ago, list, plural, rows, title } from './ui.js';
+import { ago, list, plural, rows, style, title } from './ui.js';
 
 /**
  * `friday status`: one screen on what Friday has going on, read without a model. What runs, what waits for the
@@ -106,7 +106,7 @@ function projects(ctx: Ctx): string[] {
     .filter((p) => p.facts.summary.length || p.facts.preferences.length || p.facts.learned.length)
     .sort((a, b) => changed(b.project) - changed(a.project))
     .slice(0, 5)
-    .map((p) => `  ${title(ctx, p.project)}  ${p.facts.summary[0] ?? 'No summary yet.'}`);
+    .flatMap((p) => [`  ${style(ctx, 'bold', p.project)}`, `    ${p.facts.summary[0] ?? 'No summary yet.'}`]);
 }
 
 /** What the user or their agents made. Friday's own skills are always there, so they aren't counted. */

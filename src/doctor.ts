@@ -2,13 +2,14 @@ import { type Ctx, pretty } from './context.js';
 import { type Config, configPath, configProblems, editedByHand } from './config.js';
 import { detectAdapter, loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
+import { findCli, howToInstall } from './clis.js';
 import { extractBlock, wrapBlock } from './block.js';
 import { findBin, readText } from './fsx.js';
 import { gitLastError, isRepo } from './git.js';
 import { fileModeContent, instructionTarget, renderInstructions } from './instructions.js';
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
-import { jobRunners } from './runner.js';
+import { jobRunners, runnerCtx } from './runner.js';
 import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, staleBuild } from './self.js';
 import { list, plural, title } from './ui.js';
 
@@ -42,6 +43,8 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
   if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
   if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no tool is picked for it: `friday job use`');
+
+  for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));
 
   section('Memory');
   for (const c of capStatus(ctx, cfg)) {

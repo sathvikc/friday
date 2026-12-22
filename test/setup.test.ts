@@ -258,6 +258,39 @@ test('setup: pick tools, a name, a model and order; change a step at the review;
   assert.ok(again.said.some((l) => l.includes('how Friday is set up now')));
 });
 
+test('setup: a tool whose command is missing says how to install it, looks again, and can be skipped', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home } = sandbox();
+  chat(home, 's1', 1);
+  const bin = path.join(home, '.local/bin');
+  const install = () => {
+    put(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1 $2" = "auth status" ] && exit $([ -f "${home}/signed-in" ] && echo 0 || echo 1)\nexit 0\n`);
+    fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  };
+
+  // Skipped: everything else is set up, and learning is off.
+  const skip = person(ctx, ['', '', '', '', 'y', '2', '1']);
+  assert.equal(await run(['install', '--no-mcp'], skip.ctx), 0, skip.said.join('\n'));
+  assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*stays off\. Set it up any time with `friday job on`/);
+  assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).job.enabled], [['claude'], false]);
+
+  // Later, with `friday job on`: still missing, then installed in another terminal, then signed in.
+  const answers = Array<string>(7).fill('');
+  const later = person(ctx, answers);
+  const ask = later.ctx.prompt;
+  let asked = 0;
+  assert.equal(await run(['job', 'on'], { ...later.ctx, prompt: (q) => {
+    asked++;
+    if (asked === 2) install();
+    if (asked === 3) put(path.join(home, 'signed-in'), '');
+    return ask(q);
+  } }), 0, later.said.join('\n'));
+  const text = later.said.join('\n');
+  assert.match(text, /`claude` isn't there yet[\s\S]*✓ Found `claude` in ~\/\.local\/bin[\s\S]*isn't signed in yet[\s\S]*claude auth login/);
+  const cfg = loadConfig(ctx);
+  assert.deepEqual([cfg.job.enabled, cfg.job.runners.map((r) => r.tool)], [true, ['claude']]);
+  assert.ok(cfg.job.path?.split(path.delimiter).includes(bin), 'the scheduled job gets the folder it was found in');
+});
+
 test('setup: stopping, or Ctrl-C at any question, changes nothing', async () => {
   const { ctx, home } = sandbox();
   fs.mkdirSync(path.join(home, '.claude/projects'), { recursive: true });

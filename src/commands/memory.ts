@@ -37,7 +37,10 @@ const recallNotes: Handler = (c) => {
   const limit = Number(c.str('limit') ?? 20);
   const query = c.text();
   const hits = recall(ctx, query, limit);
-  const clip = (t: string) => (t.length > RECALL_LINE_MAX ? `${t.slice(0, RECALL_LINE_MAX - 1).trimEnd()}…` : t);
+  const clip = (line: string) => {
+    const t = line.replace(/\s#distilled$/, '');
+    return t.length > RECALL_LINE_MAX ? `${t.slice(0, RECALL_LINE_MAX - 1).trimEnd()}…` : t;
+  };
   const at = (h: Hit) => style(ctx, 'dim', `${path.relative(ctx.fridayHome, h.file).split(path.sep).join('/')}:${h.line}`);
   for (const h of hits) c.out(`${at(h)}  ${clip(h.text)}`);
   // Then past chats, when asked, or when memory only half matches: a stray word in SOUL.md shouldn't hide the answer.

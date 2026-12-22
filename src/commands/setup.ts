@@ -22,6 +22,7 @@ import { mcpChanges, mcpWarnings, registerMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
 import { noteUpdate } from '../notice.js';
 import { confirm, pickOne } from '../prompts.js';
+import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
 import { applySchedule, removeSchedule } from '../schedule.js';
 import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
@@ -253,10 +254,9 @@ const config: Handler = (c) => {
     for (const s of SETTINGS) {
       const v = getSetting(cfg, s.key);
       const changed = JSON.stringify(v) !== JSON.stringify(getSetting(DEFAULT_CONFIG, s.key));
-      const group = s.key.includes('.') ? s.key.split('.')[0]! : 'general';
-      if (group !== section) c.say();
-      section = group;
-      const value = shown(v);
+      if (s.group !== section) c.say(`\n${style(ctx, 'bold', s.group)}`);
+      section = s.group;
+      const value = s.key === 'job.runners' && cfg.job.runners.length ? cfg.job.runners.map(runnerName).join(', ') : shown(v);
       c.say(`  ${s.key.padEnd(Math.max(...keys))}  ${changed ? style(ctx, 'green', value) : value}`);
       c.say(`  ${' '.repeat(Math.max(...keys))}  ${style(ctx, 'dim', `${s.about}${s.command ? `. Set with ${s.command}` : ''}`)}`);
     }

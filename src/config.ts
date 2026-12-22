@@ -189,6 +189,8 @@ export function configPath(ctx: Ctx): string {
 type Kind = 'on/off' | 'number' | 'text' | 'list' | 'other';
 
 export interface Setting {
+  /** The heading `friday config` lists it under. */
+  group: string;
   key: string;
   kind: Kind;
   about: string;
@@ -200,37 +202,37 @@ export interface Setting {
 
 /** Every setting a person would change, as `friday config` lists them. */
 export const SETTINGS: Setting[] = [
-  { key: 'harnesses', kind: 'list', about: 'Tools Friday is in', command: 'friday install' },
-  { key: 'git', kind: 'on/off', about: 'Keep the history of your memory, so `friday undo` works' },
-  { key: 'hooks', kind: 'on/off', about: 'Give each session notes about its project, and capture it at the end' },
-  { key: 'capture', kind: 'text', choices: ['full', 'pointer', 'off'], about: 'What to keep of a session: its messages, one line pointing at it, or nothing' },
-  { key: 'chats.since', kind: 'text', about: 'Chats Friday may read: "all", or only those used since a date like 2026-12-22' },
-  { key: 'scrub', kind: 'on/off', about: 'Replace keys, tokens and passwords in copied chats' },
-  { key: 'servers', kind: 'other', about: 'MCP servers every tool gets', command: 'friday server' },
-  { key: 'job.enabled', kind: 'on/off', about: 'Learn from finished chats in the background' },
-  { key: 'job.runners', kind: 'other', about: 'Tools and models that do background work', command: 'friday job use' },
-  { key: 'job.order', kind: 'text', choices: ['in-order', 'take-turns'], about: 'How several share it: the next only when the first fails, or taking turns' },
-  { key: 'job.every', kind: 'number', about: 'Minutes between background runs' },
-  { key: 'job.callsPerDay', kind: 'number', about: 'Most model calls a day' },
-  { key: 'job.callsPerRun', kind: 'number', about: 'Most model calls a run' },
-  { key: 'job.backfillDays', kind: 'other', about: 'Days of older chats to learn from, or "all"', command: 'friday job on --backfill <days|all>' },
-  { key: 'curator.enabled', kind: 'on/off', about: 'Set aside skills, tools and topics nobody uses, once a week' },
-  { key: 'curator.staleDays', kind: 'number', about: 'Days unused before one is called stale' },
-  { key: 'curator.archiveDays', kind: 'number', about: 'Days unused before one is set aside' },
-  { key: 'activity.enabled', kind: 'on/off', about: 'Log what happens in your trackers and code hosts' },
-  { key: 'activity.every', kind: 'number', about: 'Minutes between looks at them' },
-  { key: 'activity.sources', kind: 'other', about: 'The saved tools or commands that report it', command: 'friday config edit' },
-  { key: 'facts.confirmAfter', kind: 'number', about: 'Chats that must show a project fact before it is used' },
-  { key: 'recent.days', kind: 'number', about: 'Days of notes every session starts with' },
-  { key: 'context.maxChars', kind: 'number', about: 'Characters of project notes a session starts with' },
-  { key: 'caps.soul', kind: 'number', about: 'Most characters in SOUL.md' },
-  { key: 'caps.user', kind: 'number', about: 'Most characters in USER.md' },
-  { key: 'caps.rules', kind: 'number', about: 'Most characters in RULES.md' },
-  { key: 'caps.memory', kind: 'number', about: 'Most characters in MEMORY.md' },
-  { key: 'lean.harnesses', kind: 'list', about: 'Tools that get the short instructions' },
-  { key: 'backups.keep', kind: 'number', about: "Backups to keep of your tools' files" },
-  { key: 'update.check', kind: 'on/off', about: 'Say when a new version is out, looking once a day' },
-  { key: 'update.channel', kind: 'text', choices: ['release', 'branch'], about: 'What `friday update` follows', command: 'friday update --branch <name>' },
+  { group: 'General', key: 'harnesses', kind: 'list', about: 'Tools Friday is in', command: 'friday install' },
+  { group: 'General', key: 'servers', kind: 'other', about: 'MCP servers every tool gets', command: 'friday server' },
+  { group: 'General', key: 'hooks', kind: 'on/off', about: 'Give each session notes about its project, and capture it at the end' },
+  { group: 'General', key: 'git', kind: 'on/off', about: 'Keep the history of your memory, so `friday undo` works' },
+  { group: 'Your chats', key: 'capture', kind: 'text', choices: ['full', 'pointer', 'off'], about: 'What to keep of a session: its messages, one line pointing at it, or nothing' },
+  { group: 'Your chats', key: 'chats.since', kind: 'text', about: 'Chats Friday may read: "all", or only those used since a date like 2026-12-22' },
+  { group: 'Your chats', key: 'scrub', kind: 'on/off', about: 'Replace keys, tokens and passwords in copied chats' },
+  { group: 'Background learning', key: 'job.enabled', kind: 'on/off', about: 'Learn from finished chats in the background' },
+  { group: 'Background learning', key: 'job.runners', kind: 'other', about: 'Tools and models that do background work', command: 'friday job use' },
+  { group: 'Background learning', key: 'job.order', kind: 'text', choices: ['in-order', 'take-turns'], about: 'How several share it: the next only when the first fails, or taking turns' },
+  { group: 'Background learning', key: 'job.every', kind: 'number', about: 'Minutes between background runs' },
+  { group: 'Background learning', key: 'job.callsPerDay', kind: 'number', about: 'Most model calls a day' },
+  { group: 'Background learning', key: 'job.callsPerRun', kind: 'number', about: 'Most model calls a run' },
+  { group: 'Background learning', key: 'job.backfillDays', kind: 'other', about: 'Days of older chats to learn from, or "all"', command: 'friday job on --backfill <days|all>' },
+  { group: 'Weekly tidy', key: 'curator.enabled', kind: 'on/off', about: 'Set aside skills, tools and topics nobody uses, once a week' },
+  { group: 'Weekly tidy', key: 'curator.staleDays', kind: 'number', about: 'Days unused before one is called stale' },
+  { group: 'Weekly tidy', key: 'curator.archiveDays', kind: 'number', about: 'Days unused before one is set aside' },
+  { group: 'Trackers and code hosts', key: 'activity.enabled', kind: 'on/off', about: 'Log what happens in your trackers and code hosts' },
+  { group: 'Trackers and code hosts', key: 'activity.every', kind: 'number', about: 'Minutes between looks at them' },
+  { group: 'Trackers and code hosts', key: 'activity.sources', kind: 'other', about: 'The saved tools or commands that report it', command: 'friday config edit' },
+  { group: 'What each chat starts with', key: 'facts.confirmAfter', kind: 'number', about: 'Chats that must show a project fact before it is used' },
+  { group: 'What each chat starts with', key: 'recent.days', kind: 'number', about: 'Days of notes every session starts with' },
+  { group: 'What each chat starts with', key: 'context.maxChars', kind: 'number', about: 'Characters of project notes a session starts with' },
+  { group: 'What each chat starts with', key: 'caps.soul', kind: 'number', about: 'Most characters in SOUL.md' },
+  { group: 'What each chat starts with', key: 'caps.user', kind: 'number', about: 'Most characters in USER.md' },
+  { group: 'What each chat starts with', key: 'caps.rules', kind: 'number', about: 'Most characters in RULES.md' },
+  { group: 'What each chat starts with', key: 'caps.memory', kind: 'number', about: 'Most characters in MEMORY.md' },
+  { group: 'What each chat starts with', key: 'lean.harnesses', kind: 'list', about: 'Tools that get the short instructions' },
+  { group: 'Upkeep', key: 'backups.keep', kind: 'number', about: "Backups to keep of your tools' files" },
+  { group: 'Upkeep', key: 'update.check', kind: 'on/off', about: 'Say when a new version is out, looking once a day' },
+  { group: 'Upkeep', key: 'update.channel', kind: 'text', choices: ['release', 'branch'], about: 'What `friday update` follows', command: 'friday update --branch <name>' },
 ];
 
 type Tree = Record<string, unknown>;

@@ -692,7 +692,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     state.distilled += count;
     state.pending = p.queue.length - count - ((state.parked ?? 0) - p.parked);
     if (repeatsError) errors.push(repeatsError);
-    if (errors.length) state.lastError = errors.slice(-2).join('; ');
+    if (errors.length) state.lastError = [...new Set(errors)].slice(-2).join('; ');
     else delete state.lastError;
     if ((count || counted) && cfg.git) gitCommit(ctx, count ? `friday: learn from ${plural(count, 'chat')}` : 'friday: count repeated commands');
     return { ...state, ...(learned.length ? { learned } : {}) };

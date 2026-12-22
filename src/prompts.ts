@@ -48,8 +48,8 @@ function listLines<T>(ctx: Ctx, choices: Array<Choice<T>>, s: ListState, many: b
   });
 }
 
-/** Draw a list and let the keys move it until Enter. */
-function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, many: boolean): Promise<ListState> {
+/** Draw a list and let the keys move it until Enter, or until `watch` has an answer of its own. */
+function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, many: boolean, watch?: () => T | undefined): Promise<T[]> {
   const { stdin, stdout } = process;
   const clip = (l: string) => {
     // One screen line per choice, or redrawing would lose count.
@@ -65,7 +65,14 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
     stdout.write(`${again ? `\x1b[${height}A` : ''}${lines.map((l) => `\x1b[2K${l}\n`).join('')}`);
   };
   return new Promise((resolve, reject) => {
+    const timer = watch && setInterval(() => {
+      const seen = watch();
+      if (seen === undefined) return;
+      stop();
+      resolve([seen]);
+    }, 1500);
     const stop = () => {
+      clearInterval(timer);
       stdin.off('data', onKey);
       stdin.setRawMode(false);
       stdin.pause();
@@ -87,7 +94,7 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
       }
       if (s.done) {
         stop();
-        resolve(s);
+        resolve(choices.filter((_c, i) => s.on[i]).map((c) => c.value));
       } else draw(true);
     };
     stdout.write('\x1b[?25l');
@@ -99,13 +106,10 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
   });
 }
 
-async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean): Promise<T[]> {
+async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean, watch?: () => T | undefined): Promise<T[]> {
   const start: ListState = { at: Math.max(0, choices.findIndex((c) => c.on)), on: choices.map((c) => !!c.on) };
   if (many) start.at = 0;
-  if (ctx.keys) {
-    const s = await pickWithKeys(ctx, choices, start, many);
-    return choices.filter((_c, i) => s.on[i]).map((c) => c.value);
-  }
+  if (ctx.keys) return pickWithKeys(ctx, choices, start, many, watch);
   const width = Math.max(...choices.map((c) => c.label.length));
   choices.forEach((c, i) => say(ctx, `  ${String(i + 1).padStart(2)}. ${many ? `[${c.on ? 'x' : ' '}] ` : ''}${c.label.padEnd(width)}  ${style(ctx, 'dim', c.hint ?? '')}`.trimEnd()));
   const current = choices.flatMap((c, i) => (c.on ? [i + 1] : []));
@@ -121,7 +125,8 @@ async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean): Prom
 }
 
 export const pickMany = <T>(ctx: Ctx, choices: Array<Choice<T>>): Promise<T[]> => pick(ctx, choices, true);
-export const pickOne = async <T>(ctx: Ctx, choices: Array<Choice<T>>): Promise<T> => (await pick(ctx, choices, false))[0]!;
+/** `watch` is asked every moment while the list is open; what it answers is the pick. */
+export const pickOne = async <T>(ctx: Ctx, choices: Array<Choice<T>>, watch?: () => T | undefined): Promise<T> => (await pick(ctx, choices, false, watch))[0]!;
 
 export async function confirm(ctx: Ctx, question: string, yes: boolean): Promise<boolean> {
   for (;;) {

@@ -108,7 +108,17 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     // Its models are listed per account (`devin models list`, needs a login), so none are shipped.
     // Devin on a work Mac, 2026-12-21: `-p` with no prompt no longer reads stdin; it prints usage naming
     // `devin -p --prompt-file prompt.txt`, so the prompt goes in a file.
-    headless: { argv: ['devin', '-p', '--prompt-file', '{promptFile}', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'], model: ['--model', '{model}'] },
+    headless: {
+      argv: ['devin', '-p', '--prompt-file', '{promptFile}', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'],
+      model: ['--model', '{model}'],
+      // docs.devin.ai/cli and /cli/reference/commands, 2026-12-22. `devin auth status` exists; its exit code isn't documented.
+      cli: {
+        install: { default: 'curl -fsSL https://cli.devin.ai/install.sh | bash', win32: 'irm https://static.devin.ai/cli/setup.ps1 | iex' },
+        note: 'On an enterprise plan, Devin Desktop can add it too: "Install Devin CLI" in its Command Palette.',
+        docs: 'https://docs.devin.ai/cli',
+        signIn: 'devin auth login',
+      },
+    },
     // docs.devin.ai/cli/reference/commands: `devin models list` (needs a login, so Friday doesn't run it); /model in a session.
     models: { find: 'Run `devin models list` in another terminal, or type /model in a Devin session. A family name like `swe` or `sonnet` means its newest model.' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
@@ -201,6 +211,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       // 2026-12-21, Copilot's own error on a work Mac: "The `efficiency` Auto profile is no longer available.
       // Set --auto-tier to balance or intelligence." (`copilot help config` 1.0.129 still lists it.)
       recommended: { model: 'fusion', tier: 'balance' },
+      // docs.github.com "Installing GitHub Copilot CLI", 2026-12-22; `copilot login --help` (1.0.129). No command says whether it's signed in.
+      cli: {
+        install: { default: 'curl -fsSL https://gh.io/copilot-install | bash', win32: 'winget install GitHub.Copilot' },
+        docs: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+        signIn: 'copilot login',
+      },
     },
     models: {
       discover: { argv: ['copilot', 'help', 'config'], format: 'copilot-config-help' },
@@ -274,6 +290,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       model: ['-m', '{model}'],
       effort: ['-c', 'model_reasoning_effort={effort}'],
       recommended: { model: 'gpt-6-luna', effort: 'low' },
+      // README of @openai/codex 0.179.0; `codex login status` exits 1 when not logged in (run, 0.179.0).
+      cli: {
+        install: { default: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', win32: 'irm https://chatgpt.com/codex/install.ps1 | iex' },
+        docs: 'https://github.com/openai/codex#readme',
+        signIn: 'codex login',
+        signedIn: ['login', 'status'],
+      },
     },
     // codex 0.174: `codex debug models` prints the catalog (context, effort levels) as JSON, no login needed.
     models: {
@@ -346,6 +369,13 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       model: ['--model', '{model}'],
       effort: ['--effort', '{effort}'],
       recommended: { model: 'haiku', effort: 'low' },
+      // code.claude.com/docs/en/troubleshoot-install, 2026-12-22; `claude auth status` exits 1 when not logged in (run).
+      cli: {
+        install: { default: 'curl -fsSL https://claude.ai/install.sh | bash', win32: 'irm https://claude.ai/install.ps1 | iex' },
+        docs: 'https://code.claude.com/docs/en/setup',
+        signIn: 'claude auth login',
+        signedIn: ['auth', 'status'],
+      },
     },
     // Claude Code has no command that lists models; these are the aliases it takes, at API list prices.
     models: {

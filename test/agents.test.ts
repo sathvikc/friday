@@ -536,7 +536,7 @@ test('tool queue: an idea the model can\'t draft readably is blocked after two t
   };
   const first = buildQueuedTools(ctx, cfg, { runner: garbled });
   assert.deepEqual([first.drafted, first.blocked], [[], []]);
-  assert.match(first.error!, /claude: /);
+  assert.match(first.error!, /Claude Code \(default model\): /);
   assert.equal(readQueue(ctx)[0]!.tries, 1, 'counted, still proposed');
   const second = buildQueuedTools(ctx, cfg, { runner: garbled });
   assert.deepEqual(second.blocked, ['gl-mr-threads']);

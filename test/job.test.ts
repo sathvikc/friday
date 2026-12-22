@@ -241,7 +241,7 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
   assert.deepEqual(jobRunners(ctx, loadConfig(ctx)), [], 'Friday never picks a tool for the user');
   await cli(ctx, 'job', 'use', 'devin');
   assert.deepEqual(jobRunners(ctx, loadConfig(ctx)).map((r) => r.tool), ['devin'], 'Devin runs headless too');
-  await assert.rejects(cli(ctx, 'job', 'use'), /Background work needs one of your tools' own commands \(devin\)/);
+  await assert.rejects(cli(ctx, 'job', 'use'), /Devin needs its terminal command, `devin`[\s\S]*Install it with:\n +curl -fsSL https:\/\/cli\.devin\.ai/);
 });
 
 test('job plan: live projects first, busiest next, each project oldest first, batched per project, within budget, runners in order', async () => {
@@ -297,7 +297,7 @@ test('job plan: live projects first, busiest next, each project oldest first, ba
   assert.equal(s.pending, 1);
   assert.equal(s.calls, 2);
   assert.equal(s.tool, 'codex/gpt-5-mini');
-  assert.match(s.lastError!, /claude\/haiku: usage limit reached/);
+  assert.match(s.lastError!, /Claude Code \(haiku\): usage limit reached/);
   assert.ok(read('.friday/memory/journal/2025-01-05.md')!.includes('[claude · billing] billing retries were dropped by a 5s timeout #distilled'), 'note dated by its own session');
 
   assert.equal(runJob(ctx, cfg, { runner }).distilled, 7, 'third call of the day');
@@ -353,7 +353,7 @@ test('job: a batch whose answer can\'t be used never stops learning; it is set a
   const first = runJob(ctx, cfg, { runner });
   assert.equal(first.distilled, 1, 'docs is learned even though billing failed');
   assert.ok(!prompts.some((p) => p.includes('ZEBRA')), "billing's later session waits: never read before the earlier one");
-  assert.match(first.lastError!, /claude\/haiku: .*JSON/);
+  assert.match(first.lastError!, /Claude Code \(haiku\): .*JSON/);
   runJob(ctx, cfg, { runner });
   const third = runJob(ctx, cfg, { runner });
   assert.equal(third.parked, 1);
@@ -488,8 +488,8 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   await cli(pctx, 'install', 'claude', '--no-mcp');
   await run(['models'], { ...pctx, out: (l) => lines.push(l) });
   const text = lines.join('\n');
-  assert.match(text, /Devin\n {2}! Its command, `devin`, isn't on this computer/, 'an installed tool whose CLI is missing offers no models');
-  assert.match(text, /GitHub Copilot\n {2}Suggested for background work: \(fusion, balance tier\)\n {2}To see them in GitHub Copilot itself: /);
+  assert.match(text, /Devin\n {2}! Devin needs its terminal command, `devin`/, 'an installed tool whose CLI is missing offers no models');
+  assert.match(text, /GitHub Copilot\n {2}Suggested for background work: fusion, balance tier\n {2}To see them in GitHub Copilot itself: /);
   assert.match(text, /fusion\s+varies\s+balance, intelligence/);
   assert.match(text, /claude-sonnet-5\.5/, 'Copilot list read from `copilot help config`');
   assert.match(text, /gpt-6-luna\s+272K\s+low, medium\s+-\s+GPT-6-Luna: Fast and affordable/);
@@ -526,7 +526,7 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   const s = runJob(pctx, loadConfig(pctx));
   assert.equal(s.distilled, 1, s.lastError);
   assert.equal(s.tool, 'codex/gpt-6-luna/low');
-  assert.match(s.lastError!, /copilot\/fusion\/balance: .*JSON/);
+  assert.match(s.lastError!, /GitHub Copilot \(fusion, balance tier\): .*JSON/);
   const cargs = read('copilot.args')!;
   assert.ok(cargs.startsWith('-p\nBelow is a conversation') && cargs.includes(said), 'Copilot gets the prompt as an argument');
   assert.ok(read('copilot.args')!.includes('--model\nfusion\n--auto-tier\nbalance'));
@@ -719,7 +719,7 @@ test('status: what runs, what waits for the user, what was learned and where wor
   assert.match(text, /Ideas        1 idea, release-notes: `friday ideas`/);
   assert.match(text, /Open work    1 task your chats left open, in ledger/);
   assert.match(text, /Topics       kafka/);
-  assert.match(text, /Projects\n  ledger  Pool raised to 50\. \(2026-12-07\)/);
+  assert.match(text, /Projects\n  ledger\n    Pool raised to 50\. \(2026-12-07\)/);
 });
 
 test('job: Devin gets the prompt in a file, and a runner missing from PATH costs no call', { skip: process.platform === 'win32' }, async () => {

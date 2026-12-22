@@ -241,7 +241,9 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
     }
     out.push(e);
   };
-  for (const a of loadAdapters(ctx)) {
+  // Tools that have Friday first: a skills folder can be shared with one that doesn't.
+  const inUse = (a: AdapterSpec) => cfg.harnesses.includes(a.id);
+  for (const a of loadAdapters(ctx).sort((x, y) => Number(inUse(y)) - Number(inUse(x)))) {
     for (const file of [resolvePath(a.instructions.path, ctx), ...(a.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))]) {
       if (hasBlock(readText(file))) add({ tool: a.id, kind: a.instructions.mode === 'file' ? 'instructions' : 'managed block', path: file });
     }

@@ -5,7 +5,7 @@ import { getAdapter, loadAdapters } from '../adapters/registry.js';
 import { activityLines, describeActivity, pollActivity } from '../activity.js';
 import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from '../curator.js';
 import { doctor } from '../doctor.js';
-import { findBin } from '../fsx.js';
+import { findCli, howToInstall } from '../clis.js';
 import { gitCommit } from '../git.js';
 import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
@@ -38,6 +38,11 @@ const names = (ctx: Ctx, runners: JobRunner[], order: Config['job']['order']) =>
 /** Keep who does background work, saying what looks off: a tool's own list of models can lag, so it isn't an error. */
 function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['job']['order']): void {
   for (const r of runners) {
+    const a = getAdapter(c.ctx, r.tool);
+    if (!findCli(c.ctx, a, true)) {
+      c.say(`! ${howToInstall(c.ctx, a)}`);
+      continue;
+    }
     const problem = checkRunner(modelsFor(c.ctx, cfg, getAdapter(c.ctx, r.tool)), r);
     if (problem) c.say(`! ${problem}. Friday will try it anyway; \`friday models ${r.tool}\` lists the names.`);
   }
@@ -47,16 +52,19 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
 }
 
 async function pick(c: Call, cfg: Config): Promise<boolean> {
-  const tools = backgroundTools(c.ctx, cfg, loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
-  if (!tools.length) {
-    const able = loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id) && a.headless);
-    throw new FridayError(able.length ? `Background work needs one of your tools' own commands (${able.map((a) => a.headless!.argv[0]).join(', ')}), and none is on this computer's PATH.` : "None of your tools can work in the background. `friday install` adds one that can.");
-  }
+  const tools = backgroundTools(loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
+  if (!tools.length) throw new FridayError('None of your tools can work in the background. `friday install` adds one that can.');
   if (!c.ctx.interactive) {
-    const s = suggestedRunners(c.ctx, tools.map((a) => a.id)).map((r) => [r.tool, r.model, r.tier ?? r.effort].filter(Boolean).join('/'));
+    const here = tools.filter((a) => findCli(c.ctx, a, true));
+    if (!here.length) throw new FridayError(tools.map((a) => howToInstall(c.ctx, a)).join('\n'));
+    const s = suggestedRunners(c.ctx, here.map((a) => a.id)).map((r) => [r.tool, r.model, r.tier ?? r.effort].filter(Boolean).join('/'));
     throw new FridayError(`Say who does it: \`friday job use ${s[0]}\`\n${s.length > 1 ? `Also possible here: ${s.slice(1).join(', ')}\n` : ''}Model names: \`friday models\``);
   }
   const r = await pickRunners(c.ctx, cfg, tools);
+  if (!r.runners.length) {
+    c.say('Background learning stays off. Set it up any time with `friday job on`.');
+    return false;
+  }
   c.say();
   useRunners(c, cfg, r.runners, r.order);
   return true;
@@ -85,7 +93,7 @@ const job: Handler = async (c) => {
     case 'on': {
       const given = c.str('backfill');
       let backfill = given === undefined ? undefined : (parseBackfill(given) ?? c.usage(`--backfill takes a number of days or "all", not "${given}".`));
-      if (!jobRunners(ctx, cfg).length) await pick(c, cfg);
+      if (!jobRunners(ctx, cfg).length && !(await pick(c, cfg))) return 0;
       if (backfill === undefined && !cfg.job.liveFrom && ctx.interactive) backfill = await askBackfill(ctx, BACKFILL_DAYS);
       cfg.job.enabled = true;
       saveJob(c, cfg, backfill);
@@ -100,7 +108,7 @@ const job: Handler = async (c) => {
       const order = c.flag('take-turns') ? 'take-turns' : c.flag('in-order') ? 'in-order' : cfg.job.order;
       if (typed.length) useRunners(c, cfg, typed.map((x) => parseRunner(ctx, cfg, x)), order);
       else if ((c.flag('take-turns') || c.flag('in-order')) && cfg.job.runners.length) useRunners(c, cfg, cfg.job.runners, order);
-      else await pick(c, cfg);
+      else if (!(await pick(c, cfg))) return 0;
       if (!cfg.job.enabled && ctx.interactive && (await confirm(ctx, 'Background learning is off. Turn it on?', true))) cfg.job.enabled = true;
       saveJob(c, cfg);
       if (!cfg.job.enabled) c.say('  Background learning is still off: `friday job on`');
@@ -119,7 +127,10 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
     for (const l of describeJob(ctx, cfg)) c.say(l);
     return 0;
   }
-  if (ctx.interactive && !scheduled && !jobRunners(ctx, cfg).length) await pick(c, cfg).then(() => saveConfig(ctx, cfg));
+  if (ctx.interactive && !scheduled && !jobRunners(ctx, cfg).length) {
+    if (!(await pick(c, cfg))) return 0;
+    saveConfig(ctx, cfg);
+  }
   if (!takeLock(ctx, 'run')) {
     c.say('A background round is already running. `friday job` shows how it goes.');
     return 0;
@@ -191,7 +202,7 @@ const models: Handler = (c) => {
   }
   const rctx = runnerCtx(ctx, cfg);
   const all = tools.map((adapter) => {
-    const here = !!adapter.headless && !!findBin(adapter.headless.argv[0]!, rctx);
+    const here = !!adapter.headless && !!findCli(rctx, adapter, true);
     return { adapter, here, models: here ? modelsFor(ctx, cfg, adapter, { refresh: c.flag('refresh') }) : [] };
   });
   if (c.flag('json')) {
@@ -203,12 +214,12 @@ const models: Handler = (c) => {
     if (i) c.say();
     c.say(title(ctx, adapter.name));
     if (!here) {
-      c.say(`  ! Its command, \`${adapter.headless?.argv[0] ?? adapter.id}\`, isn't on this computer, so it can't work in the background.`);
+      c.say(`  ! ${adapter.headless ? howToInstall(ctx, adapter) : "It can't work in the background."}`);
       return;
     }
     const rec = adapter.headless!.recommended;
     usable.push([adapter.id, rec?.model, rec?.tier ?? rec?.effort].filter(Boolean).join('/'));
-    if (rec) c.say(`  Suggested for background work: ${describeRunner({ tool: adapter.id, ...rec }, '').trim()}`);
+    if (rec) c.say(`  Suggested for background work: ${[rec.model, rec.tier && `${rec.tier} tier`, rec.effort && `${rec.effort} effort`].filter(Boolean).join(', ')}`);
     if (adapter.models?.find) c.say(`  To see them in ${adapter.name} itself: ${adapter.models.find}`);
     if (known.length) {
       c.say();
@@ -285,7 +296,7 @@ const digest: Handler = (c) => {
   }
   const lines = digestLines(ctx).filter((l) => c.flag('all') || !l.done);
   c.say(title(ctx, 'Digest', 'what your programs found'));
-  if (!lines.length) c.say(loadPrograms(ctx).some((p) => p.enabled) ? '  Nothing waits for you.' : '  No program is on: `friday program`');
+  if (!lines.length) c.say(loadPrograms(ctx).some((p) => p.enabled) ? '  Nothing waits for you.' : '  Nothing yet. This fills up once an agent of yours is on: `friday program`');
   let day = '';
   for (const l of lines) {
     if (l.day !== day) c.say(`\n  ${style(ctx, 'dim', (day = l.day))}`);
