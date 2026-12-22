@@ -119,7 +119,7 @@ export function buildPrompt(item: QueueItem): string {
 ${fence(item.note)}
 </note>
 
-Answer with JSON only, no prose and no code fence:
+Use no tools and read no files: everything you need is below. Answer with JSON only, no prose and no code fence:
 {"description": "", "system": "", "auth": "token|cookie|cli|none", "secretEnv": "", "args": "", "script": ""}
 or, when the note doesn't name the system's address, the calls or the fields needed:
 {"skip": "<what is missing, in one line>"}
