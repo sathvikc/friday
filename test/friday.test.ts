@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createCtx, type Ctx } from '../src/context.js';
 import { run, parseArgs } from '../src/cli.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { gitEnv, gitLastError, gitLog } from '../src/git.js';
 import { renderTemplate } from '../src/render.js';
 import { recall, routeTeaching } from '../src/memory.js';
@@ -1299,7 +1299,8 @@ test('mcp registration: through each tool\'s CLI, once, removed on uninstall', {
   await cli(c, 'init');
   await cli(c, 'install', 'devin', 'codex', 'copilot');
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
-  assert.ok(calls.some((l) => /^devin mcp add -s user friday -- \S*node\S* \S+cli\.js mcp$/.test(l)), calls.join('\n'));
+  // Started through Friday's launcher, which survives a Node version going away.
+  assert.ok(calls.some((l) => l === `devin mcp add -s user friday -- ${path.join(home, '.local', 'bin', 'friday')} mcp`), calls.join('\n'));
   assert.ok(calls.some((l) => /^codex mcp add friday -- /.test(l)));
   assert.ok(lines.some((l) => l.includes('skipped') && l.includes('copilot mcp add friday --')), 'no copilot CLI: says what to run');
   assert.ok(read('.codex/AGENTS.md')!.includes('Use the `friday` MCP tools'), 'instructions mention MCP only where it is registered');
@@ -1348,7 +1349,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   const claude = JSON.parse(read('.claude/settings.json')!);
   assert.equal(claude.model, 'opus', 'other settings kept');
   assert.deepEqual(claude.hooks.SessionStart[0], userHook, "the user's hook stays first");
-  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /cli\.js" hook start --tool claude$|cli\.js hook start --tool claude$/);
+  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /\.local\/bin\/friday hook start --tool claude$/);
   assert.equal(claude.hooks.SessionEnd[0].hooks[0].timeout, 10);
   assert.ok(claude.hooks.PreCompact);
 
@@ -3668,7 +3669,7 @@ test('sync lists what changed per kind, --diff shows the lines, and friday diff 
   const run2 = async (...argv: string[]) => {
     const got: string[] = [];
     await run(argv, { ...ctx, out: (l) => got.push(l) });
-    return got.filter((l) => !l.startsWith('  mcp ') && !l.startsWith('Backup '));
+    return got.filter((l) => !l.startsWith('  mcp ') && !l.startsWith('Backup ') && !l.startsWith('friday '));
   };
   assert.deepEqual(await run2('sync'), ['GitHub Copilot', '  no changes']);
 
@@ -3693,3 +3694,49 @@ test('sync lists what changed per kind, --diff shows the lines, and friday diff 
   assert.ok(removed.includes('  skills       ~/.agents/skills: deploy removed'), removed.join('\n'));
   assert.deepEqual(await run2('diff'), ['GitHub Copilot', '  nothing would change', 'Every tool is current.']);
 });
+
+test('launcher: runs Friday with any Node, is never written over a foreign file, and goes with uninstall', { skip: process.platform === 'win32' }, async () => {
+  const { launcherText, ensureLauncher, launcherPath, versionLine, checkoutCommit, updateSelf } = await import('../src/self.js');
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--no-import');
+  const file = launcherPath(ctx);
+  assert.ok(read('.local/bin/friday')!.includes('friday launcher'));
+  assert.ok(lines.some((l) => l.includes('export PATH="$HOME/.local/bin:$PATH"')), 'says how to put it on PATH');
+  // The Node it was written with is gone: it falls back to node on PATH.
+  fs.writeFileSync(file, launcherText(ctx, '/nowhere/node'), { mode: 0o755 });
+  const r = spawnSync(file, ['--version'], { encoding: 'utf8', env: { ...process.env, PATH: path.dirname(process.execPath) } });
+  assert.match(r.stdout, /^friday \d+\.\d+\.\d+/, r.stderr);
+  assert.ok((await runOut(ctx, 'files')).some((l) => l.includes('launcher')));
+
+  await cli(ctx, 'uninstall', '--all');
+  assert.equal(fs.existsSync(file), false, 'removed with the last tool');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '#!/bin/sh\necho mine\n');
+  assert.equal(ensureLauncher(ctx).status, 'foreign');
+  assert.equal(read('.local/bin/friday'), '#!/bin/sh\necho mine\n');
+
+  // Version: the branch and commit of the build, and a note when the checkout moved on.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-src-'));
+  put(path.join(root, 'dist/src/build.json'), JSON.stringify({ version: '9.9.9', commit: 'aaaaaaa', branch: 'main' }));
+  put(path.join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  put(path.join(root, '.git/refs/heads/main'), 'bbbbbbbbbbbbbbbb\n');
+  assert.equal(checkoutCommit(root), 'bbbbbbb');
+  assert.match(versionLine(root), /^friday 9\.9\.9 \(main @ aaaaaaa\)\. The source is at bbbbbbb but this build is from aaaaaaa/);
+
+  // Update: pull, install, build, in that order, in the clone; a folder without .git is refused.
+  const calls: string[] = [];
+  const u = updateSelf(ctx, root, (cmd, args, cwd) => {
+    calls.push(`${cmd} ${args.join(' ')} @ ${cwd === root}`);
+    return { ok: true, output: '' };
+  });
+  assert.deepEqual(calls, ['git pull --ff-only @ true', 'npm install --no-audit --no-fund @ true', 'npm run build @ true']);
+  assert.equal(u.before, 'aaaaaaa');
+  assert.throws(() => updateSelf(ctx, home), /isn't a git clone/);
+});
+
+async function runOut(ctx: Ctx, ...argv: string[]): Promise<string[]> {
+  const got: string[] = [];
+  await run(argv, { ...ctx, out: (l) => got.push(l) });
+  return got;
+}

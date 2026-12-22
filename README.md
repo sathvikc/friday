@@ -5,9 +5,11 @@ One personal AI across the coding tools you already have at work: **Devin, GitHu
 Personal agents like OpenClaw and Hermes aren't an option at most companies. The approved coding tools are. Friday turns them into one assistant with a single soul, memory and set of skills, all living in `~/.friday`. It brings no new runtime, no API keys and no vendor for security to review: just markdown files and a small CLI with zero runtime dependencies.
 
 ```
-npm i -g github:sathvikc/friday   # or clone, npm install, npm link
+git clone https://github.com/sathvikc/friday ~/.local/share/friday
+cd ~/.local/share/friday && npm install && npm link   # or: npm i -g github:sathvikc/friday
 friday init --name Jarvis
-friday install                   # pick which tools to combine (found ones pre-selected)
+friday install                   # pick which tools to combine (found ones pre-selected); writes ~/.local/bin/friday
+friday update                    # later: pull, build and sync in one step
 friday teach "I'm a backend engineer on the payments team"
 friday teach "always open PRs as drafts"
 ```
@@ -165,6 +167,8 @@ The built-in checks read whatever source reports `kind: pr` or `kind: ticket` it
 | `friday init [--name N]` | Create `~/.friday`. Safe to re-run: only missing files are created. |
 | `friday install [tool…] [--all\|--yes]` | Add Friday to tools. Asks which ones (found tools pre-selected); `--yes` takes every found tool. |
 | `friday uninstall [tool…] [--all]` | Remove cleanly. |
+| `friday update` | In the clone Friday runs from: `git pull --ff-only`, `npm install`, `npm run build`, then `friday sync`. |
+| `friday version` | The version and the branch and commit this build came from; says when the clone moved on since the last build. `friday sync` prints it first. |
 | `friday sync [--diff]` | Re-render after editing files in `~/.friday` by hand. Lists what changed in each tool by kind (instructions, skills, hooks, subagents, MCP) with line counts; `--diff` adds the changed lines. |
 | `friday diff` | What a sync would change in each tool, line by line. Writes nothing. |
 | `friday status` | What runs in the background, what waits on you, what you built, where your recent projects stand. |

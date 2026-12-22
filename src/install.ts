@@ -9,6 +9,7 @@ import { getAdapter, loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-sandbox.js';
 import { scheduleFiles } from './schedule.js';
+import { isOurLauncher, launcherPath } from './self.js';
 import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './hooks.js';
 import { type SubagentReport, installSubagents, installedSubagents, removeSubagents } from './subagents.js';
 
@@ -258,5 +259,6 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
     if (a.mcp && cfg.mcp?.[a.id]) add({ tool: a.id, kind: 'mcp server', path: resolvePath(a.mcp.config, ctx) });
   }
   for (const f of scheduleFiles(ctx)) if (readText(f) !== null) add({ tool: 'friday', kind: 'background job', path: f });
+  if (isOurLauncher(ctx)) add({ tool: 'friday', kind: 'launcher', path: launcherPath(ctx) });
   return out;
 }

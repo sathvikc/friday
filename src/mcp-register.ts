@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Ctx } from './context.js';
 import { type Config, saveConfig } from './config.js';
 import { findBin } from './fsx.js';
+import { selfArgv } from './self.js';
 import type { AdapterSpec } from './adapters/types.js';
 
 export const MCP_NAME = 'friday';
@@ -22,8 +23,7 @@ export interface McpReport {
  * Devin Local) often start without the user's shell PATH, so `friday` or `node` alone may not resolve.
  */
 export function serverCommand(ctx: Ctx): string[] {
-  const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
-  const argv = [process.execPath, cli, 'mcp'];
+  const argv = [...selfArgv(ctx), 'mcp'];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.push('--home', ctx.fridayHome);
   return argv;
 }

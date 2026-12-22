@@ -1,3 +1,4 @@
+import { selfArgv } from './self.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +23,7 @@ const UNIT = 'friday-job';
 const CRON_MARK = '# friday-job';
 
 export function jobArgv(ctx: Ctx): string[] {
-  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'job', 'run'];
+  const argv = [...selfArgv(ctx), 'job', 'run'];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.push('--home', ctx.fridayHome);
   return argv;
 }

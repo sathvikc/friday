@@ -8,6 +8,7 @@ import { initHome } from './home.js';
 import { detectAdapter, getAdapter, loadAdapters } from './adapters/registry.js';
 import { checkAdapter, newAdapter } from './adapters/check.js';
 import { describeChanges } from './changes.js';
+import { ensureLauncher, isOurLauncher, launcherPath, type LauncherReport, updateSelf, versionLine } from './self.js';
 import { addHarness, describeReport, footprint, installAdapter, pendingSync, removeHarness, syncAll, uninstallAdapter } from './install.js';
 import { dayKey, forget, recall, remember, saveConversation, teach, teachSkill } from './memory.js';
 import { searchTranscripts, sessionConversation } from './transcripts.js';
@@ -22,7 +23,7 @@ import { BASE_TEMPLATE } from './templates.js';
 import { listFacts, scanRepeats } from './facts.js';
 import { spawnSync } from 'node:child_process';
 import { CURATED, curatedPath } from './memory.js';
-import { isWriteDenied, readText, writeText } from './fsx.js';
+import { isWriteDenied, readText, removePath, writeText } from './fsx.js';
 import { doctor } from './doctor.js';
 import { gitCommit, gitLog, gitUndo } from './git.js';
 import { findBackup, listBackups, restoreBackup, withBackup } from './backup.js';
@@ -52,6 +53,8 @@ Setup
   friday uninstall [tool...] [--all]   Remove Friday cleanly (your own content is left untouched)
   friday sync [--diff]                 Re-render every installed tool after editing ~/.friday; lists what changed
   friday diff                          What a sync would change in each tool, line by line; writes nothing
+  friday update                        Pull, build and sync the clone Friday runs from (git pull --ff-only)
+  friday version                       Version, and the branch and commit this build came from
   friday status                        What runs in the background, what waits on you, what you built, where work stands
   friday doctor                        Check memory sizes and each tool's state
   friday adapters [--json]             List supported tools, paths and capabilities
@@ -171,12 +174,16 @@ function textArg(args: Args): string {
 }
 
 function version(): string {
-  const pkg = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
-  try {
-    return (JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version: string }).version;
-  } catch {
-    return 'unknown';
-  }
+  return versionLine();
+}
+
+/** The launcher line for install and sync: said when written, with the PATH line to add when its folder isn't on PATH. */
+function describeLauncher(ctx: Ctx, r: LauncherReport): string[] {
+  const lines: string[] = [];
+  if (r.status === 'written') lines.push(`Launcher ${pretty(r.path, ctx)}: runs Friday with any Node version, so hooks and the MCP server keep working when you switch or remove one.`);
+  if (r.status === 'foreign') lines.push(`! Launcher: ${pretty(r.path, ctx)} exists and isn't Friday's, so it was left alone; hooks use this Node directly.`);
+  if (r.status === 'written' && r.pathHint) lines.push(`  Add its folder to PATH in your shell profile to run \`friday\` from anywhere: ${r.pathHint}`);
+  return lines;
 }
 
 const BACKFILL_DAYS = 90;
@@ -423,6 +430,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         out('Nothing selected.');
         return 0;
       }
+      // The launcher first, so hooks and the MCP server are written to start Friday through it.
+      for (const l of describeLauncher(ctx, ensureLauncher(ctx))) out(l);
       const { backup } = withBackup(ctx, cfg, 'install', adapters, () => {
         for (const a of adapters) {
           out(`${a.name}`);
@@ -908,10 +917,24 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
           if (!ctx.dryRun) removeHarness(ctx, cfg, a.id);
         }
       });
-      if (!cfg.harnesses.length) for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
+      if (!cfg.harnesses.length) {
+        for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
+        if (isOurLauncher(ctx) && removePath(ctx, launcherPath(ctx))) out(`Launcher: removed ${pretty(launcherPath(ctx), ctx)}`);
+      }
       if (backup) out(`Backup ${backup} (\`friday backup restore\` puts it back).`);
       if (!ctx.dryRun && cfg.git) gitCommit(ctx, `friday: uninstall ${adapters.map((a) => a.id).join(', ')}`);
       return 0;
+    }
+
+    case 'update': {
+      // Pull, install and build in the clone Friday runs from, then sync every tool with the new build.
+      out(`Before: ${versionLine()}`);
+      const r = updateSelf(ctx);
+      for (const st of r.steps) out(`  ${st}`);
+      if (ctx.dryRun) return 0;
+      const after = spawnSync(process.execPath, [fileURLToPath(new URL('./cli.js', import.meta.url)), 'sync', ...(ctx.fridayHome !== path.join(ctx.home, '.friday') ? ['--home', ctx.fridayHome] : [])], { stdio: 'inherit' });
+      if (r.before && r.after && r.before === r.after) out('Already up to date: no new commits.');
+      return after.status ?? 1;
     }
 
     case 'diff':
@@ -925,6 +948,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       const preview = args.cmd === 'diff';
       const sctx: Ctx = { ...ctx, dryRun: ctx.dryRun || preview, changes: [] };
       const showDiff = preview || !!args.flags.diff;
+      out(versionLine());
+      const launcher = ensureLauncher(sctx);
       const installed = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
       const { result, backup } = withBackup(sctx, cfg, 'sync', installed, () =>
         // MCP first: the instructions mention the MCP tools only once they're registered.
@@ -948,7 +973,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         // Warnings from the render (a skill or subagent left alone, a hook file that isn't JSON) still show.
         for (const rep of r.reports) for (const l of describeReport(sctx, rep).filter((x) => x.includes('!'))) out(l);
       }
-      if (preview) out(any ? 'Nothing was written. `friday sync` applies it.' : 'Every tool is current.');
+      for (const l of describeLauncher(sctx, launcher)) out(l);
+      if (preview) out(any || launcher.status === 'written' ? 'Nothing was written. `friday sync` applies it.' : 'Every tool is current.');
       if (backup) out(`Backup ${backup} (\`friday backup restore\` undoes this sync).`);
       if (cfg.git) gitCommit(ctx, 'friday: sync');
       return 0;

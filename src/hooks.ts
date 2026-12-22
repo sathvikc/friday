@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
+import { selfArgv } from './self.js';
 import { appendText, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir } from './memory.js';
@@ -43,8 +44,9 @@ export function isFridayHook(command: unknown): boolean {
 
 /** The argv a hook runs: absolute node and script, since tools may start hooks without the user's PATH. */
 export function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string): string[] {
-  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', event, '--tool', tool, ...(on ? ['--on', on] : [])];
-  if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(2, 0, '--home', ctx.fridayHome);
+  const self = selfArgv(ctx);
+  const argv = [...self, 'hook', event, '--tool', tool, ...(on ? ['--on', on] : [])];
+  if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(self.length, 0, '--home', ctx.fridayHome);
   return argv;
 }
 
@@ -129,8 +131,9 @@ export function userHooksFor(ctx: Ctx, adapter: AdapterSpec): Array<UserHook & {
 }
 
 export function userHookArgv(ctx: Ctx, name: string, tool: string): string[] {
-  const argv = [process.execPath, fileURLToPath(new URL('./cli.js', import.meta.url)), 'hook', 'run', name, '--tool', tool];
-  if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(2, 0, '--home', ctx.fridayHome);
+  const self = selfArgv(ctx);
+  const argv = [...self, 'hook', 'run', name, '--tool', tool];
+  if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(self.length, 0, '--home', ctx.fridayHome);
   return argv;
 }
 
