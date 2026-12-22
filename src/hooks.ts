@@ -482,7 +482,10 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     const firstTime = (topic: string) => !sessionId || once(hctx, `topic-${actual}-${sessionId}${epoch}-${topic}`);
     const parts: string[] = [];
     const via = on ? `-${on}` : '';
-    if (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}${via}`))) {
+    // A session whose start hook never ran (seen in Devin: a new window's session began with no SessionStart) gets
+    // the start context with its first prompt instead. The once-mark is shared, so a start that did run isn't repeated.
+    const missedStart = event === 'prompt' && !!sessionId && !!adapter.hooks?.events.start && once(hctx, `start-${actual}-${sessionId}`);
+    if (missedStart || (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}${via}`)))) {
       // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
       const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
       const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;

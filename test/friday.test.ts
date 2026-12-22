@@ -3740,3 +3740,23 @@ async function runOut(ctx: Ctx, ...argv: string[]): Promise<string[]> {
   await run(argv, { ...ctx, out: (l) => got.push(l) });
   return got;
 }
+
+test('hooks: a session whose start hook never ran gets the start context with its first prompt, once', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'devin', '--no-mcp', '--no-import');
+  const repo = path.join(home, 'w', 'api');
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/api.git']);
+  await cli({ ...ctx, cwd: repo }, 'teach', '--project', 'Squash-merge PRs in this repo');
+  const at = { ...ctx, cwd: repo, env: { ...ctx.env, DEVIN_PROJECT_DIR: repo } };
+  const cfg = loadConfig(ctx);
+  // No SessionStart: the first prompt carries the notes, the second doesn't.
+  assert.match(runHook(at, cfg, 'prompt', 'devin', { session_id: 'd1', prompt: 'hi' }), /Squash-merge/);
+  assert.equal(runHook(at, cfg, 'prompt', 'devin', { session_id: 'd1', prompt: 'again' }), '');
+  // SessionStart ran: the first prompt adds nothing more.
+  assert.match(runHook(at, cfg, 'start', 'devin', { session_id: 'd2' }), /Squash-merge/);
+  assert.equal(runHook(at, cfg, 'prompt', 'devin', { session_id: 'd2', prompt: 'hi' }), '');
+});
+
