@@ -36,6 +36,7 @@ jobs:
         run: |
           cat install.sh | bash -s -- claude --yes --anyway
           node "$FRIDAY_DIR/dist/src/cli.js" doctor
+          node scripts/check-schedule.mjs "$FRIDAY_DIR/dist/src/cli.js"
       - if: matrix.node == 22 && runner.os == 'Windows'
         env:
           FRIDAY_REPO: ${{ github.workspace }}
@@ -45,3 +46,4 @@ jobs:
         run: |
           .\install.ps1 claude --yes --anyway
           node "$env:FRIDAY_DIR\dist\src\cli.js" doctor
+          node scripts/check-schedule.mjs "$env:FRIDAY_DIR\dist\src\cli.js"
