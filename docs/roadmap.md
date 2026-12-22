@@ -120,7 +120,11 @@ How others do it, from their public docs and code (2026-12): Hermes runs cron jo
   - Make it a field on `AdapterSpec` (`instructions.delivery`), measured with R12 rather than guessed. Known pressure points: Codex stops at 32 KiB combined; Devin's base prompt is short, so inline content dominates; Copilot may drop long instruction files.
   - Done when: each built-in adapter's delivery is chosen from R12 results and recorded in `docs/harnesses.md`.
 - [ ] **R13. MCP without the tool's CLI.** VS Code Copilot without `copilot`, Devin Desktop without `devin`: write the documented JSON config directly (as adapter data), so MCP works there too.
-- [ ] **R14. Upgrades.** Stamp the Friday version in rendered blocks. `doctor` flags renders from an older version. `friday upgrade` = backup, update, sync.
+- [x] **R14. Upgrades.** Done 2026-12-22: `friday update` moves the clone, builds and syncs, an update that fails changes nothing, a new version is announced in the terminal, and `doctor` says when a tool has an older copy.
 - [ ] **R15. Several machines.** Optional: push `~/.friday` (already a git repo) to a private remote of the user's choosing. Off by default, since personal memory leaving a work laptop is a policy question for the user.
 - [ ] **R16. Windows process-tree detection.** Source detection on Windows uses env markers only. Add a cheap ancestor lookup (one PowerShell CIM query, cached per process) if env markers prove too coarse.
 - [x] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim. Since 2026-12-14 they are in git, so secrets are scrubbed before writing (`src/scrub.ts`).
+
+## Backlog (not started, build only when asked)
+
+- [ ] **R45. Move a running command to the background and check on it.** Added 2026-12-22, in Sathvik's words: "we should also give the ability to run the command in background.. like if a job is taking a while.. then should be able to switch to background command easily.. for the agent or human.. and check the status.. Add this to backlog.. no need to implement it yet.. few harness supoport it and few dont.. so this will help."

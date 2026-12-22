@@ -175,3 +175,16 @@ Verified: a real Claude Code session records `[claude · payments]`; inside `cod
 - Devin, Copilot and Codex all read `~/.agents/skills`, so skills are installed there once. Devin also imports `~/.copilot/skills` and `~/.codex/skills`, so Friday never writes those.
 - VS Code can load `~/.claude/rules` for some harnesses. If Copilot in VS Code shows Friday twice, keep only one of the copilot or claude adapters on that machine.
 - Codex and Copilot both read a repo's `AGENTS.md`/`CLAUDE.md`. That's project territory and Friday stays out of it.
+
+## Getting each tool's terminal command (2026-12-22)
+
+Background work runs these. Install commands are from each tool's own docs; none was run here except the npm packages of Codex and Copilot. `headless.cli` in `src/adapters/builtin.ts` holds what setup shows.
+
+| Tool | Install (macOS, Linux) | Install (Windows) | Sign in | Signed in? |
+|---|---|---|---|---|
+| Devin | `curl -fsSL https://cli.devin.ai/install.sh \| bash`, `brew install --cask devin-cli` | `irm https://static.devin.ai/cli/setup.ps1 \| iex` | `devin auth login` | `devin auth status` exists; its exit code isn't documented, so it isn't used |
+| Copilot | `curl -fsSL https://gh.io/copilot-install \| bash`, `brew install --cask copilot-cli`, `npm install -g @github/copilot` | `winget install GitHub.Copilot` | `copilot login` | No command for it (1.0.129) |
+| Codex | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh`, `brew install --cask codex`, `npm install -g @openai/codex` | `irm https://chatgpt.com/codex/install.ps1 \| iex` | `codex login` | `codex login status` exits 1 when not (run, 0.179.0) |
+| Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` | `claude auth status` exits 1 when not (run) |
+
+Sources: docs.devin.ai/cli and /cli/reference/commands; docs.github.com "Installing GitHub Copilot CLI"; the README in `@openai/codex` 0.179.0; code.claude.com/docs/en/troubleshoot-install. On enterprise plans with the option on, Devin Desktop adds the command itself ("Install Devin CLI" in its Command Palette). Claude Code's VS Code extension carries a private copy that isn't on the PATH.

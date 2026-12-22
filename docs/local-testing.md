@@ -5,13 +5,12 @@ Everything here was built and unit-tested in a cloud container with no logged-in
 ## Setup
 
 ```sh
-git pull && npm install && npm test          # 103+ tests, all green
-npm run build && npm link                    # or: alias friday="node $PWD/dist/src/cli.js"
-friday backup list                           # install/uninstall back up every file they touch
-friday install --yes                         # renders every detected tool, hooks included
+friday update                                # or, in a clone: npm install && npm test
+friday install                               # the guided setup; change nothing with Ctrl-C
+friday backup list                           # install, uninstall and sync back up every file they touch
 ```
 
-Codex runs new hooks only after you trust them in `/hooks`. To undo everything: `friday uninstall --all`, or `friday backup restore <n>`.
+Codex runs new hooks only after you trust them in `/hooks`. To undo everything: `friday uninstall`, or `friday backup restore <n>`.
 
 To see exactly what a hook receives, add a throwaway hook next to Friday's that saves its input, e.g. in `~/.claude/settings.json` under `SessionStart`: `{"hooks":[{"type":"command","command":"cat > /tmp/claude-start.json"}]}`. Same idea for Codex (`hooks.json`), Copilot (`~/.copilot/hooks/test.json`) and Devin. Remove it afterwards.
 
@@ -220,3 +219,17 @@ Built 2026-12-16 against a throwaway home and hand-made sessions. These need you
 | 14.6 | Project preference | In a repo, `friday teach --project "squash-merge PRs here"`, start a new session in any tool, ask how it will merge | It says squash, and names the repo's own rule instead if the repo has one | |
 | 14.7 | Summary and scoped learning | Let the job run for a day, then open `~/.friday/memory/projects/<owner-repo>.md` and `friday status` | A dated Summary that matches where your work stood; a preference you said for one repo or topic is saved there with a journal line; one for everywhere waits in `friday review` | |
 | 14.8 | `friday status` | Run it while `friday job run` is running in another terminal | "running now", your programs, what waits on you, your own skills and tools (not Friday's), recent projects with summaries | |
+
+## 15. Setup, updates and learning for anyone (0.4.0)
+
+Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Claude Code commands that weren't signed in. These need your computer.
+
+| # | What | How | Expect | Result |
+|---|---|---|---|---|
+| 15.1 | An existing home moves over | `friday update`, then any command | One notice that background learning stays as it was; memory, rules and settings unchanged (`friday history`, `friday config`) | |
+| 15.2 | Guided setup on macOS | `friday install` | It starts from how things are; the scheduler step ends without a warning; `friday job` shows runs after 15 minutes | |
+| 15.3 | A missing command | `friday job use`, pick a tool whose command you don't have, install it in another terminal | Setup goes on by itself within seconds | |
+| 15.4 | Not signed in | Same with a tool you're signed out of | Claude Code and Codex say how to sign in; Copilot and Devin only remind you | |
+| 15.5 | Try a branch and go back | `friday update --branch`, pick one, `friday version`, `friday update --default` | Each names the branch and the way back | |
+| 15.6 | Learned facts | After a day of chats, `friday edit user` | Lines under "Learned from your chats" that you did say; delete one and it stays gone | |
+| 15.7 | Windows | `.\install.ps1` in PowerShell, then the same as 15.2 to 15.5 in Windows Terminal | Arrow keys work, the task shows in Task Scheduler | |

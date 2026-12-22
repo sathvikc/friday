@@ -4,7 +4,7 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 
 ## Read first
 - `PENDING.md` if present: local-only handoff notes (gitignored, never pushed). What is left, in order, including what needs the user.
-- `README.md`: what users see, commands, layout.
+- `README.md`: what users see. `docs/how-it-works.md`: files, what each tool gets, what runs when.
 - `docs/roadmap.md`: what to build next, in order.
 - `docs/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
 - `docs/harnesses.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
@@ -13,7 +13,7 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 ## Commands
 ```
 npm install
-npm test             # tsc build + node:test (node:test suite) against throwaway homes
+npm test             # tsc build + node:test, one file per area, against throwaway homes
 npm run build        # dist/src/cli.js is the bin
 node dist/src/cli.js <cmd>   # run locally; use HOME=/some/tmp to avoid touching your real config
 ```
@@ -22,7 +22,18 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 ## Code map
 | File | Owns |
 |---|---|
-| `src/cli.ts` | Arg parsing, commands, install picker. `run(argv, ctx)` is the testable entry point. |
+| `src/cli.ts` | `run(argv, ctx)`, the testable entry point: finds the handler, upgrades an older home, shows the new-version notice. `main` turns errors into exit codes. |
+| `src/commands/*.ts` | One handler per command: `setup` (install, config, update, …), `memory`, `background` (status, job, programs, …), `build` (tools, servers, adapters, …), `hook`. `shared.ts` has what they share. |
+| `src/help.ts`, `src/args.ts` | Every command, option and example, in one registry that all help reads; arguments are parsed by it. Add a command here and in `src/commands/`. |
+| `src/setup.ts` | The guided `friday install`: steps as data (what it does, how to change it later, the question, the answer in words), review, then `applySetup`. Also the runner picker `friday job use` uses. |
+| `src/prompts.ts` | `pickOne`, `pickMany`, `confirm`, `ask`: arrow keys at a terminal, a typed line anywhere else. |
+| `src/ui.ts` | The one look: titles, columns, tables, marks, color, wrapping. Print Friday's words with `say`, content with `ctx.out`. |
+| `src/clis.ts` | A tool's terminal command: finding it (also outside the PATH), how to install it, waiting for it, whether it is signed in (`AdapterSpec.headless.cli`). |
+| `src/config.ts` | `friday.json`: defaults, `SETTINGS` (every setting, described once), checking, upgrading an older file. |
+| `src/upgrade.ts` | What an older `~/.friday` needs on the first command of a new version; shipped skills the user didn't edit are refreshed. |
+| `src/learned.ts` | The "Learned from your chats" part of USER, MEMORY and SOUL: the user's own lines always win. |
+| `src/runner.ts` | Who does a background call: `job.runners` in order or in turns, the daily budget, running a tool headless. |
+| `src/self.ts`, `src/notice.ts` | The build in use, the launcher, the PATH line, `friday update`; the daily look for a new version. |
 | `src/context.ts` | `Ctx`: home, env, platform, dry-run, output, clock, prompt. **All I/O goes through it**, so tests run against fake homes and fake platforms. `resolvePath` handles `~`, `${VAR:-default}` and per-OS `PathSpec`. |
 | `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude). |
 | `src/adapters/types.ts` | `AdapterSpec`, the contract for built-in and user JSON adapters. |
@@ -52,7 +63,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |
 | `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday job use`. |
 | `src/schedule.ts` | Schedules `friday job run` with launchd, systemd user timers or cron, Task Scheduler. |
-| `src/doctor.ts` | Health report: caps, per-tool current / stale / missing, token cost. |
+| `src/doctor.ts` | Health report: settings, caps, per-tool current / stale / missing, runners whose command is gone, token cost. |
 | `src/status.ts` | `friday status` and MCP `status`: background work (job, programs, curator), what waits on the user, what they built, recent projects. Model-free. |
 | `src/mcp.ts` | `friday mcp`: stdio MCP server; each tool call runs the matching CLI command in-process. |
 | `src/mcp-register.ts` | Registers/removes Friday's server and every server in `servers` (browser preset) via each tool's CLI (`AdapterSpec.mcp`), records them in `friday.json`. |
@@ -74,7 +85,9 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 - **Wording follows `docs/prompting.md`**: no "You are X" (every tool's system prompt already says who it is), inline for tools that can't import, no instructions about plans, preambles or status updates.
 - **Don't duplicate what tools already do** (security rules, permission prompts, secret scanning, generic coding advice). Friday adds identity, memory and continuity only.
 - **Mac and Windows matter.** Every path goes through `resolvePath` with per-OS variants where tools differ (Devin uses `%APPDATA%` on Windows). Add a test with `platform: 'win32'` when you add a path.
-- Every behaviour change gets a test in `test/friday.test.ts` (sandboxed `Ctx`, `interactive: false`, fixed clock).
+- Every behaviour change gets a test in the file for its area: `test/install`, `memory`, `job`, `agents` or `setup` `.test.ts` (sandboxed `Ctx` from `test/helpers.ts`, `interactive: false`, fixed clock).
+- **Anyone may use Friday, not only developers.** No role in templates or examples; messages say what happened and what to do next, in plain words.
+- **Adding a setting:** `DEFAULT_CONFIG` and one line in `SETTINGS`. Never rename a key: an older version may read the same file.
 - **Commits:** imperative subject, body explains why. Don't commit `dist/` or `node_modules/`.
 
 ## Testing against real tools
