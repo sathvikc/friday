@@ -202,7 +202,7 @@ export interface Setting {
 
 /** Every setting a person would change, as `friday config` lists them. */
 export const SETTINGS: Setting[] = [
-  { group: 'General', key: 'harnesses', kind: 'list', about: 'Tools Friday is in', command: 'friday install' },
+  { group: 'General', key: 'harnesses', kind: 'list', about: 'The tools (AI harnesses) Friday is in', command: 'friday install' },
   { group: 'General', key: 'servers', kind: 'other', about: 'MCP servers every tool gets', command: 'friday server' },
   { group: 'General', key: 'hooks', kind: 'on/off', about: 'Give each session notes about its project, and capture it at the end' },
   { group: 'General', key: 'git', kind: 'on/off', about: 'Keep the history of your memory, so `friday undo` works' },

@@ -104,9 +104,14 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
   if (setting) {
     const suggested = rec?.model === model ? rec?.[setting] : setting === 'effort' ? 'low' : undefined;
     const values = (setting === 'tier' ? info!.tiers! : info!.efforts!);
-    say(ctx, setting === 'tier' ? '\n  Which profile?' : '\n  How much effort? Low is enough for this, and the cheapest.');
+    say(ctx, setting === 'tier' ? `\n  Which profile? ${model} picks a model for each request itself, so it takes a profile in place of an effort.` : '\n  How much effort? Low is enough for this, and the cheapest.');
     const at = Math.max(0, values.indexOf(suggested ?? values[0]!));
     runner[setting] = await pickOne(ctx, values.map((v, i) => ({ label: v, hint: v === suggested ? 'suggested' : '', value: v, on: i === at })));
+  } else if (adapter.headless!.effort) {
+    // The tool takes an effort but doesn't say which its models accept.
+    say(ctx, `\n  How much effort? ${adapter.name} doesn't say which efforts this model takes, so its own default is the safe pick.`);
+    const effort = await pickOne(ctx, [{ label: 'Its default', value: '', on: true }, ...['low', 'medium', 'high'].map((v) => ({ label: v, value: v }))]);
+    if (effort) runner.effort = effort;
   }
   return runner;
 }
@@ -224,7 +229,7 @@ function steps(ctx: Ctx): Step[] {
     },
     {
       name: 'Old chats',
-      about: 'Your tools keep your chats on this computer. Friday can make the old ones searchable from every tool, and learn from them if you turn that on next. They stay on this computer.',
+      about: 'Your tools keep your chats on this computer. Friday can keep a copy here and make the old ones searchable from every tool. Making them searchable sends nothing anywhere. If you turn learning on next, it can read them too.',
       later: '`friday config chats.since all`, or a date',
       ask: async (c) => {
         const n = chats(c);
@@ -235,7 +240,7 @@ function steps(ctx: Ctx): Step[] {
     },
     {
       name: 'Background learning',
-      about: `Friday can read your finished chats while you work and pick up what's worth remembering: facts about you and your projects, decisions, open work. One of your tools does it, on that tool's quota: at most ${cfg.job.callsPerDay} model calls a day. You pick the tool and model.`,
+      about: `Friday can read your finished chats while you work and pick up what's worth remembering: facts about you and your projects, decisions, open work. One of your tools does it: the text of those chats goes to the model you pick there, as it does when you chat in that tool, and it uses that tool's quota, at most ${cfg.job.callsPerDay} model calls a day. It stays off unless you turn it on.`,
       later: '`friday job on`, `friday job off`, `friday job use`',
       ask: async (c) => {
         const able = backgroundTools(c.tools);
