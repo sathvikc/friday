@@ -7,7 +7,7 @@ import { dayKey } from './memory.js';
 import { activitySnapshotPath, activityState, type Item } from './activity.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { getTool, runTool } from './tools.js';
-import { jobRunners, type Runner, runHeadless, releaseLock, spendCall, takeLock } from './job.js';
+import { jobRunners, type Runner, refundCall, runHeadless, runnerCtx, ToolMissing, releaseLock, spendCall, takeLock } from './job.js';
 import { gitCommit } from './git.js';
 import { prepDir } from './layout.js';
 
@@ -492,7 +492,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
     });
 
     const runners = p.then === 'prepare' ? jobRunners(ctx, cfg) : [];
-    const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
+    const rctx: Ctx = runnerCtx(ctx, cfg);
     for (const it of due.slice(0, p.max)) {
       const version = it.version ?? it.text;
       let text = it.text;
@@ -503,14 +503,18 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
         if (!spendCall(ctx, cfg)) break;
         let answer: string | undefined;
         const errors: string[] = [];
+        let started = false;
         for (const r of runners) {
           try {
             answer = (opts.runner ?? runHeadless)(rctx, r.adapter, preparePrompt(p, it), { model: r.model, effort: r.effort, tier: r.tier }).trim();
+            started = true;
             if (answer) break;
           } catch (e) {
+            if (!(e instanceof ToolMissing)) started = true;
             errors.push(`${r.tool}: ${(e as Error).message}`);
           }
         }
+        if (!started) refundCall(ctx);
         if (!answer) throw new FridayError(errors.slice(-2).join('; ') || 'the runner answered nothing');
         prep = path.join(prepDir(ctx), `${safeName(it.key)}.md`);
         writeText(

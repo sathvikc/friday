@@ -52,7 +52,7 @@ export interface Config {
     enabled: boolean;
     /**
      * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
-     * "tier": "efficiency" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
+     * "tier": "balance" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
      * the tool's own default; `friday models` lists what each tool takes. Empty: every installed tool
      * that can run headless, with its recommended setting.
      */

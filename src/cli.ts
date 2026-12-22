@@ -78,7 +78,7 @@ Memory
   friday hook <start|prompt|end|compact> --tool <id>      Session hook (tools run it; installed with Friday)
   friday hook run <name> --tool <id>                      Your hook in ~/.friday/hooks/<name> (tools run it)
   friday import [tool...]                                 Copy what the tools already know into ~/.friday/memory/imports
-  friday job [status | run | on | off]                    Background job: distills finished sessions into memory
+  friday job [status | run | on [--backfill n] | off]     Background job: distills finished sessions into memory
   friday job use <tool>[/model[/effort|tier]] ...          Who does background work, tried in order
   friday models [tool...] [--refresh] [--json]            Models each tool takes: context, effort, tiers, price
   friday review [--accept 1,2] [--reject 3]               Keep or drop what the job proposes for USER and RULES
@@ -235,6 +235,11 @@ function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: nu
   // The activity log and digest programs need no model, so they keep the schedule even without a runner.
   const modelFree = cfg.activity.enabled && cfg.harnesses.length > 0;
   if (!cfg.job.enabled || (!runners.length && !modelFree)) {
+    // Not set up yet: still keep how far back it should read, so status and a later `job on` agree with what was asked.
+    if (!cfg.job.liveFrom && (backfill !== undefined || cfg.job.backfillDays !== 0)) {
+      cfg.job.backfillDays = backfill ?? 0;
+      if (!ctx.dryRun) saveConfig(ctx, cfg);
+    }
     for (const f of removeSchedule(ctx).files) out(`Background job: removed ${pretty(f, ctx)}`);
     if (cfg.job.enabled && cfg.harnesses.length) out('Background job: off, no installed tool can run headless (Claude Code or Codex).');
     return;
@@ -246,7 +251,12 @@ function setupJob(ctx: Ctx, cfg: Config, out: (l: string) => void, backfill?: nu
   cfg.job.path = ctx.env.PATH ?? cfg.job.path;
   if (!ctx.dryRun) saveConfig(ctx, cfg);
   const r = installSchedule(ctx, cfg);
-  const back = cfg.job.backfillDays === 'all' ? ', reading all past sessions' : cfg.job.backfillDays ? `, reading the last ${cfg.job.backfillDays} days` : '';
+  const back =
+    cfg.job.backfillDays === 'all'
+      ? ', reading all past sessions'
+      : cfg.job.backfillDays
+        ? `, reading the last ${cfg.job.backfillDays} days`
+        : `, reading sessions since ${cfg.job.liveFrom!.slice(0, 10)} (\`friday job on --backfill <days|all>\` reads older ones)`;
   const what = runners.length
     ? `every ${cfg.job.every} min with ${runners.map((x) => describeRunner(x, x.adapter.name)).join(', then ')}${back}, at most ${cfg.job.callsPerDay} calls a day`
     : `every ${cfg.job.every} min for the activity log and programs; no installed tool can run headless, so sessions aren't distilled`;
@@ -501,7 +511,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
       if (sub === 'on' || sub === 'off') {
         cfg.job.enabled = sub === 'on';
         saveConfig(ctx, cfg);
-        setupJob(ctx, cfg, out);
+        // `--backfill <days|all>` says how far back it reads; without it, a job never set up reads from now on.
+        setupJob(ctx, cfg, out, sub === 'on' && str(args, 'backfill') !== undefined ? parseBackfill(str(args, 'backfill'), BACKFILL_DAYS) : undefined);
         return 0;
       }
       if (sub === 'status') {
@@ -518,7 +529,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: job runners');
         return 0;
       }
-      throw new FridayError('friday job [status | run [--limit n] | on | off | use <tool>[/model[/effort|tier]] ...]');
+      throw new FridayError('friday job [status | run [--limit n] | on [--backfill <days|all>] | off | use <tool>[/model[/effort|tier]] ...]');
     }
 
     case 'activity': {
@@ -815,7 +826,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
         for (const l of modelRows(models)) out(l);
         out('');
       }
-      out('Use one: `friday job use copilot/fusion/efficiency claude/haiku/low`. Add prices or private models under `models` in friday.json.');
+      out('Use one: `friday job use copilot/fusion/balance claude/haiku/low`. Add prices or private models under `models` in friday.json.');
       return 0;
     }
 

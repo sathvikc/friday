@@ -61,7 +61,7 @@ export type JobRunner = Config['job']['runners'][number];
 
 /**
  * `job.runners` in order, or every installed tool that can run headless with its recommended setting
- * (the cheapest capable one: Copilot's efficiency routing, Claude Haiku, a small Codex model).
+ * (the cheapest capable one: Copilot's balance routing, Claude Haiku, a small Codex model).
  */
 export function jobRunners(ctx: Ctx, cfg: Config): Array<{ adapter: AdapterSpec } & JobRunner> {
   const all = loadAdapters(ctx);
@@ -70,7 +70,12 @@ export function jobRunners(ctx: Ctx, cfg: Config): Array<{ adapter: AdapterSpec 
     : all.filter((a) => cfg.harnesses.includes(a.id) && a.headless).map((a) => ({ tool: a.id, ...a.headless!.recommended }));
   return list.flatMap((r) => {
     const adapter = all.find((a) => a.id === r.tool && a.headless);
-    return adapter ? [{ ...r, adapter }] : [];
+    if (!adapter) return [];
+    // A routing tier the tool no longer offers (Copilot retired `efficiency`) falls back to the recommended one,
+    // so a saved runner doesn't fail every run.
+    const router = adapter.models?.known?.find((m) => m.id === r.model && m.router);
+    const tier = r.tier && router?.tiers && !router.tiers.includes(r.tier) ? (adapter.headless!.recommended?.tier ?? r.tier) : r.tier;
+    return [{ ...r, ...(tier ? { tier } : {}), adapter }];
   });
 }
 
@@ -82,12 +87,31 @@ const ARG_PROMPT_MAX_WIN32 = 30_000;
 /** A prompt longer than the tool can take: the batch's fault, not the tool's. */
 export class PromptTooLong extends FridayError {}
 
+/** The tool couldn't be started at all (not on PATH): no model was called, so no call is counted. */
+export class ToolMissing extends FridayError {}
+
+/**
+ * The context background work runs tools in. Schedulers start jobs with a bare PATH, so the PATH captured when
+ * the job was set up comes first; the current one follows, so a run started from a terminal still finds a tool
+ * installed since.
+ */
+export function runnerCtx(ctx: Ctx, cfg: Config): Ctx {
+  const now = ctx.env.PATH ?? ctx.env.Path ?? '';
+  const saved = cfg.job.path ?? '';
+  if (!saved) return ctx;
+  const dirs = [...new Set([...saved.split(path.delimiter), ...now.split(path.delimiter)].filter(Boolean))];
+  return { ...ctx, env: { ...ctx.env, PATH: dirs.join(path.delimiter) } };
+}
+
 /** The longest prompt this tool can take here, when it takes the prompt as an argument on Windows; else none. */
 export function promptLimit(ctx: Ctx, adapter: AdapterSpec): number | undefined {
   return ctx.platform === 'win32' && adapter.headless?.argv.includes('{prompt}') ? ARG_PROMPT_MAX_WIN32 : undefined;
 }
 
-/** Run the tool headless from an empty folder (no repo instructions load); prompt on stdin unless the argv takes `{prompt}`. */
+/**
+ * Run the tool headless from an empty folder (no repo instructions load). The prompt goes on stdin, unless the
+ * argv takes `{prompt}` (as an argument) or `{promptFile}` (the path of a file holding it).
+ */
 export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
   const spec = adapter.headless!;
   const inline = spec.argv.includes('{prompt}');
@@ -97,29 +121,32 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-'));
   const out = path.join(work, 'answer.txt');
+  const promptFile = path.join(work, 'prompt.txt');
+  const viaFile = spec.argv.some((a) => a.includes('{promptFile}'));
   try {
+    if (viaFile) fs.writeFileSync(promptFile, prompt, 'utf8');
     const extra = [
       ...(choice.model && spec.model ? spec.model : []),
       ...(choice.effort && spec.effort ? spec.effort : []),
       ...(choice.tier && spec.tier ? spec.tier : []),
     ];
     const fill = (a: string) =>
-      a === '{prompt}' ? prompt : a.replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
+      a === '{prompt}' ? prompt : a.replace('{promptFile}', promptFile).replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
     const argv = [...spec.argv, ...extra].map(fill);
     const bin = path.isAbsolute(argv[0]!) ? argv[0]! : findBin(argv[0]!, ctx);
-    if (!bin) throw new FridayError(`${argv[0]} isn't on PATH for the background job.`);
+    if (!bin) throw new ToolMissing(`${argv[0]} isn't on PATH for the background job.`);
     // Never through a shell: the prompt is text from the user's sessions. A Windows shim is run as what it wraps.
     let command = bin;
     let args = argv.slice(1);
     if (/\.(cmd|bat)$/i.test(bin)) {
       const target = resolveCmdShim(bin);
-      if (!target) throw new FridayError(`${pretty(bin, ctx)} is a script that only runs through a shell, and the job never passes session text through one`);
+      if (!target) throw new ToolMissing(`${pretty(bin, ctx)} is a script that only runs through a shell, and the job never passes session text through one`);
       command = target.command;
       args = [...target.prefix, ...args];
     }
     const r = spawnSync(command, args, {
       cwd: work,
-      input: inline ? '' : prompt,
+      input: inline || viaFile ? '' : prompt,
       encoding: 'utf8',
       timeout: 10 * 60_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -179,11 +206,13 @@ interface Failed {
 /** Unusable answers for the same session before it is set aside, so one bad session never stops learning. */
 export const PARK_AFTER = 3;
 
-/** Window start: `backfillDays` before the job was set up, or everything for "all". */
-export function windowStart(cfg: Config): number {
-  if (!cfg.job.liveFrom) return 0;
+/**
+ * Window start: `backfillDays` before the job was set up, or everything for "all". Before it is set up (the job
+ * is off), the window is what turning it on now would read, so status doesn't count sessions it will never read.
+ */
+export function windowStart(cfg: Config, now = Date.now()): number {
   if (cfg.job.backfillDays === 'all') return 0;
-  return Date.parse(cfg.job.liveFrom) - cfg.job.backfillDays * DAY;
+  return (cfg.job.liveFrom ? Date.parse(cfg.job.liveFrom) : now) - cfg.job.backfillDays * DAY;
 }
 
 /** What to distill, in order. Reads each transcript once per change (cached), never calls a model. */
@@ -193,7 +222,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
   const failed = readJson<Failed>(cacheFile(ctx, 'distill-failed.json'), {});
   const now = ctx.now().getTime();
-  const since = windowStart(cfg);
+  const since = windowStart(cfg, now);
   const liveFrom = cfg.job.liveFrom ? Date.parse(cfg.job.liveFrom) : now;
   const idle = now - cfg.job.idleMinutes * 60_000;
   const next: Record<string, SurveyEntry> = {};
@@ -669,6 +698,14 @@ export function spendCall(ctx: Ctx, cfg: Config): boolean {
   return true;
 }
 
+/** Give back a call counted by `spendCall` when no tool could be started, so a missing tool doesn't use up the day. */
+export function refundCall(ctx: Ctx): void {
+  const state = jobState(ctx);
+  if (state.day !== dayKey(ctx.now()) || !state.calls) return;
+  state.calls -= 1;
+  writeText(ctx, cacheFile(ctx, 'job.json'), `${JSON.stringify(state, null, 2)}\n`);
+}
+
 /** True when this process holds the named lock (a stale lock, older than two hours, is taken over). */
 export function takeLock(ctx: Ctx, name = 'job'): boolean {
   const file = cacheFile(ctx, `${name}.lock`);
@@ -723,8 +760,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
     const failedFile = cacheFile(ctx, 'distill-failed.json');
     const failed = readJson<Failed>(failedFile, {});
-    // Schedulers start jobs with a bare PATH; use the one captured when the job was installed.
-    const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
+    const rctx = runnerCtx(ctx, cfg);
     let count = 0;
     const errors: string[] = [];
     // A project whose next batch failed this run waits for the next run, so its sessions stay oldest first.
@@ -749,13 +785,16 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       }
       let result: Distilled | undefined;
       let unusable = '';
+      let started = false;
       for (const r of runners) {
         let answer: string;
         try {
           answer = (opts.runner ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
+          started = true;
         } catch (e) {
           errors.push(`${runnerName(r)}: ${(e as Error).message}`);
           if (e instanceof PromptTooLong) unusable = errors[errors.length - 1]!;
+          else if (!(e instanceof ToolMissing)) started = true;
           continue;
         }
         try {
@@ -768,7 +807,8 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
           errors.push(unusable);
         }
       }
-      state.calls = (state.calls ?? 0) + 1;
+      // A call is counted only when a tool was started: one missing from PATH costs nothing.
+      if (started) state.calls = (state.calls ?? 0) + 1;
       if (!result) {
         // No runner answered at all (quota, login, network): nothing here is this batch's fault. Stop, and
         // leave it first in line for the next run.

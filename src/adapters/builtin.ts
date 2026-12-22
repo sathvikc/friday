@@ -106,7 +106,9 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     // devin 3000.16.16: `-p` without a prompt reads it from stdin; `--model` takes a model UID or family.
     // Print mode fails in an untrusted folder, and the job runs from a fresh temp folder, so trust is skipped.
     // Its models are listed per account (`devin models list`, needs a login), so none are shipped.
-    headless: { argv: ['devin', '-p', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'], model: ['--model', '{model}'] },
+    // Devin on a work Mac, 2026-12-21: `-p` with no prompt no longer reads stdin; it prints usage naming
+    // `devin -p --prompt-file prompt.txt`, so the prompt goes in a file.
+    headless: { argv: ['devin', '-p', '--prompt-file', '{promptFile}', '--permission-mode', 'normal', '--respect-workspace-trust', 'false'], model: ['--model', '{model}'] },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Devin's base prompt is short and action-biased ("bias to action, persist until done") and has no
     // cross-session memory, so Devin gets explicit, imperative triggers.
@@ -191,7 +193,9 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       model: ['--model', '{model}'],
       effort: ['--reasoning-effort', '{effort}'],
       tier: ['--auto-tier', '{tier}'],
-      recommended: { model: 'fusion', tier: 'efficiency' },
+      // 2026-12-21, Copilot's own error on a work Mac: "The `efficiency` Auto profile is no longer available.
+      // Set --auto-tier to balance or intelligence." (`copilot help config` 1.0.129 still lists it.)
+      recommended: { model: 'fusion', tier: 'balance' },
     },
     models: {
       discover: { argv: ['copilot', 'help', 'config'], format: 'copilot-config-help' },
@@ -200,8 +204,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
           id: 'fusion',
           name: 'Copilot Fusion (Auto)',
           router: true,
-          tiers: ['efficiency', 'balance', 'intelligence'],
-          note: 'Copilot picks the model per request; efficiency is the cheapest profile',
+          tiers: ['balance', 'intelligence'],
+          note: 'Copilot picks the model per request; balance is the cheapest profile (efficiency was retired in Dec 2026)',
         },
       ],
     },

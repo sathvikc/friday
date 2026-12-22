@@ -8,6 +8,7 @@ import { dayKey, timeKey } from './memory.js';
 import { gitCommit } from './git.js';
 import { envValue } from './envfile.js';
 import { activityDir } from './layout.js';
+import { runnerCtx } from './job.js';
 
 /**
  * The activity log (R21): what happened in the user's GitHub and Jira, kept without a model.
@@ -353,8 +354,7 @@ export async function pollActivity(ctx: Ctx, cfg: Config, opts: { force?: boolea
   }
   const f: Fetchers = { github: githubFetch, jira: jiraFetch, command: commandFetch, ...opts.fetchers };
   const since = new Date(now.getTime() - cfg.activity.days * DAY);
-  // Schedulers start jobs with a bare PATH; use the one captured at install.
-  const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
+  const rctx: Ctx = runnerCtx(ctx, cfg);
   const fresh: Item[] = [];
   const errors: Record<string, string> = {};
   const keep = (source: string) => fresh.push(...Object.values(state.items).filter((i) => i.source === source));

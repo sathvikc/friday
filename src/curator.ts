@@ -11,7 +11,7 @@ import { readUsage, noteUse, type UsageKind } from './usage.js';
 import { sessionsDir } from './archive.js';
 import { topicsDir } from './layout.js';
 import { transcriptSources } from './transcripts.js';
-import { jobRunners, type Runner, runHeadless, spendCall } from './job.js';
+import { jobRunners, type Runner, refundCall, runHeadless, runnerCtx, ToolMissing, spendCall } from './job.js';
 import { addDigestLine } from './programs.js';
 
 /**
@@ -256,17 +256,22 @@ function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], 
   if (!spendCall(ctx, cfg)) return { merged: [], error: "today's model calls are spent; merging waits" };
   const per = Math.max(500, Math.floor(cfg.job.maxChars / skills.length));
   const shown = skills.map((s) => ({ name: s.name, text: (readText(path.join(s.path, 'SKILL.md')) ?? '').slice(0, per) }));
-  const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
+  const rctx: Ctx = runnerCtx(ctx, cfg);
   const errors: string[] = [];
   let merges: ReturnType<typeof parseMerges> | undefined;
+  let started = false;
   for (const r of runners) {
     try {
-      merges = parseMerges((runner ?? runHeadless)(rctx, r.adapter, mergePrompt(shown), { model: r.model, effort: r.effort, tier: r.tier }), shown.map((s) => s.name));
+      const answer = (runner ?? runHeadless)(rctx, r.adapter, mergePrompt(shown), { model: r.model, effort: r.effort, tier: r.tier });
+      started = true;
+      merges = parseMerges(answer, shown.map((s) => s.name));
       break;
     } catch (e) {
+      if (!(e instanceof ToolMissing)) started = true;
       errors.push(`${r.tool}: ${(e as Error).message}`);
     }
   }
+  if (!started) refundCall(ctx);
   if (!merges) return { merged: [], error: errors.slice(-1)[0] };
   for (const m of merges) {
     const keep = skills.find((s) => s.name === m.keep)!;

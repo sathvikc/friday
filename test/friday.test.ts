@@ -1768,7 +1768,7 @@ test('job on Windows: batches for Copilot are cut to fit its prompt argument, so
   await cli(ctx, 'install', 'copilot', '--no-mcp', '--backfill', 'all');
   const win: Ctx = { ...ctx, platform: 'win32' };
   const cfg = loadConfig(win);
-  cfg.job.runners = [{ tool: 'copilot', model: 'fusion', tier: 'efficiency' }];
+  cfg.job.runners = [{ tool: 'copilot', model: 'fusion', tier: 'balance' }];
   cfg.job.callsPerRun = 10;
   cfg.job.callsPerDay = 50;
   assert.equal(cfg.job.maxChars > 30_000, true, 'the default batch is bigger than Windows lets Copilot take');
@@ -1843,8 +1843,8 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   const lines: string[] = [];
   await run(['models'], { ...pctx, out: (l) => lines.push(l) });
   const text = lines.join('\n');
-  assert.match(text, /GitHub Copilot: recommended for background work \(fusion, efficiency tier\)/);
-  assert.match(text, /fusion\s+routed\s+tiers efficiency\/balance\/intelligence/);
+  assert.match(text, /GitHub Copilot: recommended for background work \(fusion, balance tier\)/);
+  assert.match(text, /fusion\s+routed\s+tiers balance\/intelligence/);
   assert.match(text, /claude-sonnet-5\.5/, 'Copilot list read from `copilot help config`');
   assert.match(text, /gpt-6-luna\s+272K\s+low\/medium\s+—\s+GPT-6-Luna: Fast and affordable/);
   assert.ok(!text.includes('hidden'));
@@ -1862,6 +1862,7 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   lines.length = 0;
   await run(['job', 'use', 'copilot/fusion/efficiency', 'claude/haiku/ultra', 'codex/gpt-6-luna/low'], { ...pctx, out: (l) => lines.push(l) });
   assert.ok(lines.some((l) => l.includes('haiku takes effort low, medium, high, xhigh, max, not ultra')), lines.join('\n'));
+  assert.ok(lines.some((l) => l.includes('fusion takes tier balance, intelligence, not efficiency')), lines.join('\n'));
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).job.runners, [
     { tool: 'copilot', model: 'fusion', tier: 'efficiency' },
     { tool: 'claude', model: 'haiku', effort: 'ultra' },
@@ -1869,7 +1870,8 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   ]);
   await cli(pctx, 'job', 'use', 'copilot/fusion/efficiency', 'codex/gpt-6-luna/low');
 
-  // Copilot answers without JSON, so Codex gets the batch; each gets its own flags.
+  // Copilot answers without JSON, so Codex gets the batch; each gets its own flags. The saved `efficiency` tier,
+  // which Copilot retired, runs as the recommended `balance`.
   const t = path.join(home, '.claude/projects/-w-api/s1.jsonl');
   fs.mkdirSync(path.dirname(t), { recursive: true });
   const said = 'why does the api gateway return 502 after the deploy, walk me through the logs please';
@@ -1878,10 +1880,10 @@ test('models: shipped, discovered from the tool CLI, and the user\'s own; runner
   const s = runJob(pctx, loadConfig(pctx));
   assert.equal(s.distilled, 1, s.lastError);
   assert.equal(s.tool, 'codex/gpt-6-luna/low');
-  assert.match(s.lastError!, /copilot\/fusion\/efficiency: .*JSON/);
+  assert.match(s.lastError!, /copilot\/fusion\/balance: .*JSON/);
   const cargs = read('copilot.args')!;
   assert.ok(cargs.startsWith('-p\nBelow is a conversation') && cargs.includes(said), 'Copilot gets the prompt as an argument');
-  assert.ok(read('copilot.args')!.includes('--model\nfusion\n--auto-tier\nefficiency'));
+  assert.ok(read('copilot.args')!.includes('--model\nfusion\n--auto-tier\nbalance'));
   assert.ok(read('codex.args')!.includes('-m\ngpt-6-luna\n-c\nmodel_reasoning_effort=low'));
   assert.ok(read('codex.stdin')!.includes(said), 'Codex reads the prompt from stdin');
   assert.ok(read('.friday/memory/journal/2026-12-06.md')!.includes('from codex'));
@@ -3548,3 +3550,59 @@ test('status: background work, what waits on the user, what they built and where
   assert.match(text, /topics     1: kafka/);
   assert.match(text, /Projects\n  ledger: Pool raised to 50\. \(2026-12-07\)\n    0 preference\(s\), 0 fact\(s\) in use/);
 });
+
+test('job: Devin gets the prompt in a file, and a runner missing from PATH costs no call', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, home } = sandbox();
+  const bin = path.join(home, 'bin');
+  fs.mkdirSync(bin);
+  // Devin prints the prompt file's text back as no JSON, so the batch fails over; the args show how it was called.
+  fs.writeFileSync(path.join(bin, 'devin'), `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s\\n' "$@" > "${home}/devin.args"\nwhile [ $# -gt 0 ]; do if [ "$1" = --prompt-file ]; then cp "$2" "${home}/devin.prompt"; fi; shift; done\necho '{"notes":["from devin"]}'\n`);
+  fs.chmodSync(path.join(bin, 'devin'), 0o755);
+  const pctx: Ctx = { ...ctx, env: { ...ctx.env, PATH: bin } };
+  await cli(pctx, 'init');
+  await cli(pctx, 'install', 'claude', '--no-mcp', '--backfill', 'all');
+  const t = path.join(home, '.claude/projects/-w-api/s1.jsonl');
+  const said = 'why does the api gateway return 502 after the deploy, walk me through the logs please';
+  put(t, [said, said, said].map((u) => JSON.stringify({ type: 'user', cwd: path.join(home, 'w/api'), message: { role: 'user', content: u } })).join('\n') + '\n');
+  fs.utimesSync(t, new Date(2026, 11, 6), new Date(2026, 11, 6));
+
+  // Claude isn't on PATH: nothing started, so nothing counted, and the batch waits.
+  const cfg = loadConfig(pctx);
+  cfg.job.runners = [{ tool: 'claude', model: 'haiku' }];
+  saveConfig(pctx, cfg);
+  let s = runJob(pctx, loadConfig(pctx));
+  assert.equal(s.calls ?? 0, 0, s.lastError);
+  assert.match(s.lastError!, /isn't on PATH/);
+  assert.equal(s.distilled, 0);
+
+  cfg.job.runners = [{ tool: 'devin' }];
+  saveConfig(pctx, cfg);
+  s = runJob(pctx, loadConfig(pctx));
+  assert.equal(s.distilled, 1, s.lastError);
+  assert.equal(s.calls, 1);
+  const args = fs.readFileSync(path.join(home, 'devin.args'), 'utf8').split('\n');
+  assert.deepEqual(args.slice(0, 2), ['-p', '--prompt-file']);
+  assert.ok(!args.join('\n').includes(said), 'the prompt is not an argument');
+  assert.ok(fs.readFileSync(path.join(home, 'devin.prompt'), 'utf8').includes(said), 'the prompt is in the file');
+});
+
+test('job: before it is set up the window starts now, and job on --backfill reads further back', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'job', 'off');
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--no-import');
+  const t = path.join(home, '.claude/projects/-w-api/s1.jsonl');
+  const said = 'why does the api gateway return 502 after the deploy, walk me through the logs please';
+  put(t, [said, said, said].map((u) => JSON.stringify({ type: 'user', cwd: path.join(home, 'w/api'), message: { role: 'user', content: u } })).join('\n') + '\n');
+  fs.utimesSync(t, new Date(2026, 11, 1), new Date(2026, 11, 1));
+  let cfg = loadConfig(ctx);
+  assert.equal(cfg.job.liveFrom, undefined);
+  assert.equal(plan(ctx, cfg).queue.length, 0, 'an older session is not counted as waiting while the job is off');
+  lines.length = 0;
+  await cli(ctx, 'job', 'on', '--backfill', '30');
+  cfg = loadConfig(ctx);
+  assert.equal(cfg.job.backfillDays, 30);
+  assert.equal(plan(ctx, cfg).queue.length, 1);
+  assert.ok(lines.some((l) => l.includes('reading the last 30 days')), lines.join('\n'));
+});
+

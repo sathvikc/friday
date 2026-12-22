@@ -5,7 +5,7 @@ import { exists, readText, removePath, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
 import { detectSource } from './source.js';
 import { scrubSecrets } from './scrub.js';
-import { jobRunners, type Runner, runHeadless, spendCall } from './job.js';
+import { jobRunners, type Runner, refundCall, runHeadless, runnerCtx, ToolMissing, spendCall } from './job.js';
 import { addDigestLine } from './programs.js';
 import { getTool, parseTool, toolsDir } from './tools.js';
 
@@ -192,7 +192,7 @@ export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner;
   if (!todo.length) return res;
   const runners = jobRunners(ctx, cfg);
   if (!runners.length) return res;
-  const rctx: Ctx = cfg.job.path ? { ...ctx, env: { ...ctx.env, PATH: cfg.job.path } } : ctx;
+  const rctx: Ctx = runnerCtx(ctx, cfg);
   for (const item of todo) {
     if (exists(path.join(toolsDir(ctx), item.name, 'TOOL.md'))) {
       setQueueStatus(ctx, item.name, 'approved'); // made by hand in the meantime
@@ -202,11 +202,14 @@ export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner;
     let draft: Drafted | { skip: string } | undefined;
     const errors: string[] = [];
     let unreadable = '';
+    let started = false;
     for (const r of runners) {
       let answer: string;
       try {
         answer = (opts.runner ?? runHeadless)(rctx, r.adapter, buildPrompt(item), { model: r.model, effort: r.effort, tier: r.tier });
+        started = true;
       } catch (e) {
+        if (!(e instanceof ToolMissing)) started = true;
         errors.push(`${r.tool}: ${(e as Error).message}`);
         continue;
       }
@@ -218,6 +221,7 @@ export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner;
         errors.push(unreadable);
       }
     }
+    if (!started) refundCall(ctx);
     if (!draft && !unreadable) {
       // No runner answered (quota, login, network): not this idea's fault; try it again next run.
       res.error = errors.slice(-2).join('; ');
