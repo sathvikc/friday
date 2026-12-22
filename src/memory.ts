@@ -6,7 +6,7 @@ import { appendText, listDir, readText, writeText } from './fsx.js';
 import { detectSource, formatSource } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
 import { noteUse } from './usage.js';
-import { activityDir, importsDir, journalDir, savedDir, topicsDir } from './layout.js';
+import { activityDir, importsDir, journalDir, projectsDir, savedDir, topicsDir } from './layout.js';
 
 export { journalDir };
 
@@ -241,6 +241,9 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   const files = keys.map((k) => curatedPath(ctx, k));
   const topics = topicsDir(ctx);
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
+  // Project files: preferences taught for one repo and what its sessions showed, so recall finds them and forget reaches them.
+  const projects = projectsDir(ctx);
+  for (const f of listDir(projects)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(projects, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
   // The activity log (GitHub, Jira): what the user did, dated, written without a model.
   const activity = activityDir(ctx);

@@ -3626,3 +3626,16 @@ test('hooks: Copilot entries carry a cross-platform command, and every run is tr
   assert.ok(!trace.includes('Squash'), 'the trace never holds the context');
 });
 
+test('recall finds a project preference, and forget removes it', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const repo = path.join(home, 'w', 'api');
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/api.git']);
+  await cli({ ...ctx, cwd: repo }, 'teach', '--project', 'Test: start every answer with PROJECT-OK');
+  assert.ok(recall(ctx, 'PROJECT-OK').some((h) => h.file.includes(path.join('memory', 'projects'))));
+  await cli(ctx, 'forget', 'PROJECT-OK', '--yes');
+  const file = fs.readdirSync(path.join(home, '.friday/memory/projects'))[0]!;
+  assert.ok(!read(`.friday/memory/projects/${file}`)!.includes('PROJECT-OK'));
+});
