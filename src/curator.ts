@@ -78,6 +78,8 @@ function loadState(ctx: Ctx): CuratorState {
   }
 }
 
+export const lastTidy = (ctx: Ctx): string | undefined => loadState(ctx).lastRun;
+
 function saveState(ctx: Ctx, s: CuratorState): void {
   const dir = path.dirname(statePath(ctx));
   if (readText(path.join(dir, '.gitignore')) === null) writeText(ctx, path.join(dir, '.gitignore'), '*\n');
@@ -194,7 +196,8 @@ export function curatorDue(ctx: Ctx, cfg: Config): { due: boolean; reason: strin
   return { due: true, reason: 'due' };
 }
 
-function archiveItem(ctx: Ctx, item: Item, why: string): string {
+/** Move something to archived/, under a free name. */
+export function setAside(ctx: Ctx, item: { kind: string; name: string; path: string }, why: string): string {
   const base = path.join(archivedDir(ctx), `${item.kind}s`, path.basename(item.path));
   let dest = base;
   if (exists(dest)) {
@@ -203,7 +206,7 @@ function archiveItem(ctx: Ctx, item: Item, why: string): string {
     for (let i = 2; exists(dest); i++) dest = `${base.slice(0, base.length - ext.length)}-${dayKey(ctx.now())}-${i}${ext}`;
   }
   movePath(ctx, item.path, dest);
-  journalAppend(ctx, `curator archived ${item.kind} ${item.name} (${why}): ${path.relative(ctx.fridayHome, dest).split(path.sep).join('/')}`);
+  journalAppend(ctx, `archived ${item.kind} ${item.name} (${why}): ${path.relative(ctx.fridayHome, dest).split(path.sep).join('/')}`);
   return dest;
 }
 
@@ -263,7 +266,7 @@ function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], 
   for (const m of merges) {
     const keep = skills.find((s) => s.name === m.keep)!;
     writeText(ctx, path.join(keep.path, 'SKILL.md'), `---\nname: ${m.keep}\ndescription: ${JSON.stringify(m.description)}\n---\n${m.body}\n`);
-    for (const f of m.fold) archiveItem(ctx, skills.find((s) => s.name === f)!, `merged into ${m.keep}`);
+    for (const f of m.fold) setAside(ctx, skills.find((s) => s.name === f)!, `merged into ${m.keep}`);
     noteUse(ctx, [{ kind: 'skill', name: m.keep }]);
   }
   // Signature of what's left, so the next look costs nothing until a skill changes.
@@ -273,7 +276,7 @@ function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], 
 }
 
 /**
- * One curator pass. Scheduled runs (`force` false) go only when curatorDue says so; `friday curator run` forces
+ * One curator pass. Scheduled runs (`force` false) go only when curatorDue says so; `friday agent run tidy` forces
  * one. Returns what it marked, archived and merged; the caller syncs the tools when anything moved.
  */
 export function runCurator(ctx: Ctx, cfg: Config, opts: { force?: boolean; runner?: Runner } = {}): CuratorRun {
@@ -298,7 +301,7 @@ export function runCurator(ctx: Ctx, cfg: Config, opts: { force?: boolean; runne
       continue;
     }
     if (idle >= cfg.curator.archiveDays) {
-      archiveItem(ctx, item, `unused since ${dayKey(item.lastUsed)}`);
+      setAside(ctx, item, `unused since ${dayKey(item.lastUsed)}`);
       delete state.stale[k];
       res.archived.push(k);
       addDigestLine(ctx, 'curator', `archived ${item.kind} ${item.name}, unused since ${dayKey(item.lastUsed)}. Bring it back: \`friday curator restore ${item.name}\`.`, `curator:${k}`);
@@ -336,7 +339,7 @@ export function restoreItem(ctx: Ctx, name: string): { kind: Kind; path: string 
       candidates.push({ kind, from: path.join(dir, f), to: live, m: mtime(path.join(dir, f)).getTime() });
     }
   }
-  if (!candidates.length) throw new FridayError(`Nothing named ${name} in ${path.relative(ctx.fridayHome, archivedDir(ctx))}/. \`friday curator status\` lists what's there.`);
+  if (!candidates.length) throw new FridayError(`Nothing named ${name} in ${path.relative(ctx.fridayHome, archivedDir(ctx))}/. \`friday agent show tidy\` lists what's there.`);
   const c = candidates.sort((a, b) => b.m - a.m)[0]!;
   if (exists(c.to)) throw new FridayError(`${name} exists again; move or rename it before restoring the archived copy.`);
   movePath(ctx, c.from, c.to);
@@ -354,7 +357,7 @@ export function describeCurator(ctx: Ctx, cfg: Config): string[] {
   const pinned = items.filter((i) => i.pinned).map((i) => i.name);
   const unused = Object.entries(state.stale).map(([k, d]) => `${k.split(':')[1]} (${k.split(':')[0]}, since ${d})`);
   return [
-    title(ctx, 'Curator', cfg.curator.enabled ? `on, every ${plural(cfg.curator.everyDays, 'day')}` : 'off'),
+    title(ctx, 'Weekly tidy', cfg.curator.enabled ? `on, every ${plural(cfg.curator.everyDays, 'day')}` : 'off'),
     `  Sets aside what nobody used for ${plural(cfg.curator.archiveDays, 'day')}. Nothing is deleted.`,
     ...rows(ctx, [
       ['Last run', ago(ctx, state.lastRun)],

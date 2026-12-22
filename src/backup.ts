@@ -11,7 +11,7 @@ import { skillsSourceDir } from './memory.js';
  * snapshots every file and skill folder it may write into one set, so an upgrade can be rolled
  * back in one step. Sets where nothing ended up changing are dropped; the newest `keep` are kept.
  *
- * Memory itself (~/.friday) isn't in here: it has its own git history (`friday history`, `undo`).
+ * Memory itself (~/.friday) isn't in here: it has its own git history (`friday undo --list`, `undo`).
  */
 export interface BackupEntry {
   /** Absolute path on this machine. */
@@ -109,8 +109,10 @@ export function listBackups(ctx: Ctx): BackupSet[] {
   return sets.sort((a, b) => (a.id < b.id ? 1 : -1));
 }
 
+export const removeBackup = (ctx: Ctx, b: BackupSet): void => fs.rmSync(path.join(backupsDir(ctx), b.id), { recursive: true, force: true });
+
 function prune(ctx: Ctx, keep: number): void {
-  for (const old of listBackups(ctx).slice(Math.max(1, keep))) fs.rmSync(path.join(backupsDir(ctx), old.id), { recursive: true, force: true });
+  for (const old of listBackups(ctx).slice(Math.max(1, keep))) removeBackup(ctx, old);
 }
 
 /**

@@ -142,7 +142,7 @@ export interface AdapterSpec {
   agents?: { dir: PathSpec; format: 'markdown' | 'toml'; ext: string; nameField?: boolean };
   capabilities: Capabilities;
   /**
-   * What `friday import` copies from this harness: the user's own global instructions and the tool's
+   * What `friday harness import` copies from this harness: the user's own global instructions and the tool's
    * local memory. Paths may use `*` (one segment) and `**` (any depth). Friday's own block and files
    * are left out.
    */

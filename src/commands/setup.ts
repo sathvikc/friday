@@ -8,7 +8,7 @@ import {
 } from '../config.js';
 import type { AdapterSpec } from '../adapters/types.js';
 import { getAdapter, loadAdapters } from '../adapters/registry.js';
-import { findBackup, listBackups, restoreBackup, withBackup } from '../backup.js';
+import { findBackup, listBackups, removeBackup, restoreBackup, withBackup } from '../backup.js';
 import { describeChanges } from '../changes.js';
 import { openEditor } from '../editor.js';
 import { isDir, removeMadeFolders, removePath } from '../fsx.js';
@@ -205,13 +205,13 @@ function asideFolder(ctx: Ctx): string {
 // ---------- sync and settings ----------
 
 /** Put everything friday.json and ~/.friday say into the tools and the scheduler, a line per tool that changed. */
-function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean } = {}): boolean {
+function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean; only?: string[] } = {}): boolean {
   const cfg = loadConfig(c.ctx);
   const ctx: Ctx = { ...c.ctx, dryRun: c.ctx.dryRun || !!opts.preview, changes: [] };
   const all = loadAdapters(ctx);
   // Tools the user took out of `harnesses` by hand leave as if uninstalled.
-  const leaving = all.filter((a) => appliedConfig(ctx).harnesses?.includes(a.id) && !cfg.harnesses.includes(a.id));
-  const tools = all.filter((a) => cfg.harnesses.includes(a.id));
+  const leaving = opts.only?.length ? [] : all.filter((a) => appliedConfig(ctx).harnesses?.includes(a.id) && !cfg.harnesses.includes(a.id));
+  const tools = all.filter((a) => cfg.harnesses.includes(a.id) && (!opts.only?.length || opts.only.includes(a.id)));
   let any = false;
   const launcher = ensureLauncher(ctx);
   withBackup(ctx, cfg, 'sync', [...tools, ...leaving], () => {
@@ -238,7 +238,7 @@ function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean } = {}): bo
   if (!opts.preview && !c.ctx.dryRun) {
     const s = applySchedule(c.ctx, cfg);
     if (s.manual) c.say(`  ${scheduleProblem(s)}`);
-    markApplied(c.ctx);
+    if (!opts.only?.length) markApplied(c.ctx);
     if (cfg.git) gitCommit(c.ctx, 'friday: sync');
   }
   return any;
@@ -246,6 +246,9 @@ function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean } = {}): bo
 
 const sync: Handler = (c) => {
   const cfg = loadConfig(c.ctx);
+  const only = c.pos.map((id) => findTool(c.ctx, id));
+  const out = only.find((a) => !cfg.harnesses.includes(a.id));
+  if (out) throw new FridayError(`Friday isn't in ${out.name}: \`friday harness add ${out.id}\``);
   c.say(title(c.ctx, 'Sync', `Friday ${buildInfo().version}${buildOrigin() ? `, ${buildOrigin()}` : ''}`));
   const stale = staleBuild(c.ctx);
   if (stale) c.say(`  ! ${stale}`);
@@ -259,7 +262,7 @@ const sync: Handler = (c) => {
     c.say("  Friday isn't in any harness yet. Start with `friday install`.");
     return 0;
   }
-  applyAll(c, { diff: c.flag('diff') });
+  applyAll(c, { diff: c.flag('diff'), only: only.map((a) => a.id) });
   return 0;
 };
 
@@ -330,12 +333,12 @@ const config: Handler = (c) => {
     c.say(`  ${s.about}. Default: ${shown(getSetting(DEFAULT_CONFIG, key))}.${s.choices ? ` Takes ${s.choices.join(' or ')}.` : ''}`);
     return 0;
   }
-  if (key === 'harnesses') throw new FridayError('`friday install <harness>` and `friday uninstall <harness>` change which harnesses Friday is in.');
+  if (key === 'harnesses') throw new FridayError('`friday harness add` and `friday harness remove` change which harnesses Friday is in.');
   const before = shown(getSetting(cfg, key));
   setSetting(cfg, key, reset ? structuredClone(getSetting(DEFAULT_CONFIG, key)) : parseSetting(key, value!));
   saveConfig(ctx, cfg);
   c.say(`✓ ${key}: ${shown(getSetting(cfg, key))}${before === shown(getSetting(cfg, key)) ? ' (as it was)' : ` (was ${before})`}`);
-  if (key === 'job.enabled' && cfg.job.enabled && !cfg.job.runners.length) c.say('! No model is called until you pick a harness: `friday job use`');
+  if (key === 'job.enabled' && cfg.job.enabled && !cfg.job.runners.length) c.say('! No model is called until you pick a harness: `friday agent update learning`');
   settle(ctx, cfg);
   return 0;
 };
@@ -401,23 +404,34 @@ const version: Handler = (c) => {
 
 // ---------- backups ----------
 
-const backup: Handler = (c) => {
+const backup: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const part = c.part(['list', 'create', 'restore'], 'list');
+  const part = c.part(['list', 'add', 'create', 'restore', 'remove'], 'list');
   if (part === 'list') {
     const sets = listBackups(ctx);
     c.say(title(ctx, 'Backups', `of your harnesses' files; the last ${cfg.backups.keep} are kept`));
     if (!sets.length) c.say('  None yet. Friday makes one before it changes your harnesses.');
     sets.forEach((b, i) => c.say(`  ${String(i + 1).padStart(2)}  ${ago(ctx, b.created).padEnd(16)}  ${(b.reason === 'manual' ? 'made by you' : `before a${/^[aeiou]/.test(b.reason) ? 'n' : ''} ${b.reason}`).padEnd(19)}  ${style(ctx, 'dim', list(b.tools.map((id) => loadAdapters(ctx).find((a) => a.id === id)?.name ?? id)))}`));
-    if (sets.length) c.say('\nPut one back: `friday backup restore <number>`. Your memory has its own history: `friday history`.');
+    if (sets.length) c.say('\nPut one back: `friday backup restore <number>`. Your memory has its own history: `friday undo --list`.');
     return 0;
   }
-  if (part === 'create') {
+  if (part === 'create' || part === 'add') {
     const tools = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
     if (!tools.length) throw new FridayError("Friday isn't in any harness, so there is nothing to back up.");
     const made = withBackup(ctx, cfg, 'manual', tools, () => undefined, { always: true }).backup;
     c.say(made ? `✓ Backed up the files of ${list(tools.map((a) => a.name))}` : 'Nothing to back up.');
+    return 0;
+  }
+  if (part === 'remove') {
+    if (!c.pos[1]) return c.usage('Give the number `friday backup` shows.');
+    const old = findBackup(ctx, c.pos[1]);
+    if (ctx.interactive && !c.flag('yes') && !ctx.dryRun && !(await confirm(ctx, `Delete the backup from ${ago(ctx, old.created)}? This one can't be undone.`, false))) {
+      c.say('Nothing was changed.');
+      return 0;
+    }
+    if (!ctx.dryRun) removeBackup(ctx, old);
+    c.say(`✓ Deleted the backup from ${ago(ctx, old.created)}`);
     return 0;
   }
   const set = findBackup(ctx, c.pos[1]);

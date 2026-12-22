@@ -10,7 +10,7 @@ import { gitCommit } from '../git.js';
 import { sayHello } from '../hello.js';
 import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
-import { describePrograms, digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from '../programs.js';
+import { digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from '../programs.js';
 import { confirm } from '../prompts.js';
 import { type JobRunner, jobRunners, runnerCtx, suggestedRunners } from '../runner.js';
 import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
@@ -19,6 +19,7 @@ import { keptReplies, settle } from '../review.js';
 import { statusLines } from '../status.js';
 import { buildQueuedTools } from '../toolqueue.js';
 import { list, plural, style, title } from '../ui.js';
+import { filesWritten } from './build.js';
 import { afterChange, findTool, parseRunner } from './shared.js';
 
 const status: Handler = (c) => {
@@ -27,6 +28,7 @@ const status: Handler = (c) => {
 };
 
 const check: Handler = (c) => {
+  if (c.flag('files')) return filesWritten(c);
   const r = doctor(c.ctx, loadConfig(c.ctx));
   for (const l of r.lines) c.say(l);
   return r.problems ? 1 : 0;
@@ -46,7 +48,7 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
       continue;
     }
     const problem = checkRunner(modelsFor(c.ctx, cfg, getAdapter(c.ctx, r.tool)), r);
-    if (problem) c.say(`! ${problem}. Friday will try it anyway; \`friday models ${r.tool}\` lists the names.`);
+    if (problem) c.say(`! ${problem}. Friday will try it anyway; \`friday harness models ${r.tool}\` lists the names.`);
   }
   cfg.job.runners = runners;
   cfg.job.order = order;
@@ -55,16 +57,16 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
 
 async function pick(c: Call, cfg: Config): Promise<boolean> {
   const tools = backgroundTools(loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
-  if (!tools.length) throw new FridayError('None of your harnesses can work in the background. `friday install` adds one that can.');
+  if (!tools.length) throw new FridayError('None of your harnesses can work in the background. `friday harness add` adds one that can.');
   if (!c.ctx.interactive) {
     const here = tools.filter((a) => findCli(c.ctx, a, true));
     if (!here.length) throw new FridayError(tools.map((a) => howToInstall(c.ctx, a)).join('\n'));
     const s = suggestedRunners(c.ctx, here.map((a) => a.id)).map((r) => [r.tool, r.model, r.tier ?? r.effort].filter(Boolean).join('/'));
-    throw new FridayError(`Say who does it: \`friday job use ${s[0]}\`\n${s.length > 1 ? `Also possible here: ${s.slice(1).join(', ')}\n` : ''}Model names: \`friday models\``);
+    throw new FridayError(`Say who does it: \`friday agent update learning --with ${s[0]}\`\n${s.length > 1 ? `Also possible here: ${s.slice(1).join(', ')}\n` : ''}Model names: \`friday harness models\``);
   }
   const r = await pickRunners(c.ctx, cfg, tools);
   if (!r.runners.length) {
-    c.say('Background learning stays off. Set it up any time with `friday job on`.');
+    c.say('Background learning stays off. Set it up any time with `friday agent on learning`.');
     return false;
   }
   c.say();
@@ -85,12 +87,12 @@ const job: Handler = async (c) => {
   switch (c.part(['status', 'on', 'off', 'use', 'test', 'run'], 'status')) {
     case 'status':
       for (const l of describeJob(ctx, cfg)) c.say(l);
-      if (cfg.job.enabled) c.say('\nChange it: `friday job use`, `friday job off`. Limits: `friday config`');
+      if (cfg.job.enabled) c.say('\nChange it: `friday agent update learning`, `friday agent off learning`. Limits: `friday config`');
       return 0;
     case 'off':
       cfg.job.enabled = false;
       saveJob(c, cfg);
-      c.say('✓ Background learning is off. What it learned stays. Back on: `friday job on`');
+      c.say('✓ Background learning is off. What it learned stays. Back on: `friday agent on learning`');
       return 0;
     case 'on': {
       const given = c.str('backfill');
@@ -106,7 +108,7 @@ const job: Handler = async (c) => {
     }
     case 'test': {
       const runners = jobRunners(ctx, cfg);
-      if (!runners.length) throw new FridayError('No harness is picked for background work: `friday job use`');
+      if (!runners.length) throw new FridayError('No harness is picked for background work: `friday agent update learning`');
       const failed = runners.map(({ adapter, ...r }) => sayHello(ctx, cfg, adapter, r)).filter((h) => !h.ok);
       for (const h of failed) c.say(`  ! ${h.why}`);
       return failed.length ? 1 : 0;
@@ -120,8 +122,8 @@ const job: Handler = async (c) => {
       else if (!(await pick(c, cfg))) return 0;
       if (!cfg.job.enabled && ctx.interactive && (await confirm(ctx, 'Background learning is off. Turn it on?', true))) cfg.job.enabled = true;
       saveJob(c, cfg);
-      if (typed.length) c.say('  See if it works: `friday job test`');
-      if (!cfg.job.enabled) c.say('  Background learning is still off: `friday job on`');
+      if (typed.length) c.say('  See if it works: `friday agent test`');
+      if (!cfg.job.enabled) c.say('  Background learning is still off: `friday agent on learning`');
       return 0;
     }
     default:
@@ -143,11 +145,11 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
   }
   if (c.flag('detach')) {
     detachRound(ctx);
-    if (!scheduled) c.say('✓ Started a background round. `friday job` shows how it goes.');
+    if (!scheduled) c.say('✓ Started a background round. `friday agent show learning` shows how it goes.');
     return 0;
   }
   if (!takeLock(ctx, 'run')) {
-    c.say('A background round is already running. `friday job` shows how it goes.');
+    c.say('A background round is already running. `friday agent show learning` shows how it goes.');
     return 0;
   }
   noteRound(ctx);
@@ -223,7 +225,7 @@ const models: Handler = (c) => {
   const cfg = loadConfig(ctx);
   const tools = c.pos.length ? c.pos.map((x) => findTool(ctx, x)) : loadAdapters(ctx).filter((a) => a.headless && cfg.harnesses.includes(a.id));
   if (!tools.length) {
-    c.say('None of your harnesses can work in the background, so there are no models to pick. `friday install` adds one that can.');
+    c.say('None of your harnesses can work in the background, so there are no models to pick. `friday harness add` adds one that can.');
     return 0;
   }
   const rctx = runnerCtx(ctx, cfg);
@@ -252,7 +254,7 @@ const models: Handler = (c) => {
       for (const l of modelRows(ctx, known)) c.say(l);
     } else c.say("  It doesn't list its models to Friday. Leave the model out to use its default.");
   });
-  if (usable.length) c.say(`\nPick for background work: \`friday job use ${usable[0]}\`\nPrices are per million tokens.`);
+  if (usable.length) c.say(`\nPick for background work: \`friday agent update learning --with ${usable[0]}\`\nPrices are per million tokens.`);
   return 0;
 };
 
@@ -277,16 +279,12 @@ const activity: Handler = async (c) => {
 const program: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const part = c.part(['list', 'run', 'on', 'off'], 'list');
-  if (part === 'list') {
-    for (const l of describePrograms(ctx)) c.say(l);
-    return 0;
-  }
-  if (!c.pos[1]) return c.usage('Name the program.');
+  const part = c.part(['run', 'on', 'off'], 'run');
+  if (!c.pos[1]) return c.usage('Name the agent.');
   const p = getProgram(ctx, c.pos[1]);
   if (part !== 'run') {
     setEnabled(ctx, p, part === 'on');
-    if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: program ${p.name} ${part}`);
+    if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: agent ${p.name} ${part}`);
     const s = applySchedule(ctx, cfg);
     c.say(`✓ ${p.name} is ${part}${part === 'on' && p.then === 'prepare' ? ". It uses model calls from background learning's daily limit." : ''}`);
     if (s.manual) c.say(scheduleProblem(s));
@@ -304,7 +302,7 @@ const program: Handler = async (c) => {
   if (r.error) c.say(`! ${r.error}`);
   c.say(r.raised.length ? `✓ Found ${plural(r.raised.length, 'thing')}:` : `✓ Nothing new${r.resolved ? `, ${r.resolved} solved` : ''}`);
   for (const t of r.raised) c.say(`  - ${t}`);
-  if (cfg.git && (r.raised.length || r.resolved)) gitCommit(ctx, `friday: program ${p.name}`);
+  if (cfg.git && (r.raised.length || r.resolved)) gitCommit(ctx, `friday: agent ${p.name}`);
   return r.error ? 1 : 0;
 };
 
@@ -313,7 +311,7 @@ const digest: Handler = (c) => {
   const cfg = loadConfig(ctx);
   if (c.part(['list', 'done'], 'list') === 'done') {
     const ns = c.numbers(1);
-    if (!ns.length) return c.usage('Give the numbers `friday digest` shows.');
+    if (!ns.length) return c.usage('Give the numbers `friday review` shows.');
     const done = markDone(ctx, ns);
     for (const t of done) c.say(`✓ ${t}`);
     if (!done.length) c.say('Nothing open has that number.');
@@ -321,8 +319,8 @@ const digest: Handler = (c) => {
     return 0;
   }
   const lines = digestLines(ctx).filter((l) => c.flag('all') || !l.done);
-  c.say(title(ctx, 'Digest', 'what your programs found'));
-  if (!lines.length) c.say(loadPrograms(ctx).some((p) => p.enabled) ? '  Nothing waits for you.' : '  Nothing yet. This fills up once an agent of yours is on: `friday program`');
+  c.say(title(ctx, 'Found', 'by your background agents'));
+  if (!lines.length) c.say(loadPrograms(ctx).some((p) => p.enabled) ? '  Nothing waits for you.' : '  Nothing yet. This fills up once an agent of yours is on: `friday agent`');
   let day = '';
   for (const l of lines) {
     if (l.day !== day) c.say(`\n  ${style(ctx, 'dim', (day = l.day))}`);

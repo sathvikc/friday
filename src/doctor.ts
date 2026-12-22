@@ -45,7 +45,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   for (const p of wrong) bad(p);
   if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
   if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
-  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday job use`');
+  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday agent update learning`');
 
   for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));
   if (needsSchedule(ctx, cfg)) {
@@ -62,21 +62,21 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   }
   const gitError = gitLastError(ctx);
   if (gitError) bad(`The last change couldn't be saved to your memory's history: ${gitError}`);
-  else if (isRepo(ctx)) good('Every change is kept: `friday history`');
+  else if (isRepo(ctx)) good('Every change is kept: `friday undo --list`');
 
   section('Harnesses');
   const all = loadAdapters(ctx);
   for (const a of all.filter((x) => cfg.harnesses.includes(x.id))) checkTool(ctx, cfg, a, good, bad);
   if (!cfg.harnesses.length && !cfg.waiting.length) bad("Friday isn't in any harness yet: `friday install`");
   const gone = all.filter((a) => cfg.harnesses.includes(a.id) && !detectAdapter(ctx, a).detected);
-  if (gone.length) lines.push(`  · ${list(gone.map((a) => a.name))}: has Friday's files, but isn't on this computer that Friday can see. To take them out: \`friday uninstall ${gone.map((a) => a.id).join(' ')}\``);
+  if (gone.length) lines.push(`  · ${list(gone.map((a) => a.name))}: has Friday's files, but isn't on this computer that Friday can see. To take them out: \`friday harness remove ${gone.map((a) => a.id).join(' ')}\``);
   const here = arrived(ctx, cfg);
   for (const a of here) bad(`${a.name} is on this computer now: \`friday sync\` adds Friday to it`);
   for (const a of all.filter((x) => cfg.waiting.includes(x.id) && !here.includes(x))) lines.push(`  · ${a.name}: not on this computer yet, and nothing was written for it`);
   const others = all.filter((a) => !cfg.harnesses.includes(a.id) && !cfg.waiting.includes(a.id) && detectAdapter(ctx, a).detected);
-  if (others.length) lines.push(`  · Also on this computer: ${list(others.map((a) => a.name))}. Add one: \`friday install ${others[0]!.id}\``);
+  if (others.length) lines.push(`  · Also on this computer: ${list(others.map((a) => a.name))}. Add one: \`friday harness add ${others[0]!.id}\``);
   if (cfg.harnesses.includes('copilot') && cfg.harnesses.includes('claude')) {
-    lines.push("  · VS Code can also read Claude Code's rules. If Copilot shows Friday twice there, keep it in one of the two: `friday uninstall claude`");
+    lines.push("  · VS Code can also read Claude Code's rules. If Copilot shows Friday twice there, keep it in one of the two: `friday harness remove claude`");
   }
   lines.push('', problems ? `${plural(problems, 'thing')} to fix.` : 'Everything is set up right.');
   return { lines, problems };
@@ -89,7 +89,7 @@ function checkTool(ctx: Ctx, cfg: Config, a: AdapterSpec, good: (s: string) => v
   const body = renderInstructions(ctx, cfg, a);
   const own = a.instructions.mode === 'file';
   const actual = own ? text : extractBlock(text);
-  if (actual === null) return bad(`${a.name}: Friday's part is gone from ${pretty(target, ctx)}: \`friday install ${a.id}\``);
+  if (actual === null) return bad(`${a.name}: Friday's part is gone from ${pretty(target, ctx)}: \`friday harness add ${a.id}\``);
   if (actual !== (own ? fileModeContent(a, body) : wrapBlock(body))) return bad(`${a.name} has an older copy of your memory: \`friday sync\``);
   const registered = cfg.mcp?.[a.id];
   // Without the tool's command its MCP server can't be added; the AI there uses Friday from the terminal, so that's fine.

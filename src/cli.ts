@@ -5,14 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { Call, type Handler, parseArgs, unknownCommand } from './args.js';
 import { backgroundCommands } from './commands/background.js';
 import { buildCommands } from './commands/build.js';
+import { agent, program } from './commands/agent.js';
+import { adapter, harness } from './commands/harness.js';
 import { hook } from './commands/hook.js';
 import { memoryCommands } from './commands/memory.js';
 import { setupCommands } from './commands/setup.js';
+import { project, skill } from './commands/things.js';
 import { editedByHand, loadConfig, tryConfig } from './config.js';
 import { Cancelled, createCtx, type Ctx, FridayError, pretty } from './context.js';
 import { isWriteDenied } from './fsx.js';
 import { gitCommit } from './git.js';
-import { findCommand, overview, page } from './help.js';
+import { findCommand, nowCalled, overview, page } from './help.js';
 import { serve } from './mcp.js';
 import { updateNotice } from './notice.js';
 import { buildInfo, buildOrigin, versionLine } from './self.js';
@@ -28,7 +31,7 @@ const mcp: Handler = async (c) => {
 };
 
 /** What each command in help.ts does. */
-export const HANDLERS: Record<string, Handler> = { ...setupCommands, ...memoryCommands, ...backgroundCommands, ...buildCommands, hook, mcp };
+export const HANDLERS: Record<string, Handler> = { ...setupCommands, ...memoryCommands, ...backgroundCommands, ...buildCommands, harness, adapter, agent, program, skill, project, hook, mcp };
 
 /** Commands a tool runs: their output is the tool's, so Friday adds no word of its own. */
 const FOR_TOOLS = new Set(['hook', 'mcp']);
@@ -40,7 +43,7 @@ const SETS_UP = new Set(['install', 'uninstall', 'sync', 'update', 'config', 'in
 function splitRest(argv: string[]): { own: string[]; rest: string[] } {
   if (/^tools?$/.test(argv[0] ?? '') && argv[1] === 'run' && argv.length > 3) return { own: argv.slice(0, 3), rest: argv.slice(argv[3] === '--' ? 4 : 3) };
   const at = argv.indexOf('--');
-  if (/^servers?$/.test(argv[0] ?? '') && argv[1] === 'add' && at > 2) return { own: argv.slice(0, at), rest: argv.slice(at + 1) };
+  if (/^servers?$/.test(argv[0] ?? '') && /^(add|update)$/.test(argv[1] ?? '') && at > 2) return { own: argv.slice(0, at), rest: argv.slice(at + 1) };
   return { own: argv, rest: [] };
 }
 
@@ -66,6 +69,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
   }
 
   const command = findCommand(args.cmd) ?? unknownCommand(args.cmd);
+  const typed = args.cmd;
   args.cmd = command.name;
   const call = new Call(ctx, args, rest);
   const upgraded = upgradeHome(ctx);
@@ -84,6 +88,8 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
   // Beside the answer, not in it: on stderr, and only for a person.
   if (ctx.look.width) {
     if (editedByHand(ctx)) ctx.note(paint(ctx, '\nfriday.json was edited. `friday sync` brings your harnesses in line with it.'));
+    const now = nowCalled(typed, args.pos);
+    if (now) ctx.note(paint(ctx, `\nThis is \`friday ${now}\` now. The old name keeps working.`));
     if (command.name !== 'update') updateNotice(ctx, tryConfig(ctx));
   }
   return code;

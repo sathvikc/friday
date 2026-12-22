@@ -80,6 +80,10 @@ export class Call {
     const v = this.args.flags[name];
     return typeof v === 'string' ? v : undefined;
   }
+  /** This call as another command: the same options and home, other words. */
+  as(cmd: string, ...pos: string[]): Call {
+    return new Call(this.ctx, { ...this.args, cmd, pos }, this.rest);
+  }
   /** What was typed after the command, or stdin for `-`. */
   text(): string {
     const joined = this.pos.join(' ');

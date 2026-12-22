@@ -278,7 +278,7 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   assert.match(text, /! _todo is still in the file/);
   assert.match(text, /instructions +~\/\.acme\/AGENTS\.md +\[managed block\] +\(its folder doesn't exist yet/);
   assert.match(text, /skills +~\/\.agents\/skills +\(shared with Devin, GitHub Copilot, Codex/);
-  assert.match(text, /Ready: `friday install acme`/);
+  assert.match(text, /Ready: `friday harness add acme`/);
 
   // Pointing at another tool's files is refused; so are capabilities with nothing behind them and bad shapes.
   spec.hooks.file = '~/.claude/settings.json';
@@ -324,8 +324,8 @@ test('friday-add-harness: the skill walks an agent from docs to a checked, insta
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', '--no-mcp');
   const skill = read('.claude/skills/friday-add-harness/SKILL.md')!;
-  assert.match(skill, /^---\nname: friday-add-harness\ndescription: .*isn't in `[^`]*adapters`/);
-  for (const step of ['adapter new <id> --like <closest>', 'adapter check <id>', 'install <id> --dry-run', 'never a project file', 'Prove it loaded']) assert.ok(skill.includes(step), step);
+  assert.match(skill, /^---\nname: friday-add-harness\ndescription: .*isn't in `[^`]*harness`/);
+  for (const step of ['harness new <id> --like <closest>', 'harness check <id>', 'install <id> --dry-run', 'never a project file', 'Prove it loaded']) assert.ok(skill.includes(step), step);
 });
 
 test('per-tool overlay files render only for that tool', async () => {

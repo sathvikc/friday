@@ -6,16 +6,19 @@ import { test } from 'node:test';
 import { type Ctx } from '../src/context.js';
 import { run } from '../src/cli.js';
 import { recall } from '../src/memory.js';
+import { draftAgent, parseDraftAgent, saveAgent } from '../src/agent-draft.js';
+import { listBackups } from '../src/backup.js';
+import { COMMANDS, findCommand, nowCalled } from '../src/help.js';
 import { curatorDue, parseMerges, runCurator } from '../src/curator.js';
 import { handleMessage } from '../src/mcp.js';
 import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { adfText, eventsOf, githubItem, jiraItem, jiraRequest, jiraToken, parseItems, pollActivity, type Item } from '../src/activity.js';
-import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, describePrograms, digestLines, loadPrograms, runCheck } from '../src/programs.js';
+import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, digestLines, loadPrograms, runCheck } from '../src/programs.js';
 import { activeTools, errorLines, getTool, loadTools, runTool, secretsIn, toolsForInstructions } from '../src/tools.js';
 import { approveTool, buildPrompt, buildQueuedTools, parseDraft, readQueue, rejectTool, wantTool } from '../src/toolqueue.js';
 import { parseFrontMatter } from '../src/frontmatter.js';
-import { sandbox, cli, put, writeExamplePrograms, pr, makeTool } from './helpers.js';
+import { sandbox, cli, put, writeExamplePrograms, pr, makeTool, runOut } from './helpers.js';
 
 test('mcp server: initialize, list tools, calls run the same commands as the CLI', async () => {
   const { ctx, read } = sandbox({ WINDSURF_CASCADE_TERMINAL: '1' });
@@ -294,7 +297,7 @@ test('programs: one program file that doesn\'t parse is reported and skipped; th
   const runs = runPrograms(ctx, cfg);
   assert.match(runs.find((r) => r.name === 'broken')!.error!, /can't be read: .*hours "after lunch"/);
   assert.ok(runs.some((r) => r.name === 'stale-prs' && !r.error), 'the good programs still run');
-  assert.ok(describePrograms(ctx).some((l) => l.includes('broken') && l.includes("can't be read")));
+  assert.ok((await runOut(ctx, 'agent')).some((l) => l.includes('broken') && l.includes("can't be read")));
   await assert.rejects(run(['program', 'run', 'broken'], ctx), /can't be read: .*Fix/);
 
   const lines: string[] = [];
@@ -705,7 +708,7 @@ test('curator: waits a week and for idle, archives unused agent-made things (nev
   put(f('.cache/run.lock'), '');
   lines.length = 0;
   assert.equal(await cli(ctx, 'job', 'run'), 0);
-  assert.deepEqual(lines, ['A background round is already running. `friday job` shows how it goes.']);
+  assert.deepEqual(lines, ['A background round is already running. `friday agent show learning` shows how it goes.']);
 });
 
 test('agents: none ship; one with no check runs once in the background, or every time it is due', async () => {
@@ -730,7 +733,7 @@ test('agents: none ship; one with no check runs once in the background, or every
   const later: Ctx = { ...ctx, now: () => new Date(2026, 11, 20, 9, 30) };
   const again = runPrograms(later, cfg, { runner });
   assert.deepEqual(again.map((r) => [r.name, r.ran]), [['standup-nudge', true], ['weekly-incidents', false]], 'once means once');
-  assert.ok(describePrograms(ctx).some((l) => l.includes('weekly-incidents') && l.includes('once')));
+  assert.ok((await runOut(ctx, 'agent')).some((l) => l.includes('weekly-incidents') && l.includes('once')));
 });
 
 test('subagents: one file in ~/.friday/agents reaches every tool in its own format, never over the user\'s own', async () => {
@@ -890,4 +893,148 @@ test('ideas: kept for the user, asked about at session start once a day, built o
   put(path.join(home, '.friday/hooks/lint/HOOK.md'), '---\non: stop\nrun: x\n---\n');
   await cli(ctx, 'suggest', 'hook', 'lint', 'lint on every stop of the agent');
   assert.match(lines.at(-1)!, /already exists/);
+});
+
+// ---------- the same verbs everywhere ----------
+
+test('verbs: an agent from a sentence, checked before it is saved, changed, turned on and taken away', async () => {
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--learn', 'claude');
+  const cfg = loadConfig(ctx);
+  const answers: string[] = [];
+  const drafted = draftAgent(ctx, cfg, 'every Friday at 4, remind me to write my report', undefined, (_c, _a, prompt) => {
+    answers.push(prompt);
+    return JSON.stringify({ name: 'Weekly Report!', every: '1d', hours: '16-18', days: 'fri', look: '', then: 'digest', title: 'Write the report' });
+  });
+  assert.ok(answers[0]!.includes('every Friday at 4, remind me to write my report'));
+  assert.ok('program' in drafted);
+  if (!('program' in drafted)) return;
+  assert.equal(drafted.name, 'weekly-report');
+  assert.equal(drafted.program.enabled, false, 'off until the user turns it on');
+  saveAgent(ctx, drafted);
+  assert.throws(() => saveAgent(ctx, drafted), /already is an agent/);
+
+  // An answer can't bring a command, a tool that isn't there, or settings that make no sense.
+  assert.ok(!('command' in parseLoose({ name: 'x', command: '["rm"]' })));
+  assert.throws(() => parseDraftAgent(ctx, '{"name":"x","look":"tool:nope"}'), /isn't there: nope/);
+  assert.throws(() => parseDraftAgent(ctx, '{"name":"x","hours":"after lunch"}'), /hours/);
+  assert.throws(() => parseDraftAgent(ctx, 'sorry'), /JSON/);
+  assert.deepEqual(parseDraftAgent(ctx, '{"chat":"It needs your calendar."}'), { chat: 'It needs your calendar.' });
+  function parseLoose(o: object) {
+    const d = parseDraftAgent(ctx, JSON.stringify(o));
+    return 'program' in d ? d.program.options : {};
+  }
+
+  // Changing one keeps what a sentence isn't asked about, and whether it is on.
+  put(path.join(home, '.friday/programs/checks.md'), '---\nenabled: true\nevery: 1h\ncommand: ["node", "check.mjs"]\nmax: 9\n---\n');
+  const now = loadPrograms(ctx).find((p) => p.name === 'checks')!;
+  const changed = parseDraftAgent(ctx, '{"name":"other","every":"4h","look":"","then":"digest"}', now);
+  assert.ok('text' in changed && /enabled: true\nevery: 4h\ncommand: \["node", "check.mjs"\]\nthen: digest\nmax: 9/.test(changed.text), JSON.stringify(changed));
+  assert.equal('name' in changed && changed.name, 'checks');
+
+  await cli(ctx, 'agent', 'on', 'weekly-report');
+  assert.match(read('.friday/programs/weekly-report.md')!, /enabled: true/);
+  assert.ok((await runOut(ctx, 'agent')).some((l) => /weekly-report +on +Fri, 16:00 to 18:00/.test(l)));
+  assert.ok((await runOut(ctx, 'agent', 'show', 'weekly-report')).some((l) => l.includes('Write the report')));
+  await cli(ctx, 'agent', 'remove', 'weekly-report');
+  assert.equal(read('.friday/programs/weekly-report.md'), null);
+  await cli(ctx, 'undo');
+  assert.match(read('.friday/programs/weekly-report.md')!, /Write the report/, '`undo` brings it back');
+
+  // Friday's own can be off, not removed, and are the same settings `friday config` has.
+  await assert.rejects(run(['agent', 'remove', 'learning'], ctx), /can be off but not removed/);
+  await cli(ctx, 'agent', 'off', 'tidy');
+  await cli(ctx, 'agent', 'off', 'learning');
+  assert.equal(loadConfig(ctx).curator.enabled, false);
+  assert.equal(loadConfig(ctx).job.enabled, false);
+  await cli(ctx, 'agent', 'update', 'learning', '--with', 'claude/haiku', '--with', 'claude');
+  assert.deepEqual(loadConfig(ctx).job.runners.map((r) => r.model), ['haiku', undefined]);
+  await assert.rejects(run(['agent', 'show', 'nope'], ctx), /no background agent "nope"/);
+
+  // No harness to write it: nothing is saved, and there is a sentence to paste into a chat.
+  saveConfig(ctx, { ...loadConfig(ctx), job: { ...loadConfig(ctx).job, runners: [] } });
+  lines.length = 0;
+  assert.equal(await cli(ctx, 'agent', 'add', 'every', 'morning,', 'greet', 'me'), 1);
+  assert.ok(lines.join('\n').includes('Make me a Friday background agent: every morning, greet me'));
+});
+
+test('verbs: harness, skill, tool, server, topic, project and backup take the same words', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'install', 'claude', '--no-mcp');
+
+  await run(['harness', 'add', 'codex', '--no-mcp', '--anyway'], ctx);
+  assert.deepEqual(loadConfig(ctx).harnesses.sort(), ['claude', 'codex']);
+  assert.ok((await runOut(ctx, 'harness')).some((l) => /Codex +codex +added/.test(l)));
+  assert.ok((await runOut(ctx, 'harness', 'show', 'codex', '--instructions')).join('\n').length > 500);
+  assert.match((await runOut(ctx, 'harness', 'add', 'Acme Code')).join('\n'), /Add Acme Code to Friday/, 'one Friday does not know gets the prompt');
+  await assert.rejects(run(['harness', 'add', 'codx'], ctx), /Did you mean codex/);
+  const codex = read('.codex/AGENTS.md')!;
+  const claude = path.join(home, '.claude/rules/friday.md');
+  fs.writeFileSync(claude, 'old');
+  put(path.join(home, '.codex/AGENTS.md'), '');
+  await cli(ctx, 'harness', 'update', 'codex');
+  assert.equal(read('.codex/AGENTS.md'), codex);
+  assert.equal(fs.readFileSync(claude, 'utf8'), 'old', 'only the one named');
+  await cli(ctx, 'harness', 'remove', 'codex');
+  assert.deepEqual(loadConfig(ctx).harnesses, ['claude']);
+  await assert.rejects(run(['harness', 'update', 'codex'], ctx), /harness add codex/);
+
+  await cli(ctx, 'skill', 'add', 'release-notes', '--description', 'When asked for release notes', 'List what changed, newest first.');
+  assert.ok((await runOut(ctx, 'skill')).some((l) => l.includes('friday-release-notes') || l.includes('release-notes')));
+  assert.match((await runOut(ctx, 'skill', 'show', 'release-notes')).join('\n'), /newest first/);
+  await assert.rejects(run(['skill', 'add', 'release-notes', '--description', 'x', 'y'], ctx), /skill update release-notes/);
+
+  await cli(ctx, 'tool', 'add', 'build-state', '--description', 'The last build', '--system', 'ci');
+  assert.ok((await runOut(ctx, 'tool', 'show', 'build-state')).some((l) => l.includes('The last build')));
+  await cli(ctx, 'topic', 'add', 'billing', '--description', 'Invoices');
+  await cli(ctx, 'server', 'add', 'notes', '--', 'node', 'a.mjs');
+  await cli(ctx, 'server', 'update', 'notes', '--', 'node', 'b.mjs', '--fast');
+  assert.deepEqual(loadConfig(ctx).servers?.notes, ['node', 'b.mjs', '--fast']);
+  await assert.rejects(run(['server', 'update', 'nope', '--', 'x'], ctx), /no server "nope"/);
+  put(path.join(home, 'api/.git/config'), '[remote "origin"]\n\turl = https://github.com/acme/api.git\n');
+  await cli({ ...ctx, cwd: path.join(home, 'api') }, 'teach', '--project', 'Tests run with make check');
+  assert.ok((await runOut(ctx, 'project')).some((l) => l.includes('acme-api')));
+  assert.ok((await runOut(ctx, 'project', 'show', 'api')).some((l) => l.includes('make check')));
+
+  for (const [kind, name, file] of [
+    ['skill', 'release-notes', '.friday/skills/friday-release-notes/SKILL.md'],
+    ['tool', 'build-state', '.friday/tools/build-state/TOOL.md'],
+    ['topic', 'billing', '.friday/memory/topics/billing.md'],
+    ['project', 'acme/api', '.friday/memory/projects/acme-api.md'],
+  ] as const) {
+    assert.ok(read(file), `${file} is there`);
+    // At a terminal it asks first, and no leaves it alone.
+    await run([kind, 'remove', name], { ...ctx, interactive: true, prompt: async () => 'n' });
+    assert.ok(read(file), `${kind}: no keeps it`);
+    await cli(ctx, kind, 'remove', name);
+    assert.equal(read(file), null, `${kind} is gone`);
+    await cli(ctx, 'undo');
+    assert.ok(read(file), `${kind}: undo brings it back`);
+  }
+
+  await cli(ctx, 'backup', 'add');
+  const before = listBackups(ctx).length;
+  await cli(ctx, 'backup', 'remove', '1');
+  assert.equal(listBackups(ctx).length, before - 1);
+});
+
+test('verbs: older names still work, and say the new one only to a person at a terminal', async () => {
+  const { ctx } = sandbox();
+  await cli(ctx, 'install', 'claude', '--no-mcp');
+  assert.equal(nowCalled('job', ['on']), 'agent on learning');
+  assert.equal(nowCalled('program', ['on', 'x']), 'agent on x');
+  assert.equal(nowCalled('adapters', []), 'harness');
+  assert.equal(nowCalled('facts', ['scan']), undefined);
+  assert.equal(nowCalled('agent', []), undefined);
+  // Every new name there is one for is a real command.
+  for (const c of COMMANDS) {
+    const now = c.now?.([]);
+    if (now) assert.ok(findCommand(now.split(' ')[0]!) && !findCommand(now.split(' ')[0]!)!.now, `${c.name}: ${now}`);
+  }
+
+  const said: string[] = [];
+  await run(['program'], { ...ctx, look: { color: false, width: 80 }, note: (l) => said.push(l) });
+  assert.match(said.join('\n'), /This is `friday agent` now\. The old name keeps working\./);
+  const quiet = await runOut(ctx, 'program');
+  assert.ok(!quiet.join('\n').includes('old name'), 'what a script or an agent reads is only the answer');
 });

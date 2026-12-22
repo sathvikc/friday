@@ -125,8 +125,8 @@ async function tryOut(ctx: Ctx, cfg: Config, a: AdapterSpec, r: JobRunner, other
       { label: 'Try again', value: 'again', on: !pickAgain },
       { label: 'Pick another model', value: 'model', on: pickAgain },
       ...(others ? [{ label: 'Pick another harness', value: 'harness' as const }] : []),
-      { label: 'Keep it anyway', hint: 'test it later with friday job test', value: 'keep' },
-      { label: 'Skip for now', hint: 'set it up later with friday job on', value: 'skip' },
+      { label: 'Keep it anyway', hint: 'test it later with friday agent test', value: 'keep' },
+      { label: 'Skip for now', hint: 'set it up later with friday agent on learning', value: 'skip' },
     ]);
     if (next !== 'again') return next;
   }
@@ -247,7 +247,7 @@ function steps(ctx: Ctx): Step[] {
       question: 'Which harnesses should I work in?',
       name: 'Harnesses',
       about: 'A harness is an AI app you already use, like Copilot, Devin, Codex or Claude Code. I add my memory to each one you pick, in its own settings. Your files are backed up first, and what you wrote in them stays.',
-      later: '`friday install <harness>`, `friday uninstall <harness>`',
+      later: '`friday harness add`, `friday harness remove`',
       ask: async (c) => {
         const all = loadAdapters(ctx);
         for (;;) {
@@ -295,7 +295,7 @@ function steps(ctx: Ctx): Step[] {
       question: 'Can I copy the instructions you already gave them?',
       name: 'Instructions',
       about: 'If you wrote instructions or notes in one of these harnesses, I keep a copy, so all of them can use it. The originals stay where they are.',
-      later: '`friday import`',
+      later: '`friday harness import`',
       ask: async (c) => {
         const n = notes(c);
         if (!n) {
@@ -332,7 +332,7 @@ function steps(ctx: Ctx): Step[] {
       question: 'Can I learn from your chats?',
       name: 'Learning',
       about: `While you work, I can read your finished chats and remember what matters: facts about you and your projects, decisions, how you like things done. A model in one of your harnesses does it, on that harness's quota: at most ${cfg.job.callsPerDay} calls a day. It gets only what you and the AI wrote.\n  I also count the commands you run again and again, without a model, to suggest a shortcut.`,
-      later: '`friday job on`, `friday job off`, `friday job use`',
+      later: '`friday agent on learning`, `friday agent off learning`, `friday agent update learning`',
       ask: async (c) => {
         const able = backgroundTools([...c.tools, ...c.waiting]);
         if (!able.length) {
@@ -343,7 +343,7 @@ function steps(ctx: Ctx): Step[] {
         const past = c.oldChats && chats(c) > 0;
         const at = !c.learn.on ? 'no' : past && c.learn.backfill !== 0 ? 'past' : 'new';
         const from = await pickOne<'no' | 'new' | 'past'>(ctx, [
-          { label: 'Not now', hint: 'turn it on later with friday job on', value: 'no', on: at === 'no' },
+          { label: 'Not now', hint: 'turn it on later with friday agent on learning', value: 'no', on: at === 'no' },
           { label: 'From new chats', hint: 'the ones you have from today on', value: 'new', on: at === 'new' },
           ...(past ? [{ label: 'From past chats too', hint: 'you say how far back', value: 'past' as const, on: at === 'past' }] : []),
         ]);
@@ -357,7 +357,7 @@ function steps(ctx: Ctx): Step[] {
           const picked = await pickRunners(ctx, cfg, able);
           if (!picked.runners.length) {
             c.learn.on = false;
-            say(ctx, '  Then I learn nothing by myself for now. Turn it on any time with `friday job on`.');
+            say(ctx, '  Then I learn nothing by myself for now. Turn it on any time with `friday agent on learning`.');
             return;
           }
           Object.assign(c.learn, picked);
@@ -490,7 +490,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   if (c.other) {
     say(ctx, `\n  To add ${c.other === UNNAMED ? 'yours' : c.other}, paste this into it, or into any AI here that can run commands:\n`);
     say(ctx, `      ${harnessPrompt(ctx, c.other)}`);
-    say(ctx, '\n  Get it again with `friday adapter prompt`.');
+    say(ctx, '\n  Get it again with `friday harness prompt`.');
   }
   say(ctx);
   for (const l of rows(ctx, [

@@ -11,7 +11,6 @@ import { releaseLock, takeLock } from './job.js';
 import { askOnBudget, jobRunners, type Runner } from './runner.js';
 import { gitCommit } from './git.js';
 import { prepDir } from './layout.js';
-import { ago, style, table, title } from './ui.js';
 
 /**
  * Programs (R20): standing orders the background job runs on a schedule.
@@ -105,6 +104,9 @@ function loadState(ctx: Ctx): Record<string, ProgramState> {
     return {};
   }
 }
+
+/** When each program last ran, and what went wrong. */
+export const programState = loadState;
 
 function saveState(ctx: Ctx, s: Record<string, ProgramState>): void {
   const root = path.dirname(statePath(ctx));
@@ -206,8 +208,8 @@ export function getProgram(ctx: Ctx, name: string): Program {
   const p = programs.find((x) => x.name === name || path.basename(x.file, '.md') === name);
   if (p) return p;
   const bad = broken.find((x) => x.name === name);
-  if (bad) throw new FridayError(`Program ${name} can't be read: ${bad.error}. Fix ${pretty(bad.file, ctx)}.`);
-  throw new FridayError(`No program "${name}" in ${pretty(programsDir(ctx), ctx)}. \`friday program list\` shows them.`);
+  if (bad) throw new FridayError(`The agent ${name} can't be read: ${bad.error}. Fix ${pretty(bad.file, ctx)}.`);
+  throw new FridayError(`There's no background agent "${name}". \`friday agent\` lists them.`);
 }
 
 /** Turn a program on or off by rewriting its `enabled:` line. */
@@ -350,7 +352,7 @@ function writeDigest(ctx: Ctx, lines: string[]): void {
     } else if (cur && l.startsWith('- ')) sections.get(cur)!.push(l);
   }
   const days = [...sections.keys()].filter((d) => d >= min && sections.get(d)!.length).sort().reverse();
-  const out = ['# Digest', '<!-- What your programs found. Tick a line ([x]) or run `friday digest done <n>` when it is handled; ticked items are not raised again unless they change. -->', ''];
+  const out = ['# Digest', '<!-- What your background agents found. Tick a line ([x]) or run `friday review` when it is handled; ticked items are not raised again unless they change. -->', ''];
   for (const d of days) out.push(`## ${d}`, ...sections.get(d)!, '');
   writeText(ctx, digestPath(ctx), out.join('\n'));
 }
@@ -391,7 +393,7 @@ export function digestLines(ctx: Ctx): DigestLine[] {
   return out;
 }
 
-/** Tick digest lines by number (as `friday digest` lists them). */
+/** Tick digest lines by number (as `friday review` lists them). */
 export function markDone(ctx: Ctx, numbers: number[]): string[] {
   const want = new Set(numbers);
   let n = 0;
@@ -412,7 +414,7 @@ export function markDone(ctx: Ctx, numbers: number[]): string[] {
 const fenceItem = (t: string) => t.replace(/<(\/?)item/gi, '<$1item​');
 
 export function preparePrompt(p: Program, item: CheckItem): string {
-  return `The user set up a scheduled program named "${p.name}" that prepares work for them to review. Nothing you write is acted on until they read it and decide, so prepare, don't do.
+  return `The user set up a background agent named "${p.name}" that prepares work for them to review. Nothing you write is acted on until they read it and decide, so prepare, don't do.
 
 What they asked this program to prepare:
 ${p.body || 'A short plan for the item: what it asks for, open questions, the steps, and the risks.'}
@@ -525,7 +527,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
       let text = it.text;
       let prep = st.items[it.key]?.prep;
       if (p.then === 'prepare' && !(prep && st.items[it.key]?.version === version)) {
-        if (!runners.length) throw new FridayError('no harness is picked for background work: `friday job use`');
+        if (!runners.length) throw new FridayError('no harness is picked for background work: `friday agent update learning`');
         // The daily budget is shared with distillation; what doesn't fit waits for tomorrow.
         const asked = askOnBudget(ctx, cfg, runners, preparePrompt(p, it), (a) => {
           if (!a.trim()) throw new FridayError('answered nothing');
@@ -538,7 +540,7 @@ export function runProgram(ctx: Ctx, cfg: Config, p: Program, opts: { force?: bo
         writeText(
           ctx,
           prep,
-          `# ${it.text}\n\n<!-- Prepared by program ${p.name} on ${today}${it.url ? ` from ${it.url}` : ''}. Nothing has been started. In any harness, tell the agent to proceed, open a PR, or ask for approval. -->\n\n${answer}\n`,
+          `# ${it.text}\n\n<!-- Prepared by the agent ${p.name} on ${today}${it.url ? ` from ${it.url}` : ''}. Nothing has been started. In any harness, tell the agent to proceed, open a PR, or ask for approval. -->\n\n${answer}\n`,
         );
         res.prepared++;
       }
@@ -583,7 +585,7 @@ export function runPrograms(ctx: Ctx, cfg: Config, opts: { runner?: Runner } = {
     });
     // A file that doesn't parse is reported and skipped; the others, and the rest of the job, still run.
     for (const b of broken) runs.push({ name: b.name, ran: false, raised: [], resolved: 0, prepared: 0, error: `can't be read: ${b.error}` });
-    if (cfg.git && runs.some((r) => r.raised.length || r.resolved)) gitCommit(ctx, `friday: programs ${runs.filter((r) => r.raised.length || r.resolved).map((r) => r.name).join(', ')}`);
+    if (cfg.git && runs.some((r) => r.raised.length || r.resolved)) gitCommit(ctx, `friday: agents ${runs.filter((r) => r.raised.length || r.resolved).map((r) => r.name).join(', ')}`);
     return runs;
   } finally {
     releaseLock(ctx, 'programs');
@@ -598,29 +600,11 @@ const weekdays = (days: number[]): string => {
 
 const hoursOf = (p: Program) => (p.hours ? `${p.hours[0]}:00 to ${p.hours[1]}:00` : '');
 
-/** When a program runs, in words: `every 2 hours, 8:00 to 18:00, Mon to Fri`. */
-function schedule(p: Program): string {
+/** When a program runs, in words: `every 2 hours, 8:00 to 18:00, Mon to Fri`, or `Fri, 16:00 to 18:00` for once a day. */
+export function schedule(p: Program): string {
   const every = !Number.isFinite(p.every) ? 'once' : p.every === 1440 ? 'every day' : p.every >= 60 && p.every % 60 === 0 ? `every ${p.every === 60 ? 'hour' : `${p.every / 60} hours`}` : `every ${p.every} minutes`;
-  return [every, hoursOf(p), p.days ? weekdays(p.days) : ''].filter(Boolean).join(', ');
-}
-
-export function describePrograms(ctx: Ctx): string[] {
-  const state = loadState(ctx);
-  const { programs, broken } = readPrograms(ctx);
-  const lines = [title(ctx, 'Programs', pretty(programsDir(ctx), ctx))];
-  if (!programs.length && !broken.length) {
-    return [...lines, '  None yet. Ask any of your harnesses for one, like "every morning, list what waits for my review".'];
-  }
-  if (programs.length) {
-    lines.push(...table(ctx, ['Name', '', 'Runs', 'Last run', 'Open'], programs.map((p) => {
-      const s = state[p.name];
-      const open = Object.values(s?.items ?? {}).filter((i) => i.status === 'open').length;
-      return [p.name, p.enabled ? 'on' : style(ctx, 'dim', 'off'), schedule(p), ago(ctx, s?.lastRun), open ? String(open) : '-'];
-    })));
-  }
-  for (const p of programs) if (state[p.name]?.lastError) lines.push(`  ! ${p.name}: ${state[p.name]!.lastError}`);
-  for (const b of broken) lines.push(`  ! ${b.name} can't be read, so it doesn't run: ${b.error}`);
-  return lines;
+  const days = p.days ? weekdays(p.days) : '';
+  return (p.every === 1440 && days ? [days, hoursOf(p)] : [every, hoursOf(p), days]).filter(Boolean).join(', ');
 }
 
 /**
@@ -644,5 +628,5 @@ export function digestForSession(ctx: Ctx, max = 3): string[] {
   for (const l of pick) shown[l.key ?? l.text] = today;
   for (const [k, d] of Object.entries(shown)) if (d < dayKey(new Date(ctx.now().getTime() - 7 * DAY))) delete shown[k];
   writeText(ctx, file, `${JSON.stringify(shown)}\n`);
-  return [...pick.map((l) => `- ${l.text}`), ...(open.length > pick.length ? [`- …and ${open.length - pick.length} more: \`friday digest\``] : [])];
+  return [...pick.map((l) => `- ${l.text}`), ...(open.length > pick.length ? [`- …and ${open.length - pick.length} more: \`friday review\``] : [])];
 }

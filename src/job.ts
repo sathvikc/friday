@@ -785,7 +785,7 @@ export function describeJob(ctx: Ctx, cfg: Config): string[] {
       '  Friday can learn from your finished chats while you work. It uses a harness you already have, on that harness\'s quota.',
       ...(runners.length ? ['', ...rows(ctx, [['Would use', who]])] : []),
       '',
-      '  Turn it on: `friday job on`',
+      '  Turn it on: `friday agent on learning`',
     ];
   }
   const s = jobState(ctx);
@@ -811,7 +811,7 @@ export function describeJob(ctx: Ctx, cfg: Config): string[] {
     title(ctx, 'Background learning', `on, every ${plural(cfg.job.every, 'minute')}`),
     ...rows(ctx, facts),
     ...(s.lastError ? [`  ! Last problem: ${s.lastError}`] : []),
-    ...(runners.length ? [] : ['  ! No model is called until you pick a harness: `friday job use`']),
+    ...(runners.length ? [] : ['  ! No model is called until you pick a harness: `friday agent update learning`']),
   ];
 }
 

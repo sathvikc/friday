@@ -11,7 +11,7 @@ import { parseArgs } from '../src/args.js';
 import { HANDLERS, run } from '../src/cli.js';
 import { DEFAULT_CONFIG, loadConfig, tryConfig } from '../src/config.js';
 import type { Ctx } from '../src/context.js';
-import { closest, COMMANDS, findCommand } from '../src/help.js';
+import { closest, COMMANDS, findCommand, GROUPS } from '../src/help.js';
 import { sayHello } from '../src/hello.js';
 import { readIdeas, waitingForUser } from '../src/ideas.js';
 import { applyDistilled, distillPrompt, knownFor, proposals, runJob } from '../src/job.js';
@@ -42,7 +42,8 @@ test('help: every command is described once, does something, and has its own pag
   assert.deepEqual((await runOut(ctx)).join('\n'), overview, '`friday` alone is the same help');
   assert.deepEqual((await runOut(ctx, 'help')).join('\n'), overview);
   assert.deepEqual((await runOut(ctx, '-h')).join('\n'), overview);
-  for (const c of COMMANDS) assert.ok(overview.includes(`\n  ${c.name} `), `${c.name} is listed`);
+  const listed = GROUPS.flatMap((g) => g.commands);
+  for (const c of COMMANDS) assert.equal(new RegExp(`^  ${c.name} `, 'm').test(overview), listed.includes(c), `${c.name}: listed or not`);
   for (const c of COMMANDS) {
     const page = (await runOut(ctx, c.name, '--help')).join('\n');
     assert.ok(page.startsWith(`friday ${c.name}\n`) && page.includes('\nUsage\n'), page);
@@ -295,10 +296,10 @@ test('setup: a tool whose command is missing says how to install it, looks again
   // Skipped: everything else is set up, and learning is off.
   const skip = person(ctx, ['', '', '', '', '2', '2', '1']);
   assert.equal(await run(['install', '--no-mcp'], skip.ctx), 0, skip.said.join('\n'));
-  assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*Turn it on any time with `friday job on`/);
+  assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*Turn it on any time with `friday agent on learning`/);
   assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).job.enabled], [['claude'], false]);
 
-  // Later, with `friday job on`: still missing, then installed in another terminal, then signed in.
+  // Later, with `friday agent on learning`: still missing, then installed in another terminal, then signed in.
   const answers = Array<string>(9).fill('');
   const later = person(ctx, answers);
   const ask = later.ctx.prompt;
@@ -428,11 +429,11 @@ test('setup: one that is not on the list gets a prompt that adds it, and the gui
   assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
   const text = p.said.join('\n');
   assert.match(text, /Claude Code\. Acme Code with a prompt, at the end/);
-  assert.match(text, /\n {6}Add Acme Code to Friday, my personal AI\. Run this in the terminal and follow the steps it prints: \S*friday\S* adapter guide/);
+  assert.match(text, /\n {6}Add Acme Code to Friday, my personal AI\. Run this in the terminal and follow the steps it prints: \S*friday\S* harness guide/);
   assert.match((await runOut(ctx, 'adapter', 'prompt', 'Acme', 'Code')).join('\n'), /Add Acme Code to Friday/);
   const guide = (await runOut(ctx, 'adapter', 'guide')).join('\n');
   assert.ok(guide.startsWith('# Add a harness to Friday') && !guide.includes('{{'), guide.slice(0, 80));
-  for (const s of ['adapter new <id>', 'adapter check <id>', 'install <id>']) assert.ok(guide.includes(s));
+  for (const s of ['harness new <id>', 'harness check <id>', 'install <id>']) assert.ok(guide.includes(s));
 });
 
 test('hello: a failed test says what went wrong and what to do, with the harness\'s own words', async () => {

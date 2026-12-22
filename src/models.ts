@@ -135,7 +135,7 @@ export function describeRunner(r: RunnerChoice, adapterName = r.tool): string {
 
 const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);
 
-/** One table row per model, for `friday models`. */
+/** One table row per model, for `friday harness models`. */
 export function modelRows(ctx: Ctx, models: ModelInfo[]): string[] {
   return table(ctx, ['Model', 'Context', 'Effort or profile', 'Price in / out', ''], models.map((m) => [
     m.id,

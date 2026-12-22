@@ -291,7 +291,7 @@ If you're in the middle of other work, don't build it now: \`{{cmd}} tool want <
    - A CLI the user is already signed in to (\`gh\`, \`glab\`, \`az\`, \`kubectl\`, \`argocd\`): \`auth: cli\`, no secret.
    - Only for an internal app with no token access, and only when the user says their company allows it: the session cookie from their browser, sent to the same JSON API the web app calls (find the request in the browser's Network panel). Never parse HTML, and never read the browser's cookie files yourself; the user pastes the cookie into \`~/.friday/.env\`.
 3. **Keep secrets out of the folder.** \`~/.friday\` is a git repo. Name the secret in TOOL.md (\`secretEnv: GITLAB_TOKEN\`) and ask the user to put \`GITLAB_TOKEN=...\` in \`~/.friday/.env\`, which is read on every run, so a new or refreshed value works without restarting anything (a process environment variable works too; \`secretCommand\` can read a keychain instead). Friday passes it to the script as \`FRIDAY_SECRET\`. Friday refuses to run a tool whose files look like they hold one.
-4. **Explore once.** \`{{cmd}} tool new <name> --system "<system>" --auth <token|cookie|cli|none> --description "<what it prints; args>"\` makes TOOL.md and a script to fill in. Make the few calls the question needs, look at what comes back, and decide which fields answer it.
+4. **Explore once.** \`{{cmd}} tool add <name> --system "<system>" --auth <token|cookie|cli|none> --description "<what it prints; args>"\` makes TOOL.md and a script to fill in. Make the few calls the question needs, look at what comes back, and decide which fields answer it.
 5. **Print only that.** One compact JSON object per line, or short text lines. Drop what the question doesn't need: bot comments, resolved or outdated threads, avatars, links to links. Example for "what's left to address on this PR": one line per unresolved review thread with \`author\`, \`bot\` (true for Copilot and other apps), \`path\`, \`line\` and the comment text, newest last.
 6. **Read only.** GET requests and read commands. A tool that changes something (posts, approves, merges, deploys) gets \`writes: true\`; it never runs in the background, and you run it only when the user asks, each time.
 7. **Handle an expired sign-in.** On 401, 403 or a redirect to a sign-in page, print why to stderr and exit 3; Friday tells the user to refresh the token or cookie.
@@ -334,7 +334,7 @@ Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs 
    ---
    For each merge request: what's blocking it, and the next step.
    \`\`\`
-   \`{{cmd}} program run <name> --force\`, then \`{{cmd}} digest\`; \`{{cmd}} program on <name>\` to start it. \`remind: 24\` (hours before an open item is raised again) and \`max: 5\` (items per run) are the other settings.
+   \`{{cmd}} agent run <name>\`, then \`{{cmd}} agent show <name>\`; \`{{cmd}} agent on <name>\` to start it. \`remind: 24\` (hours before an open item is raised again) and \`max: 5\` (items per run) are the other settings.
 5. **Abilities the agent's tools need:** \`{{cmd}} server add browser\` gives every AI harness browser use; \`{{cmd}} server add <name> -- <command>\` adds any MCP server to all of them.
 
 ## Subagent
@@ -363,14 +363,14 @@ Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs 
 `,
   'friday-add-harness': `---
 name: friday-add-harness
-description: Add an AI harness Friday doesn't support yet (a new coding agent, CLI or IDE assistant) so it gets the same memory, rules, skills and hooks as the user's other harnesses. Use when the user asks to add, onboard or connect one to Friday, or when the harness you are running in isn't in \`{{cmd}} adapters\`.
+description: Add an AI harness Friday doesn't support yet (a new coding agent, CLI or IDE assistant) so it gets the same memory, rules, skills and hooks as the user's other harnesses. Use when the user asks to add, onboard or connect one to Friday, or when the harness you are running in isn't in \`{{cmd}} harness\`.
 ---
 # Add a harness to Friday
 
 Friday reaches a harness (an AI app or agent) through an adapter: one JSON file in \`~/.friday/adapters/<id>.json\` that says where the harness reads its global instructions, skills, subagents, hooks, MCP servers and sessions. No code. A wrong path writes into the wrong place, so every value comes from its own docs or CLI, never a guess.
 
-1. **Is it already there?** \`{{cmd}} adapters\`. If it is listed but a path moved, copy its entry from \`{{cmd}} adapters --json\` into \`~/.friday/adapters/<id>.json\` with the same id and fix that path.
-2. **Start the file.** \`{{cmd}} adapter new <id> --like <closest>\` copies the shape of the built-in it most resembles (\`claude\` for Claude-style settings hooks, \`copilot\` for a hook file of its own, \`codex\` for TOML agents and AGENTS.md, \`devin\` for a config.json); without \`--like\` you get a bare skeleton. Paths start under \`~/.<id>\`.
+1. **Is it already there?** \`{{cmd}} harness\`. If it is listed but a path moved, copy its entry from \`{{cmd}} harness --json\` into \`~/.friday/adapters/<id>.json\` with the same id and fix that path.
+2. **Start the file.** \`{{cmd}} harness new <id> --like <closest>\` copies the shape of the built-in it most resembles (\`claude\` for Claude-style settings hooks, \`copilot\` for a hook file of its own, \`codex\` for TOML agents and AGENTS.md, \`devin\` for a config.json); without \`--like\` you get a bare skeleton. Paths start under \`~/.<id>\`.
 3. **Find each part**, user-level (global) only, never a project file such as a repo's AGENTS.md. Use, in this order: its help (\`<harness> --help\`, \`<harness> help config\`, \`<harness> mcp --help\`), its official docs, its changelog. If you are running inside that harness, also look at what it gave you: the instruction files named in your context and \`env\` (session id variables).
    - **instructions:** the one global file it always loads. \`"mode": "file"\` when it loads every .md in a folder (Friday owns its own file there), \`"block"\` when there is one file the user also writes in. \`imports\` only if it documents \`@file\` style imports.
    - **skills:** the folder it reads SKILL.md folders from. Many read \`~/.agents/skills\`; prefer that when documented, so skills aren't listed twice.
@@ -380,7 +380,7 @@ Friday reaches a harness (an AI app or agent) through an adapter: one JSON file 
    - **transcripts:** where it keeps local sessions as JSONL, and a regex for the file names. Only when you saw such a file.
    - **headless:** how it runs one prompt non-interactively with tools off and without saving a session.
    Set each \`capabilities\` flag true only for a part you found. Delete what it doesn't have. Put every page and CLI version you used in \`sources\`, anything unverified in \`notes\`, and delete \`_todo\`.
-4. **Check it.** \`{{cmd}} adapter check <id>\` until it reports no problems. It refuses a path another harness owns, and says which folders don't exist, which programs aren't on PATH and how many sessions it can read.
+4. **Check it.** \`{{cmd}} harness check <id>\` until it reports no problems. It refuses a path another harness owns, and says which folders don't exist, which programs aren't on PATH and how many sessions it can read.
 5. **Install.** \`{{cmd}} install <id> --dry-run\` to show the user the files it will write, then on their yes \`{{cmd}} install <id>\`. If it says the harness isn't on this computer though it is, \`detect\` in the file is wrong; fix that.
 6. **Prove it loaded.** In the new harness, start a session and ask what it knows about the user, or use its own listing (\`instruction list\`, \`rules list\`, \`skills list\` or the like). If Friday's rules don't show, the instructions path is wrong; fix it, \`{{cmd}} sync\`.
 7. **Tell the user** what works now (memory, skills, hooks, MCP, sessions), what you left out and why, and that the adapter is theirs to share: the JSON file is all another person needs.

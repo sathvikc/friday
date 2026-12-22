@@ -22,7 +22,7 @@ The same model behaves differently in different tools because each one wraps it 
 | **Claude Code** | `~/.claude/rules/friday.md` with `@~/.friday/*.md` imports | Large; per-project auto memory | Live imports, so hand edits apply without sync. One line on the overlap with auto memory. |
 
 ## Changing the wording
-- Preview what a tool gets with `friday render <tool>`; check the cost with `friday doctor`.
+- Preview what a tool gets with `friday harness show <tool> --instructions`; check the cost with `friday doctor`.
 - Per-tool tweaks for one machine: `~/.friday/instructions/harness/<tool>.md`.
 - Owning the whole template: `friday template --eject` (you then stop getting built-in upgrades).
 - Changing the built-in wording: edit `BASE_TEMPLATE` or an adapter's `overlay`, update this file, and keep the tests' wording assertions in step.

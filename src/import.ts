@@ -8,7 +8,7 @@ import { importsDir } from './layout.js';
 import type { AdapterSpec } from './adapters/types.js';
 
 /**
- * `friday import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<harness>/.
+ * `friday harness import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<harness>/.
  * That is the user's own global instructions (with Friday's block taken out) and the tool's local
  * memory store. Copies are searchable by `recall` at once; they are never edited by `forget`, and
  * nothing in the tool is changed. Distilling them into USER, RULES and MEMORY is the background
@@ -110,7 +110,7 @@ export function importFrom(ctx: Ctx, adapter: AdapterSpec): ImportReport {
       keep.add(name);
       const copy = path.join(dir, name);
       const prev = readText(copy);
-      const body = `<!-- Imported from ${pretty(source, ctx)}. Re-run \`friday import\` to refresh. -->\n\n${content}\n`;
+      const body = `<!-- Imported from ${pretty(source, ctx)}. Re-run \`friday harness import\` to refresh. -->\n\n${content}\n`;
       const changed = writeText(ctx, copy, body);
       report.files.push({ source, copy, status: prev === null ? 'new' : changed ? 'updated' : 'same' });
     }

@@ -1,13 +1,18 @@
-import { type Ctx, FridayError } from '../context.js';
+import type { Call } from '../args.js';
+import { type Ctx, FridayError, pretty } from '../context.js';
 import type { Config } from '../config.js';
 import type { AdapterSpec } from '../adapters/types.js';
 import { loadAdapters } from '../adapters/registry.js';
+import { setAside } from '../curator.js';
+import { openEditor } from '../editor.js';
+import { readText } from '../fsx.js';
 import { gitCommit } from '../git.js';
 import { closest } from '../help.js';
 import { pendingSync, syncAll } from '../install.js';
 import { modelsFor } from '../models.js';
 import type { JobRunner } from '../runner.js';
 import { applySchedule, scheduleProblem } from '../schedule.js';
+import { confirm } from '../prompts.js';
 import { list, say } from '../ui.js';
 
 /** A tool by its id or its name, with a hint for a typo. */
@@ -17,7 +22,7 @@ export function findTool(ctx: Ctx, typed: string): AdapterSpec {
   const hit = all.find((a) => a.id === t || a.name.toLowerCase() === t);
   if (hit) return hit;
   const near = closest(t, all.map((a) => a.id));
-  throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday adapter --help\``);
+  throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday harness --help\``);
 }
 
 /**
@@ -52,4 +57,44 @@ export function settle(ctx: Ctx, cfg: Config): void {
   const s = applySchedule(ctx, cfg);
   if (s.manual) say(ctx, scheduleProblem(s));
   if (cfg.git && !ctx.dryRun) gitCommit(ctx, 'friday: settings');
+}
+
+/** `<thing> update <name>`: open its file, and bring the change to every harness when it is closed. */
+export function editFile(c: Call, cfg: Config, file: string, what: string, after = 'New chats in every harness have it.'): number {
+  const before = readText(file);
+  if (c.ctx.dryRun) {
+    c.say(`Would open ${pretty(file, c.ctx)}.`);
+    return 0;
+  }
+  openEditor(c.ctx, file);
+  if (readText(file) === before) {
+    c.say('No changes.');
+    return 0;
+  }
+  afterChange(c.ctx, cfg, `friday: edit ${what}`);
+  c.say(`✓ Saved ${pretty(file, c.ctx)}. ${after}`);
+  return 0;
+}
+
+/** `<thing> remove <name>`: ask, then move it to archived/. Nothing is deleted. */
+export async function takeAway(c: Call, cfg: Config, item: { kind: string; name: string; path: string; what: string; after?: string }): Promise<number> {
+  const { ctx } = c;
+  if (ctx.interactive && !c.flag('yes') && !ctx.dryRun && !(await confirm(ctx, `Remove ${item.what}?`, false))) {
+    c.say('Nothing was changed.');
+    return 0;
+  }
+  const to = setAside(ctx, item, 'removed by the user');
+  if (ctx.dryRun) return 0;
+  afterChange(ctx, cfg, `friday: remove ${item.kind} ${item.name}`);
+  c.say(`✓ Removed ${item.what}.${item.after ? ` ${item.after}` : ''}`);
+  c.say(`  It's kept in ${pretty(to, ctx)}, and \`friday undo\` brings it back.`);
+  return 0;
+}
+
+/** Something by its name, or a message that names the ones there are. */
+export function named<T extends { name: string }>(all: T[], typed: string | undefined, thing: string): T {
+  const hit = all.find((x) => x.name === typed || x.name === `friday-${typed}`);
+  if (hit) return hit;
+  const near = typed ? closest(typed, all.map((x) => x.name)) : undefined;
+  throw new FridayError(`${typed ? `There's no ${thing} "${typed}".${near ? ` Did you mean ${near}?` : ''}` : `Name the ${thing}.`}${all.length ? ` There is ${list(all.map((x) => x.name), 12)}.` : ''}`);
 }

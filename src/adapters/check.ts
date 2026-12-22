@@ -1,6 +1,6 @@
 /**
- * Onboarding a harness Friday doesn't ship: `friday adapter new` writes a JSON adapter to start from,
- * `friday adapter check` says what each part of it would do on this machine, before `install` writes
+ * Onboarding a harness Friday doesn't ship: `friday harness new` writes a JSON adapter to start from,
+ * `friday harness check` says what each part of it would do on this machine, before `install` writes
  * anything. The `friday-add-harness` skill walks an agent through filling it in from the harness's docs.
  */
 import path from 'node:path';
@@ -65,7 +65,7 @@ function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec &
     ...(like.headless ? { headless: { argv: argv(like.headless.argv), ...(like.headless.model ? { model: like.headless.model } : {}) } } : {}),
     capabilities: { ...like.capabilities },
     sources: [],
-    notes: [`Started from ${like.name}'s adapter; every part is unverified for ${name} until checked.`],
+    notes: [`Started from ${like.name}'s file; every part is unverified for ${name} until checked.`],
   };
   return JSON.parse(JSON.stringify({ ...spec, _todo: [`Copied from ${like.id}: check each path, event name, flag and format against ${name}'s own docs or CLI help, and delete what it doesn't have.`, ...skeleton(id, name)._todo.slice(1)] }));
 }
@@ -73,13 +73,13 @@ function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec &
 export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: string } = {}): string {
   if (!ID_RE.test(id)) throw new FridayError('The id is lowercase letters, digits and dashes, like "acme-agent".');
   const file = path.join(customAdapterDir(ctx), `${id}.json`);
-  if (exists(file)) throw new FridayError(`${pretty(file, ctx)} already exists. Edit it, then \`friday adapter check ${id}\`.`);
+  if (exists(file)) throw new FridayError(`${pretty(file, ctx)} already exists. Edit it, then \`friday harness check ${id}\`.`);
   const name = opts.name ?? id.replace(/(^|-)(\w)/g, (_m, s: string, c: string) => `${s ? ' ' : ''}${c.toUpperCase()}`);
   let spec: object;
   if (opts.like) {
     const like = BUILTIN_ADAPTERS.find((a) => a.id === opts.like);
     if (!like) throw new FridayError(`--like takes a built-in harness: ${BUILTIN_ADAPTERS.map((a) => a.id).join(', ')}`);
-    if (like.id === id) throw new FridayError(`To change ${like.name}'s own adapter, copy it: friday adapters --json`);
+    if (like.id === id) throw new FridayError(`To change ${like.name}'s own adapter, copy it: friday harness --json`);
     spec = likeBuiltin(id, name, like);
   } else spec = skeleton(id, name);
   writeText(ctx, file, JSON.stringify(spec, null, 2) + '\n');
@@ -89,7 +89,7 @@ export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: s
 /** What to paste into an AI that can run commands, so it adds a harness Friday doesn't know. The guide it points to holds the steps. */
 export function harnessPrompt(ctx: Ctx, name?: string): string {
   const friday = isOurLauncher(ctx) ? launcherPath(ctx) : 'friday';
-  return `Add ${name || 'the AI harness you run in'} to Friday, my personal AI. Run this in the terminal and follow the steps it prints: ${/\s/.test(friday) ? `"${friday}"` : friday} adapter guide`;
+  return `Add ${name || 'the AI harness you run in'} to Friday, my personal AI. Run this in the terminal and follow the steps it prints: ${/\s/.test(friday) ? `"${friday}"` : friday} harness guide`;
 }
 
 /** The steps for adding a harness: the friday-add-harness skill, for an AI that doesn't have Friday's skills yet. */
@@ -134,7 +134,7 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
     spec = { ...spec, detect: spec.detect ?? {} };
   } else {
     const builtin = BUILTIN_ADAPTERS.find((a) => a.id === idOrFile);
-    if (!builtin) throw new FridayError(`No adapter "${idOrFile}": make one with \`friday adapter new ${idOrFile}\`.`);
+    if (!builtin) throw new FridayError(`There's no harness "${idOrFile}": start one with \`friday harness new ${idOrFile}\`.`);
     spec = builtin;
     source = 'built-in';
   }

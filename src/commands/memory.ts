@@ -3,7 +3,6 @@ import type { Handler } from '../args.js';
 import { FridayError, pretty } from '../context.js';
 import { loadConfig } from '../config.js';
 import { archiveSessions, searchArchive, sessionsDir } from '../archive.js';
-import { openEditor } from '../editor.js';
 import { listFacts, scanRepeats } from '../facts.js';
 import { isWriteDenied, readText, writeText } from '../fsx.js';
 import { gitCommit, gitLog, gitUndo } from '../git.js';
@@ -17,7 +16,7 @@ import { detectSource, projectInfo } from '../source.js';
 import { BASE_TEMPLATE } from '../templates.js';
 import { searchTranscripts, sessionConversation } from '../transcripts.js';
 import { list, plural, style, title } from '../ui.js';
-import { afterChange } from './shared.js';
+import { afterChange, editFile, takeAway } from './shared.js';
 
 /** Longest line `recall` prints; the file and line it names hold the rest. Every character costs an agent context. */
 const RECALL_LINE_MAX = 400;
@@ -228,21 +227,14 @@ const edit: Handler = (c) => {
     if (!key) return c.usage(typed ? `There's no memory file "${typed}".` : 'Say which file.');
     file = curatedPath(ctx, key);
   }
-  const before = readText(file);
-  openEditor(ctx, file);
-  if (readText(file) === before) {
-    c.say('No changes.');
-    return 0;
-  }
-  afterChange(ctx, cfg, `friday: edit ${path.basename(file)}`);
-  c.say(`✓ Saved ${pretty(file, ctx)}. New chats in every harness have it.`);
-  return 0;
+  return editFile(c, cfg, file, path.basename(file));
 };
 
-const topic: Handler = (c) => {
+const topic: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const part = c.part(['list', 'show', 'new'], 'list');
+  const typed = c.part(['list', 'show', 'add', 'new', 'update', 'remove'], 'list');
+  const part = typed === 'new' ? 'add' : typed;
   if (part === 'list') {
     const all = listTopics(ctx);
     c.say(title(ctx, 'Topics', 'brought in when a prompt is about them'));
@@ -261,6 +253,12 @@ const topic: Handler = (c) => {
     if (!have) throw new FridayError(`There's no topic "${name}". \`friday topic\` lists them.`);
     c.out(topicContext(ctx, have, 20_000));
     return 0;
+  }
+  if (part === 'update' || part === 'remove') {
+    if (!have) throw new FridayError(`There's no topic "${name}". \`friday topic\` lists them.`);
+    return part === 'update'
+      ? editFile(c, cfg, have.file, `topic ${name}`, 'It comes in with the next prompt about it.')
+      : takeAway(c, cfg, { kind: 'topic', name, path: have.file, what: `the topic ${name}`, after: '`friday recall` still finds it, ranked lower.' });
   }
   if (have) throw new FridayError(`There already is a topic "${name}", in ${pretty(have.file, ctx)}`);
   const words = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -283,6 +281,7 @@ const facts: Handler = (c) => {
   c.say(title(ctx, 'What Friday learned about your projects'));
   let any = false;
   for (const { project, facts: f } of listFacts(ctx)) {
+    if (c.pos[1] && project !== c.pos[1]) continue;
     const learned = f.learned.filter((x) => c.flag('all') || x.state !== 'dropped');
     if (!learned.length && !f.counted.length && !f.summary.length && !f.preferences.length) continue;
     any = true;
@@ -308,6 +307,7 @@ const history: Handler = (c) => {
 
 const undo: Handler = (c) => {
   loadConfig(c.ctx);
+  if (c.flag('list')) return history(c);
   const undone = gitUndo(c.ctx);
   if (!undone) {
     c.say('Nothing to undo.');

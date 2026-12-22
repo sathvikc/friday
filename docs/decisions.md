@@ -204,3 +204,15 @@ Sathvik: "I want to keep that simple.. like claude code asking question.. yes wi
 - **It applies at once and shows the result.** A second "is this right?" would bring back the clicks; `friday undo` is one word.
 - **One place for everything that waits.** Rules, tool drafts, ideas and what agents found are the same question. A yes to a tool draft with words drafts it again; a yes to an idea makes the next chat offer to build it. `friday status` counts them and names only `friday review`.
 - **File formats stay readable to an older Friday.** The answer sits inside the line's text, so going back a version loses nothing.
+
+## 2026-12-22: the same words for everything (0.7.0)
+
+Sathvik: "should we call adapaters or harness there as well.. like friday harness add, update, remove like that.. same for other commands as well. simple and straight forward like crud."
+
+- **Five words: list, show, add, update, remove.** `harness`, `agent`, `skill`, `tool`, `server`, `topic`, `project` and `backup` take them, plus on, off and run where something runs. No word at all lists. Help went from 40 commands to 22.
+- **`agent` is everything that works in the background.** `job`, `program`, `curator` and `digest` were four names for how Friday is built. A person sees one list: learning and the weekly tidy, which come with Friday and can be off but not removed, and their own.
+- **An agent can be made from a sentence.** The harness picked for background work fills in a form (when, what to look at, what to say) and Friday checks each field and writes the file. The answer can't name a command, only tools that already exist and don't change anything, so a model's slip can't put a script on a schedule. It stays off until the person turns it on. What needs a script is made in a chat, where each step is seen, and the command says so.
+- **`remove` sets aside.** It asks first at a terminal, moves the thing to `archived/`, and `friday undo` brings it back. Removing a backup is the one that deletes, and says so.
+- **`install`, `uninstall`, `sync` and `update` stay.** Everyone knows them from other programs, and `harness add codex` is the same as `install codex`. `harness update` brings Friday's part of a harness up to date, not the harness.
+- **`remember`, `recall`, `teach`, `forget`, `edit` and `undo` stay as they are.** They are already the plain word for what they do; `memory add` would be longer and say less.
+- **The older names keep working, unlisted.** Installed hooks, schedules, skills and scripts call them. A person at a terminal gets one line with the new name, on stderr; a script or an agent gets only the answer. Files and settings keep their names (`programs/`, `curator.*`, `job.*`), because an older version may read the same home.

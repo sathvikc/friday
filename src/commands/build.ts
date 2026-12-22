@@ -1,10 +1,9 @@
 import path from 'node:path';
 import type { Handler } from '../args.js';
-import { FridayError, pretty, resolvePath } from '../context.js';
+import { FridayError, pretty } from '../context.js';
 import { DEFAULT_CONFIG, loadConfig, saveConfig, tryConfig } from '../config.js';
 import { checkAdapter, harnessGuide, harnessPrompt, newAdapter } from '../adapters/check.js';
-import { getAdapter, loadAdapters } from '../adapters/registry.js';
-import { detectAdapter } from '../presence.js';
+import { getAdapter } from '../adapters/registry.js';
 import { readText, writeText } from '../fsx.js';
 import { gitCommit } from '../git.js';
 import { IDEA_KINDS, markIdeas, readIdeas, suggest } from '../ideas.js';
@@ -15,12 +14,13 @@ import { BASE_TEMPLATE } from '../templates.js';
 import { approveTool, describeQueue, readQueue, rejectTool, wantTool } from '../toolqueue.js';
 import { describeTools, getTool, runTool, scaffoldTool } from '../tools.js';
 import { list, plural, rows, style, table, title } from '../ui.js';
-import { afterChange, findTool } from './shared.js';
+import { afterChange, editFile, findTool, takeAway } from './shared.js';
 
-const tool: Handler = (c) => {
+const tool: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const part = c.part(['list', 'run', 'new', 'queue', 'approve', 'reject', 'want'], 'list');
+  const typed = c.part(['list', 'show', 'add', 'update', 'remove', 'run', 'new', 'queue', 'approve', 'reject', 'want'], 'list');
+  const part = typed === 'new' ? 'add' : typed;
   if (part === 'list') {
     c.say(title(ctx, 'Tools', pretty(path.join(ctx.fridayHome, 'tools'), ctx)));
     const lines = describeTools(ctx);
@@ -48,7 +48,29 @@ const tool: Handler = (c) => {
       if (r.error) throw new FridayError(`${name}: ${r.error}`);
       return 0;
     }
-    case 'new': {
+    case 'show': {
+      const t = getTool(ctx, name);
+      c.say(title(ctx, t.name, t.status === 'draft' ? 'a draft, waiting in `friday review`' : t.system));
+      if (t.description) c.say(`  ${t.description}`);
+      for (const l of rows(ctx, [
+        ['Runs', t.run.join(' ')],
+        ['Signs in', t.auth === 'none' ? 'no need to' : `with a ${t.auth === 'cli' ? 'command of its own' : t.auth}${t.secretEnv ? ` from ${t.secretEnv} in ~/.friday/.env` : ''}`],
+        ['Changes things', t.writes ? 'yes, so agents never run it on their own' : 'no'],
+        ['Folder', pretty(t.dir, ctx)],
+      ])) c.say(l);
+      if (t.notes) c.say(`\n${t.notes}`);
+      return 0;
+    }
+    case 'update': {
+      const t = getTool(ctx, name);
+      const script = t.run.slice(1).map((a) => path.join(t.dir, a)).find((f) => readText(f) !== null);
+      return editFile(c, cfg, script ?? path.join(t.dir, 'TOOL.md'), `tool ${name}`, `Try it: \`friday tool run ${name}\``);
+    }
+    case 'remove': {
+      const t = getTool(ctx, name);
+      return takeAway(c, cfg, { kind: 'tool', name, path: t.dir, what: `the tool ${name}` });
+    }
+    case 'add': {
       const dir = scaffoldTool(ctx, name, { description: c.str('description'), system: c.str('system'), auth: c.str('auth'), secretEnv: c.str('secret-env') });
       c.say(`✓ Started ${name} in ${pretty(dir, ctx)}`);
       c.say(`  Fill in TOOL.md and ${name}.mjs, then try it: \`friday tool run ${name}\``);
@@ -77,7 +99,7 @@ const tool: Handler = (c) => {
 const server: Handler = (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const part = c.part(['list', 'add', 'remove'], 'list');
+  const part = c.part(['list', 'show', 'add', 'update', 'remove'], 'list');
   if (part === 'list') {
     const servers = Object.entries(cfg.servers ?? {});
     c.say(title(ctx, 'MCP servers', "in every harness, beside Friday's own"));
@@ -92,7 +114,17 @@ const server: Handler = (c) => {
   const name = c.pos[1];
   if (!name) return c.usage('Name the server.');
   if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(name) || name === 'friday') throw new FridayError(`"${name}" can't be a server's name: use small letters, digits, - and _, and not "friday".`);
-  if (part === 'add') {
+  if (part === 'show' || part === 'update') {
+    const now = cfg.servers?.[name];
+    if (!now) throw new FridayError(`There's no server "${name}". \`friday server\` lists them.`);
+    if (part === 'show') {
+      c.say(title(ctx, name, 'an MCP server in every harness'));
+      for (const l of rows(ctx, [['Command', now.join(' ')], ['In', list(cfg.harnesses.map((id) => getAdapter(ctx, id).name)) || 'no harness yet']])) c.say(l);
+      return 0;
+    }
+    if (!c.rest.length) return c.usage(`Say what starts it now: \`friday server update ${name} -- <command>...\``);
+  }
+  if (part !== 'remove') {
     const command = c.rest.length ? c.rest : SERVER_PRESETS[name]?.command;
     if (!command) return c.usage(`Say what starts it: \`friday server add ${name} -- <command>...\``);
     cfg.servers = { ...(cfg.servers ?? {}), [name]: command };
@@ -105,7 +137,7 @@ const server: Handler = (c) => {
   const tools = cfg.harnesses.map((id) => getAdapter(ctx, id));
   const warnings = tools.flatMap((a) => mcpWarnings(registerMcp(ctx, cfg, a)).map((w) => `${a.name}: ${w}`));
   if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: server ${part} ${name}`);
-  c.say(part === 'add' ? `✓ Added ${name} to ${list(tools.map((a) => a.name)) || 'Friday'}. Open chats need a restart to see it.` : `✓ Took ${name} out of ${list(tools.map((a) => a.name)) || 'Friday'}`);
+  c.say(part !== 'remove' ? `✓ ${part === 'add' ? 'Added' : 'Changed'} ${name} ${part === 'add' ? 'to' : 'in'} ${list(tools.map((a) => a.name)) || 'Friday'}. Open chats need a restart to see it.` : `✓ Took ${name} out of ${list(tools.map((a) => a.name)) || 'Friday'}`);
   for (const w of warnings) c.say(`! ${w}`);
   return 0;
 };
@@ -146,29 +178,11 @@ const suggestIdea: Handler = (c) => {
 
 const adapter: Handler = (c) => {
   const { ctx } = c;
-  const part = c.part(['list', 'new', 'check', 'prompt', 'guide'], 'list');
-  if (part === 'list') {
-    const all = loadAdapters(ctx);
-    if (c.flag('json')) {
-      c.out(JSON.stringify(all, null, 2));
-      return 0;
-    }
-    c.say(title(ctx, 'Harnesses Friday works with'));
-    for (const a of all) {
-      c.say(`\n  ${style(ctx, 'bold', a.name)}  ${style(ctx, 'dim', `${a.id}${detectAdapter(ctx, a).detected ? ', on this computer' : ''}`)}`);
-      for (const l of rows(ctx, [
-        ['Instructions', `${pretty(resolvePath(a.instructions.path, ctx), ctx)}${a.instructions.mode === 'block' ? ', a marked part of the file' : ", a file of Friday's own"}`],
-        ...(a.skills ? [['Skills', pretty(resolvePath(a.skills.dir, ctx), ctx)] as [string, string]] : []),
-        ['Can', list(Object.entries(a.capabilities).filter(([, v]) => v).map(([k]) => k), 20)],
-      ], { indent: 4 })) c.say(l);
-    }
-    c.say('\nAdd one that isn\'t here: `friday adapter prompt` gives you a prompt your AI adds it from.');
-    return 0;
-  }
+  const part = c.part(['new', 'check', 'prompt', 'guide'], 'guide');
   if (part === 'prompt') {
     c.say('Paste this into the harness you want to add, or into any AI that can run commands:\n');
     c.say(`      ${harnessPrompt(ctx, c.pos.slice(1).join(' '))}`);
-    c.say('\nNo AI here that runs commands? `friday adapter guide` has the same steps, to follow yourself.');
+    c.say('\nNo AI here that runs commands? `friday harness guide` has the same steps, to follow yourself.');
     return 0;
   }
   if (part === 'guide') {
@@ -180,12 +194,12 @@ const adapter: Handler = (c) => {
   if (part === 'new') {
     const file = newAdapter(ctx, id, { name: c.str('name'), like: c.str('like') });
     c.say(`✓ Started ${pretty(file, ctx)}`);
-    c.say(`  Fill it in from its docs, then: \`friday adapter check ${id}\``);
+    c.say(`  Fill it in from its docs, then: \`friday harness check ${id}\``);
     return 0;
   }
   const r = checkAdapter(ctx, loadConfig(ctx), id);
   for (const l of r.lines) c.say(l);
-  c.say(r.problems ? `\n${plural(r.problems, 'thing')} to fix before it can be installed.` : `\n✓ Ready: \`friday install ${r.id}\`${r.warnings ? `. ${plural(r.warnings, 'thing')} to look at first.` : ''}`);
+  c.say(r.problems ? `\n${plural(r.problems, 'thing')} to fix before it can be installed.` : `\n✓ Ready: \`friday harness add ${r.id}\`${r.warnings ? `. ${plural(r.warnings, 'thing')} to look at first.` : ''}`);
   return r.problems ? 1 : 0;
 };
 
@@ -244,4 +258,5 @@ const files: Handler = (c) => {
   return 0;
 };
 
+export { files as filesWritten };
 export const buildCommands: Record<string, Handler> = { tool, server, ideas, suggest: suggestIdea, adapter, render, template, files };

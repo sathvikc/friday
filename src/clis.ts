@@ -82,7 +82,7 @@ export async function waitForCli(ctx: Ctx, a: AdapterSpec, other: boolean): Prom
   const cli = a.headless!.cli;
   const elsewhere: Array<Choice<'other' | 'skip'>> = [
     ...(other ? [{ label: 'Pick another harness', value: 'other' as const }] : []),
-    { label: 'Skip for now', hint: 'set it up later with friday job on', value: 'skip' },
+    { label: 'Skip for now', hint: 'set it up later with friday agent on learning', value: 'skip' },
   ];
   if (!findCli(ctx, a, true)) {
     const how = installCommand(ctx, a);

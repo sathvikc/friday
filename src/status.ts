@@ -72,8 +72,8 @@ export function statusLines(ctx: Ctx, cfg: Config): string[] {
 function background(ctx: Ctx, cfg: Config): Row[] {
   const items: Row[] = [];
   const runners = jobRunners(ctx, cfg);
-  if (!cfg.job.enabled) items.push(['Learning', 'off. Turn it on: `friday job on`']);
-  else if (!runners.length) items.push(['Learning', '! on, but no harness is picked: `friday job use`']);
+  if (!cfg.job.enabled) items.push(['Learning', 'off. Turn it on: `friday agent on learning`']);
+  else if (!runners.length) items.push(['Learning', '! on, but no harness is picked: `friday agent update learning`']);
   else {
     const s = jobState(ctx);
     const running = fs.existsSync(path.join(ctx.fridayHome, '.cache', 'job.lock'));
@@ -85,7 +85,7 @@ function background(ctx: Ctx, cfg: Config): Row[] {
   const { programs, broken } = safe(() => readPrograms(ctx), { programs: [], broken: [] });
   const on = programs.filter((p) => p.enabled).map((p) => p.name);
   if (on.length) items.push(['Programs', list(on)]);
-  if (broken.length) items.push(['Problem', `${list(broken.map((b) => b.name))} can't be read: \`friday program\``]);
+  if (broken.length) items.push(['Problem', `${list(broken.map((b) => b.name))} can't be read: \`friday agent\``]);
   if (needsSchedule(ctx, cfg) && scheduleActive(ctx) === false) items.push(['Problem', `${SCHEDULER_OFF}: \`friday sync\` turns it on`]);
   if (cfg.activity.enabled && activitySources(cfg).length) items.push(['Activity', `${list(activitySources(cfg))}, last looked ${ago(ctx, activityState(ctx).lastPoll)}`]);
   return items;

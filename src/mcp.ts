@@ -77,7 +77,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'status',
-    description: "What Friday is doing for the user: background work (the job, scheduled programs, the curator) and how it last went, what waits on the user (proposals, ideas, tool drafts, digest, open tasks), the skills, tools, subagents, hooks and topics they have, and where work stands in their recent projects. Use when they ask what's running, pending or waiting.",
+    description: "What Friday is doing for the user: background work (learning, the user's own agents, the weekly tidy) and how it last went, what waits on the user (proposals, ideas, tool drafts, what agents found, open tasks), the skills, tools, subagents, hooks and topics they have, and where work stands in their recent projects. Use when they ask what's running, pending or waiting.",
     inputSchema: { type: 'object', properties: {} },
     argv: () => ['status'],
   },

@@ -169,7 +169,7 @@ function draftItem(ctx: Ctx, q: QueueItem): Item {
 
 function ideaItem(ctx: Ctx, i: Idea): Item {
   return {
-    brief: `An idea, the ${i.kind} ${i.name}: ${i.why}. \`friday ideas done ${i.n}\` once made, or \`friday ideas reject ${i.n}\``,
+    brief: `An idea, the ${i.kind} ${i.name}: ${i.why.replace(/\.$/, '')}. \`friday ideas done ${i.n}\` once made, or \`friday ideas reject ${i.n}\``,
     show: [`${style(ctx, 'bold', i.name)}  ${style(ctx, 'dim', `an idea for ${/^[aeiou]/.test(i.kind) ? 'an' : 'a'} ${i.kind}`)}`, i.why],
     choices: [
       { label: 'Yes', hint: 'your next chat makes it with you', value: 'yes', words: true },

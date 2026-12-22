@@ -53,6 +53,20 @@ friday undo                                # take back the last change to your m
 
 `friday --help` lists every command, and `friday <command> --help` explains one. Any command takes `--dry-run`.
 
+## Add, change and remove
+
+Everything you can add takes the same words: `list`, `show`, `add`, `update` and `remove`.
+
+```sh
+friday harness add codex                   # put Friday in another harness
+friday agent add "every Friday at 4, remind me to write my report"
+friday agent                               # what works in the background, and when it last ran
+friday agent update learning               # who does background work: harness, model, effort
+friday skill remove deploy                 # kept aside, and `friday undo` brings it back
+```
+
+The same goes for `tool`, `server`, `topic`, `project` and `backup`.
+
 ## Settings
 
 Everything is in one file, `~/.friday/friday.json`. Change it either way:
@@ -71,14 +85,14 @@ Who you are, your rules and your AI's personality are text files too: `friday ed
 friday update                              # the newest version
 friday update --branch                     # pick a branch to try, from a list
 friday update --default                    # back to the main version
-friday version                             # what you're running
+friday --version                           # what you're running
 ```
 
 Friday looks for a new version once a day and tells you in the terminal. An update that fails leaves the version you had.
 
 ## Taking it out
 
-`friday uninstall` removes Friday from your harnesses and gives their files back as they were. Your memory stays in `~/.friday`; `friday uninstall --purge` sets that aside too. `friday files` lists everything Friday wrote outside its own folder.
+`friday uninstall` removes Friday from your harnesses and gives their files back as they were. Your memory stays in `~/.friday`; `friday uninstall --purge` sets that aside too. `friday doctor --files` lists everything Friday wrote outside its own folder.
 
 ## More
 
