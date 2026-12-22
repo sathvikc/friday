@@ -903,7 +903,7 @@ test('VS Code Copilot archives legacy event logs separately from snapshots and s
   const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
   const sources = adapterSources(ctx, copilot);
   assert.equal(sources.length, 4);
-  const legacySources = sources.filter((source) => source.file.includes('GitHub.copilot-chat/transcripts/'));
+  const legacySources = sources.filter((source) => /[\\/]GitHub\.copilot-chat[\\/]transcripts[\\/]/.test(source.file));
   assert.equal(legacySources.length, 3);
   assert.equal(new Set(legacySources.map((source) => source.key)).size, 3, 'same session IDs in separate paths stay distinct');
   assert.deepEqual(archiveSessions(ctx, { tool: 'copilot' }), { created: 4, updated: 0, total: 4 });
@@ -1349,7 +1349,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   const claude = JSON.parse(read('.claude/settings.json')!);
   assert.equal(claude.model, 'opus', 'other settings kept');
   assert.deepEqual(claude.hooks.SessionStart[0], userHook, "the user's hook stays first");
-  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /\.local\/bin\/friday hook start --tool claude$/);
+  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /\.local[\\/]bin[\\/]friday"? hook start --tool claude$/);
   assert.equal(claude.hooks.SessionEnd[0].hooks[0].timeout, 10);
   assert.ok(claude.hooks.PreCompact);
 
