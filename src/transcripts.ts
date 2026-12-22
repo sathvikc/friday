@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
@@ -17,7 +18,7 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  * Shapes seen: Claude Code {type:"user", message:{role, content}} and, for messages sent mid-turn,
  * {type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}; Codex rollout
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
- * Copilot events {type:"user.message"|"assistant.message", data:{content}}.
+ * Copilot CLI and VS Code legacy events {type:"user.message"|"assistant.message", data:{content}}.
  * Devin CLI keeps sessions in SQLite, read through `node:sqlite` (see devinSessions). Devin Desktop and
  * cloud sessions aren't readable: use the friday-save-conversation skill there.
  *
@@ -137,6 +138,65 @@ export function readTurns(file: string, opts: { dedupe?: boolean } = {}): LineTu
     const t = turnFromLine(l.trim());
     if (t) turns.push({ ...t, line: i + 1 });
   });
+  return opts.dedupe === false ? turns : dedupe(turns);
+}
+
+/** VS Code stores a full chat snapshot first, followed by mutable metadata/removal events. */
+export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): LineTurn[] {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return [];
+  }
+  let line: string;
+  try {
+    const chunks: Buffer[] = [];
+    const buf = Buffer.alloc(64 * 1024);
+    let length = 0;
+    while (true) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (!n) break;
+      const newline = buf.subarray(0, n).indexOf(0x0a);
+      const size = newline < 0 ? n : newline;
+      if (size) chunks.push(Buffer.from(buf.subarray(0, size)));
+      length += size;
+      if (newline >= 0) break;
+    }
+    line = Buffer.concat(chunks, length).toString('utf8').replace(/\r$/, '');
+  } catch {
+    return [];
+  } finally {
+    fs.closeSync(fd);
+  }
+  let snapshot: Record<string, unknown>;
+  try {
+    snapshot = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  if (snapshot.kind !== 0 || !snapshot.v || typeof snapshot.v !== 'object' || Array.isArray(snapshot.v)) return [];
+  const state = snapshot.v as Record<string, unknown>;
+  const requests = Array.isArray(state.requests) ? state.requests : [];
+  const turns: LineTurn[] = [];
+  for (const value of requests) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const request = value as Record<string, unknown>;
+    const message = request.message && typeof request.message === 'object' && !Array.isArray(request.message)
+      ? request.message as Record<string, unknown>
+      : undefined;
+    const prompt = typeof message?.text === 'string' ? message.text.trim() : '';
+    if (prompt) turns.push({ role: 'user', text: prompt, line: 1 });
+    const response = Array.isArray(request.response)
+      ? request.response
+          .filter((part): part is Record<string, unknown> => !!part && typeof part === 'object' && !Array.isArray(part))
+          .filter((part) => !Object.hasOwn(part, 'kind') && typeof part.value === 'string')
+          .map((part) => part.value as string)
+          .join('')
+          .trim()
+      : '';
+    if (response) turns.push({ role: 'assistant', text: response, line: 1 });
+  }
   return opts.dedupe === false ? turns : dedupe(turns);
 }
 
@@ -377,39 +437,50 @@ export function transcriptCwd(file: string): string | undefined {
 export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
   const t = a.transcripts;
   if (!t) return [];
-  const exclude = t.exclude ? new RegExp(t.exclude) : null;
-  const keyRe = t.key ? new RegExp(t.key) : null;
-  const keyOf = (file: string) => keyRe?.exec(file)?.[1] ?? path.basename(file).replace(/\.[^.]+$/, '');
-  const files = walkFiles(resolvePath(t.dir, ctx), new RegExp(t.match)).filter((f) => !exclude?.test(f));
-  if (t.format === 'devin-sqlite') {
-    return files.flatMap((db) =>
-      devinSessions(db).map((s) => ({
-        tool: a.id,
-        file: `${db}#${s.id}`,
-        key: keyOf(`${db}#${s.id}`),
-        mtime: s.mtime,
-        started: s.started,
-        cwd: () => s.cwd,
-        turns: (o = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)),
-      })),
-    );
-  }
   const out: TranscriptSource[] = [];
-  for (const file of files) {
-    if (isSubagentThread(file)) continue;
-    try {
-      const st = fs.statSync(file);
-      out.push({
-        tool: a.id,
-        file,
-        key: keyOf(file),
-        mtime: st.mtime,
-        started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
-        cwd: () => transcriptCwd(file),
-        turns: (o) => readTurns(file, o),
-      });
-    } catch {
-      /* vanished */
+  for (const input of [t, ...(t.sources ?? [])]) {
+    const exclude = input.exclude ? new RegExp(input.exclude) : null;
+    const include = input.include ? new RegExp(input.include) : null;
+    const keyRe = input.key ? new RegExp(input.key) : null;
+    const root = resolvePath(input.dir, ctx);
+    const keyOf = (file: string) => {
+      const key = keyRe?.exec(file)?.[1] ?? path.basename(file).replace(/\.[^.]+$/, '');
+      if (!input.keyNamespace) return key;
+      const relative = path.relative(root, file).split(path.sep).join('/');
+      const digest = createHash('sha256').update(`${input.keyNamespace}\0${relative}`).digest('hex').slice(0, 8);
+      return `${digest}:${input.keyNamespace}:${key}`;
+    };
+    const files = walkFiles(root, new RegExp(input.match)).filter((f) => include?.test(f) !== false && !exclude?.test(f));
+    if (input.format === 'devin-sqlite') {
+      out.push(...files.flatMap((db) =>
+        devinSessions(db).map((s) => ({
+          tool: a.id,
+          file: `${db}#${s.id}`,
+          key: keyOf(`${db}#${s.id}`),
+          mtime: s.mtime,
+          started: s.started,
+          cwd: () => s.cwd,
+          turns: (o: { dedupe?: boolean } = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)),
+        })),
+      ));
+      continue;
+    }
+    for (const file of files) {
+      if (input.format !== 'vscode-chat' && isSubagentThread(file)) continue;
+      try {
+        const st = fs.statSync(file);
+        out.push({
+          tool: a.id,
+          file,
+          key: keyOf(file),
+          mtime: st.mtime,
+          started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
+          cwd: () => transcriptCwd(file),
+          turns: (o: { dedupe?: boolean } = {}) => input.format === 'vscode-chat' ? readVscodeTurns(file, o) : readTurns(file, o),
+        });
+      } catch {
+        /* vanished */
+      }
     }
   }
   return out;

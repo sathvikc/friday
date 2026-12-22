@@ -13,7 +13,7 @@ import { recall, routeTeaching } from '../src/memory.js';
 import { curatorDue, describeCurator, parseMerges, runCurator } from '../src/curator.js';
 import { detectSource, formatSource, projectInfo, remoteKey, toolFromCommand, toolFromEnv } from '../src/source.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
-import { turnFromLine } from '../src/transcripts.js';
+import { adapterSources, readVscodeTurns, turnFromLine } from '../src/transcripts.js';
 import { handleMessage } from '../src/mcp.js';
 import { rank, stem } from '../src/search.js';
 import { runHook, startContext } from '../src/hooks.js';
@@ -470,6 +470,10 @@ test('custom adapters from ~/.friday/adapters/*.json', async () => {
   assert.ok(text.includes(' remember "'));
   assert.ok(text.includes('## In Acme Internal Agent'));
   assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
+  const invalid = JSON.parse(read('.friday/adapters/acme.json')!);
+  invalid.transcripts = { dir: '~/.acme/sessions', match: '\\.jsonl$', keyNamespace: 42 };
+  put(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(invalid));
+  await assert.rejects(cli(ctx, 'adapters'), /keyNamespace must be a non-empty string/);
 });
 
 test('adapter new and check: a tool Friday does not ship, started from a built-in, checked before install', async () => {
@@ -483,6 +487,10 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   assert.equal(spec.skills.dir, '~/.agents/skills', 'a shared folder stays shared');
   assert.deepEqual([spec.mcp.add[0], spec.headless.argv[0]], ['acme', 'acme']);
   assert.equal(spec.sandbox, undefined, "Codex's sandbox setting isn't copied");
+
+  await cli(ctx, 'adapter', 'new', 'acme-copilot', '--like', 'copilot');
+  const copilotSpec = JSON.parse(read('.friday/adapters/acme-copilot.json')!);
+  assert.equal(copilotSpec.transcripts.sources, undefined, 'VS Code-specific transcript roots are not copied to unrelated tools');
   assert.ok(spec._todo.length);
   await assert.rejects(cli(ctx, 'adapter', 'new', 'acme'), /already exists/);
   await assert.rejects(cli(ctx, 'adapter', 'new', 'Acme!'), /lowercase/);
@@ -788,6 +796,140 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
   assert.deepEqual(turnFromLine(j({ type: 'assistant.message', data: { content: 'hello', toolRequests: [] } })), { role: 'assistant', text: 'hello' });
   assert.equal(turnFromLine(j({ type: 'tool.execution_complete', data: { result: 'x' } })), null);
   assert.equal(turnFromLine('not json'), null);
+});
+
+test('VS Code Copilot archives snapshot turns only and ignores other JSONL files', async () => {
+  const { ctx, home } = sandbox();
+  ctx.platform = 'darwin';
+  await cli(ctx, 'init');
+  const user = path.join(home, 'Library/Application Support/Code/User');
+  const workspace = path.join(user, 'workspaceStorage', 'workspace-1');
+  const sessionId = 'c5348cb3-cc57-4aaa-a480-9a4f5c2f0df1';
+  const snapshot = {
+    kind: 0,
+    v: {
+      sessionId,
+      requests: [
+        {
+          message: { text: 'What response is visible?' },
+          response: [
+            { kind: 'thinking', value: 'private reasoning' },
+            { value: 'Visible assistant answer.' },
+            { kind: 'toolInvocationSerialized', value: 'tool output' },
+          ],
+        },
+        { message: { text: 'A second prompt.' }, response: [] },
+      ],
+    },
+  };
+  const transcript = path.join(workspace, 'chatSessions', `${sessionId}.jsonl`);
+  const { archiveSessions } = await import('../src/archive.js');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, `${JSON.stringify(snapshot)}\n${JSON.stringify({ kind: 1, k: ['inputState', 'inputText'], v: 'not a prompt' })}\n${JSON.stringify({ kind: 2, k: ['requests', 0, 'response'], v: [] })}\n`);
+  const emptyWindow = path.join(user, 'globalStorage', 'emptyWindowChatSessions', 'empty-window.jsonl');
+  fs.mkdirSync(path.dirname(emptyWindow), { recursive: true });
+  fs.writeFileSync(emptyWindow, `${JSON.stringify({ kind: 0, v: { requests: [{ message: { text: 'Empty window prompt.' }, response: [{ value: 'Empty window reply.' }] }] } })}\n`);
+  const unrelated = path.join(user, 'workspaceStorage', 'workspace-1', 'unrelated.jsonl');
+  fs.writeFileSync(unrelated, `${JSON.stringify({ kind: 0, v: { requests: [{ message: { text: 'not a chat session' } }] } })}\n`);
+
+  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const sources = adapterSources(ctx, copilot);
+  assert.equal(sources.length, 2, 'only chatSessions and empty-window JSONL files are included');
+  assert.deepEqual(readVscodeTurns(transcript), [
+    { role: 'user', text: 'What response is visible?', line: 1 },
+    { role: 'assistant', text: 'Visible assistant answer.', line: 1 },
+    { role: 'user', text: 'A second prompt.', line: 1 },
+  ]);
+  const archived = archiveSessions(ctx, { tool: 'copilot' });
+  assert.deepEqual(archived, { created: 2, updated: 0, total: 2 });
+  const index = JSON.parse(fs.readFileSync(path.join(home, '.friday/memory/sessions/.index.json'), 'utf8')) as {
+    sessions: Record<string, { out?: string }>;
+  };
+  const copies = Object.values(index.sessions).flatMap((entry) => entry.out
+    ? [fs.readFileSync(path.join(home, '.friday/memory/sessions', entry.out), 'utf8')]
+    : []);
+  assert.equal(copies.length, 2);
+  assert.ok(copies.some((text) => text.includes('Visible assistant answer.')));
+  assert.ok(copies.some((text) => text.includes('Empty window reply.')));
+  const workspaceCopy = copies.find((text: string) => text.includes('Visible assistant answer.'))!;
+  for (const excluded of ['private reasoning', 'tool output', 'not a prompt', 'not a chat session']) assert.ok(!workspaceCopy.includes(excluded), excluded);
+  assert.ok(workspaceCopy.endsWith('## User\n\nWhat response is visible?\n\n## Assistant\n\nVisible assistant answer.\n\n## User\n\nA second prompt.\n'));
+
+  const winHome = path.join(home, 'AppData', 'Roaming');
+  const winCtx: Ctx = { ...ctx, platform: 'win32', env: { ...ctx.env, APPDATA: winHome } };
+  const winTranscript = path.join(winHome, 'Code', 'User', 'workspaceStorage', 'workspace-2', 'chatSessions', 'windows.jsonl');
+  put(winTranscript, `${JSON.stringify({ kind: 0, v: { requests: [{ message: { text: 'Windows path.' }, response: [] }] } })}\n`);
+  assert.equal(adapterSources(winCtx, copilot).length, 1, 'Windows AppData location is covered');
+});
+
+test('VS Code Copilot archives legacy event logs separately from snapshots and sibling copies', async () => {
+  const { ctx, home } = sandbox();
+  ctx.platform = 'darwin';
+  await cli(ctx, 'init');
+  const { archiveSessions } = await import('../src/archive.js');
+  const sessionId = 'c5348cb3-cc57-4aaa-a480-9a4f5c2f0df1';
+  const otherId = 'd2348cb3-cc57-4aaa-a480-9a4f5c2f0df2';
+  const user = path.join(home, 'Library/Application Support/Code/User');
+  const insiders = path.join(home, 'Library/Application Support/Code - Insiders/User');
+  const writeRows = (file: string, rows: unknown[]) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  };
+  const snapshot = path.join(user, 'workspaceStorage', 'workspace-1', 'chatSessions', `${sessionId}.jsonl`);
+  writeRows(snapshot, [{
+    kind: 0,
+    v: { sessionId, cwd: '/work/repo', requests: [{ message: { text: 'Snapshot prompt.' }, response: [{ value: 'Snapshot reply.' }] }] },
+  }]);
+
+  const legacy = path.join(user, 'workspaceStorage', 'workspace-1', 'GitHub.copilot-chat', 'transcripts', `${sessionId}.jsonl`);
+  writeRows(legacy, [
+    { type: 'session.start', data: { context: { cwd: '/work/repo' } } },
+    { type: 'user.message', data: { content: 'Legacy event prompt.' } },
+    { type: 'assistant.message', data: { content: 'The visible response began.', toolRequests: [{ name: 'runSubagent' }] } },
+    { type: 'tool.execution_complete', data: { result: 'private subagent output' } },
+    { type: 'assistant.message', data: { content: 'The visible response finished.' } },
+  ]);
+  const profileCopy = path.join(user, 'profiles', 'profile-1', 'workspaceStorage', 'workspace-2', 'GitHub.copilot-chat', 'transcripts', `${sessionId}.jsonl`);
+  writeRows(profileCopy, [
+    { type: 'user.message', data: { content: 'Profile copy prompt.' } },
+    { type: 'assistant.message', data: { content: 'Profile copy response.' } },
+  ]);
+  const insidersLegacy = path.join(insiders, 'workspaceStorage', 'workspace-3', 'GitHub.copilot-chat', 'transcripts', `${otherId}.jsonl`);
+  writeRows(insidersLegacy, [
+    { type: 'user.message', data: { content: 'Insiders event prompt.' } },
+    { type: 'assistant.message', data: { content: 'Insiders event response.' } },
+  ]);
+
+  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const sources = adapterSources(ctx, copilot);
+  assert.equal(sources.length, 4);
+  const legacySources = sources.filter((source) => source.file.includes('GitHub.copilot-chat/transcripts/'));
+  assert.equal(legacySources.length, 3);
+  assert.equal(new Set(legacySources.map((source) => source.key)).size, 3, 'same session IDs in separate paths stay distinct');
+  assert.deepEqual(archiveSessions(ctx, { tool: 'copilot' }), { created: 4, updated: 0, total: 4 });
+
+  const index = JSON.parse(fs.readFileSync(path.join(home, '.friday/memory/sessions/.index.json'), 'utf8')) as {
+    sessions: Record<string, { out?: string }>;
+  };
+  const entries = Object.entries(index.sessions).filter(([, entry]) => entry.out);
+  const copies = entries.map(([, entry]) => fs.readFileSync(path.join(home, '.friday/memory/sessions', entry.out!), 'utf8'));
+  assert.equal(new Set(entries.map(([, entry]) => entry.out)).size, 4, 'overlapping sources do not overwrite archive files');
+  assert.ok(copies.some((text) => text.includes('Snapshot reply.')));
+  const legacyCopy = copies.find((text) => text.includes('The visible response began.'))!;
+  assert.ok(legacyCopy.endsWith('## User\n\nLegacy event prompt.\n\n## Assistant\n\nThe visible response began.\n\nThe visible response finished.\n'));
+  assert.ok(!legacyCopy.includes('private subagent output'), 'tool and subagent output are not conversation turns');
+  assert.ok(copies.some((text) => text.includes('Profile copy response.')));
+  assert.ok(copies.some((text) => text.includes('Insiders event response.')));
+
+  const winHome = path.join(home, 'AppData', 'Roaming');
+  const winCtx: Ctx = { ...ctx, platform: 'win32', env: { ...ctx.env, APPDATA: winHome } };
+  const winLegacy = path.join(winHome, 'Code', 'User', 'workspaceStorage', 'workspace-win', 'GitHub.copilot-chat', 'transcripts', 'windows-legacy.jsonl');
+  writeRows(winLegacy, [{ type: 'user.message', data: { content: 'Windows legacy prompt.' } }]);
+  const winInsidersLegacy = path.join(winHome, 'Code - Insiders', 'User', 'profiles', 'profile-win', 'workspaceStorage', 'workspace-win', 'GitHub.copilot-chat', 'transcripts', 'insiders-legacy.jsonl');
+  writeRows(winInsidersLegacy, [{ type: 'user.message', data: { content: 'Windows Insiders legacy prompt.' } }]);
+  const winSources = adapterSources(winCtx, copilot);
+  assert.ok(winSources.some((source) => source.file === winLegacy), 'Windows Stable AppData legacy path is covered');
+  assert.ok(winSources.some((source) => source.file === winInsidersLegacy), 'Windows Insiders profile legacy path is covered');
 });
 
 test('recall falls back to past sessions, archived as plain conversation, and points at the line', async () => {

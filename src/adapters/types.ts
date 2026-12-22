@@ -35,6 +35,19 @@ export interface ModelInfo {
   note?: string;
 }
 
+export interface TranscriptInput {
+  dir: PathSpec;
+  match: string;
+  /** A regex on the full path for files that aren't the user's conversations. */
+  exclude?: string;
+  /** A regex on the full path for files under `dir` that are in scope. */
+  include?: string;
+  key?: string;
+  /** Namespaces file identities when session IDs can overlap across distinct local transcript sources. */
+  keyNamespace?: string;
+  format?: 'jsonl' | 'devin-sqlite' | 'vscode-chat';
+}
+
 /**
  * An adapter is pure data, so new tools can be added without code: drop a JSON file with this
  * shape into ~/.friday/adapters/. Built-in adapters use exactly the same format.
@@ -72,24 +85,20 @@ export interface AdapterSpec {
    * `codex-toml`: `[sandbox_workspace_write].writable_roots` in Codex's config.toml.
    */
   /**
-   * Where the tool keeps local session transcripts (JSONL). `friday recall` searches them when
-   * ~/.friday has no match. `match` is a regex for file names under `dir` (searched recursively);
-   * `exclude` is a regex on the full path for files that aren't the user's conversations (subagents).
-   * `session` finds one session's transcript by its id: `match` is a regex on the full path where `{id}`
-   * is the id; `env` is the variable the tool sets to that id in commands it runs (`save-conversation
-   * --session`). Hooks get the id from their input instead, so `env` is optional.
+   * Where the tool keeps local session transcripts. `match` is a regex for file names under `dir`
+   * (searched recursively); `include` and `exclude` are regexes on the full path. `sources` adds
+   * other locations and formats for the same tool.
+   * `session` finds one session's transcript by its id: `match` is a regex on the full path where
+   * `{id}` is the id; `env` is the variable the tool sets to that id in commands it runs
+   * (`save-conversation --session`). Hooks get the id from their input instead, so `env` is optional.
    * Several matching files are one session continued across files, read in path order.
    * `key`: regex on the full path whose first group names the conversation, so files that continue one
    * session archive together (default: the file name without extension).
    * `format`: `jsonl` (default) is one transcript per file; `devin-sqlite` is Devin CLI's session
-   * database, one transcript per session, addressed as `<db>#<session id>`.
+   * database; `vscode-chat` reads user messages and visible responses from VS Code's initial snapshot.
    */
-  transcripts?: {
-    dir: PathSpec;
-    match: string;
-    exclude?: string;
-    key?: string;
-    format?: 'jsonl' | 'devin-sqlite';
+  transcripts?: TranscriptInput & {
+    sources?: TranscriptInput[];
     session?: { env?: string; match: string };
   };
   /**

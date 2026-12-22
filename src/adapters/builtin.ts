@@ -1,4 +1,5 @@
-import type { AdapterSpec } from './types.js';
+import type { PathSpec } from '../context.js';
+import type { AdapterSpec, TranscriptInput } from './types.js';
 
 /**
  * Built-in adapters, in priority order: Devin, Copilot, Codex, then Claude Code.
@@ -9,6 +10,55 @@ import type { AdapterSpec } from './types.js';
  * once instead of copying them into three tool-specific folders (which would show up as duplicates).
  */
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const vscodeUser = (app: string, folder = ''): PathSpec => {
+  const suffix = folder ? `/${folder}` : '';
+  return {
+    default: `~/.config/${app}/User${suffix}`,
+    darwin: `~/Library/Application Support/${app}/User${suffix}`,
+    win32: `\${APPDATA:-~/AppData/Roaming}/${app}/User${suffix}`,
+  };
+};
+
+function vscodeChatSources(app: string): TranscriptInput[] {
+  return [
+    {
+      dir: vscodeUser(app, 'workspaceStorage'),
+      match: '\\.jsonl$',
+      include: '[\\\\/]chatSessions[\\\\/][^\\\\/]+\\.jsonl$',
+      format: 'vscode-chat',
+    },
+    {
+      dir: vscodeUser(app, 'globalStorage/emptyWindowChatSessions'),
+      match: '\\.jsonl$',
+      format: 'vscode-chat',
+    },
+    {
+      dir: vscodeUser(app, 'profiles'),
+      match: '\\.jsonl$',
+      include: '[\\\\/](?:workspaceStorage[\\\\/][^\\\\/]+[\\\\/]chatSessions|globalStorage[\\\\/]emptyWindowChatSessions)[\\\\/][^\\\\/]+\\.jsonl$',
+      format: 'vscode-chat',
+    },
+  ];
+}
+
+function vscodeLegacyChatSources(app: string): TranscriptInput[] {
+  const channel = app === 'Code - Insiders' ? 'insiders' : 'stable';
+  return [
+    {
+      dir: vscodeUser(app, 'workspaceStorage'),
+      match: '\\.jsonl$',
+      include: '[\\\\/]GitHub\\.copilot-chat[\\\\/]transcripts[\\\\/][^\\\\/]+\\.jsonl$',
+      keyNamespace: `vscode-${channel}-legacy`,
+    },
+    {
+      dir: vscodeUser(app, 'profiles'),
+      match: '\\.jsonl$',
+      include: '[\\\\/]workspaceStorage[\\\\/][^\\\\/]+[\\\\/]GitHub\\.copilot-chat[\\\\/]transcripts[\\\\/][^\\\\/]+\\.jsonl$',
+      keyNamespace: `vscode-${channel}-legacy-profile`,
+    },
+  ];
+}
 
 export const BUILTIN_ADAPTERS: AdapterSpec[] = [
   {
@@ -84,8 +134,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     detect: {
       paths: [
         '${COPILOT_HOME:-~/.copilot}',
-        { default: '~/.config/Code/User', darwin: '~/Library/Application Support/Code/User', win32: '${APPDATA:-~/AppData/Roaming}/Code/User' },
-        { default: '~/.config/Code - Insiders/User', darwin: '~/Library/Application Support/Code - Insiders/User', win32: '${APPDATA:-~/AppData/Roaming}/Code - Insiders/User' },
+        vscodeUser('Code'),
+        vscodeUser('Code - Insiders'),
       ],
       bins: ['copilot', 'code', 'code-insiders'],
     },
@@ -101,6 +151,12 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       match: '^events\\.jsonl$',
       key: '([^\\\\/]+)[\\\\/]events\\.jsonl$',
       session: { env: 'COPILOT_AGENT_SESSION_ID', match: '[\\\\/]{id}[\\\\/]events\\.jsonl$' },
+      sources: [
+        ...vscodeChatSources('Code'),
+        ...vscodeLegacyChatSources('Code'),
+        ...vscodeChatSources('Code - Insiders'),
+        ...vscodeLegacyChatSources('Code - Insiders'),
+      ],
     },
     // copilot 1.0.123 (`copilot help hooks`): every *.json in ~/.copilot/hooks runs in every repository,
     // so Friday owns friday.json there. Only userPromptSubmitted and postToolUse can add context, so no start hook.

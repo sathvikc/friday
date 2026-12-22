@@ -18,16 +18,34 @@ export function validateAdapter(spec: AdapterSpec, source: string): AdapterSpec 
   if (!spec.capabilities) problems.push('capabilities is required');
   if (spec.hooks && !['claude', 'copilot'].includes(spec.hooks.format)) problems.push('hooks.format must be "claude" or "copilot" (leave hooks out for any other shape)');
   if (spec.agents && !['markdown', 'toml'].includes(spec.agents.format)) problems.push('agents.format must be "markdown" or "toml"');
-  if (spec.transcripts?.format && !['jsonl', 'devin-sqlite'].includes(spec.transcripts.format)) problems.push('transcripts.format must be "jsonl" or "devin-sqlite"');
-  for (const key of ['match', 'exclude', 'key'] as const) {
-    const re = spec.transcripts?.[key];
-    if (re === undefined) continue;
-    try {
-      new RegExp(re);
-    } catch {
-      problems.push(`transcripts.${key} must be a valid regular expression`);
-    }
+  if (spec.transcripts?.sources !== undefined && !Array.isArray(spec.transcripts.sources)) {
+    problems.push('transcripts.sources must be an array');
   }
+  const transcriptInputs = spec.transcripts
+    ? [spec.transcripts, ...(Array.isArray(spec.transcripts.sources) ? spec.transcripts.sources : [])]
+    : [];
+  transcriptInputs.forEach((input, i) => {
+    const prefix = i === 0 ? 'transcripts' : `transcripts.sources[${i - 1}]`;
+    if (!input || typeof input !== 'object') {
+      problems.push(`${prefix} must be an object`);
+      return;
+    }
+    if (input.format && !['jsonl', 'devin-sqlite', 'vscode-chat'].includes(input.format)) {
+      problems.push(`${prefix}.format must be "jsonl", "devin-sqlite" or "vscode-chat"`);
+    }
+    if (input.keyNamespace !== undefined && (typeof input.keyNamespace !== 'string' || !input.keyNamespace.trim())) {
+      problems.push(`${prefix}.keyNamespace must be a non-empty string`);
+    }
+    for (const key of ['match', 'exclude', 'include', 'key'] as const) {
+      const re = input[key];
+      if (re === undefined) continue;
+      try {
+        new RegExp(re);
+      } catch {
+        problems.push(`${prefix}.${key} must be a valid regular expression`);
+      }
+    }
+  });
   if (problems.length) throw new FridayError(`Invalid adapter ${source}: ${problems.join('; ')}`);
   return { ...spec, detect: spec.detect ?? {} };
 }

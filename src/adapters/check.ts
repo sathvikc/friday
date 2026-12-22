@@ -59,7 +59,7 @@ function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec &
     ...(like.agents ? { agents: { ...like.agents, dir: move(like.agents.dir) } } : {}),
     ...(like.hooks ? { hooks: { ...like.hooks, file: move(like.hooks.file), notice: undefined } } : {}),
     ...(like.mcp ? { mcp: { add: argv(like.mcp.add), remove: argv(like.mcp.remove), config: move(like.mcp.config) } } : {}),
-    ...(like.transcripts ? { transcripts: { ...like.transcripts, dir: move(like.transcripts.dir) } } : {}),
+    ...(like.transcripts ? { transcripts: { ...like.transcripts, dir: move(like.transcripts.dir), sources: undefined } } : {}),
     ...(like.headless ? { headless: { argv: argv(like.headless.argv), ...(like.headless.model ? { model: like.headless.model } : {}) } } : {}),
     capabilities: { ...like.capabilities },
     sources: [],
@@ -189,11 +189,15 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   } else if (spec.capabilities.mcp) problem('mcp           capabilities.mcp is true but there is no mcp');
 
   if (spec.transcripts) {
-    const d = where(spec.transcripts.dir);
-    if (!exists(d)) warn(`transcripts   ${shown(d)} doesn't exist here`);
+    const dirs = [spec.transcripts, ...(spec.transcripts.sources ?? [])].map((t) => where(t.dir));
+    const present = dirs.filter(exists);
+    const n = adapterSources(ctx, spec).length;
+    if (!present.length) warn(`transcripts   no source folders exist here (${dirs.map(shown).join(', ')})`);
     else {
-      const n = adapterSources(ctx, spec).length;
-      (n ? ok : warn)(`transcripts   ${n} session file${n === 1 ? '' : 's'} in ${shown(d)}${n ? '' : ' match transcripts.match'}`);
+      const location = present.length === 1 ? `in ${shown(present[0]!)}` : `across ${present.map(shown).join(', ')}`;
+      (n ? ok : warn)(`transcripts   ${n} session file${n === 1 ? '' : 's'} ${location}${n || present.length > 1 ? '' : ' match transcripts.match'}`);
+      const missing = dirs.filter((d) => !exists(d));
+      if (missing.length) warn(`transcripts   source folders missing (${missing.map(shown).join(', ')})`);
     }
   }
 
