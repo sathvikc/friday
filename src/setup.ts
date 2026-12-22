@@ -257,7 +257,7 @@ function steps(ctx: Ctx): Step[] {
             value: a,
             on: c.tools.includes(a) || c.waiting.includes(a),
           });
-          const answer = await pickMany(ctx, [...all.map(row), { label: "Mine isn't listed", hint: 'I give you a prompt that adds it', value: null, on: !!c.other }]);
+          const answer = await pickMany(ctx, [...all.map(row), { label: "Mine isn't listed", hint: 'I give you a prompt that adds it', value: null, on: !!c.other, apart: true }]);
           const picked = answer.filter((a) => a !== null);
           const missing = picked.filter((a) => !detectAdapter(ctx, a).detected);
           c.tools = picked.filter((a) => !missing.includes(a));

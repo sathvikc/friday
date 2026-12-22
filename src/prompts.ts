@@ -13,11 +13,14 @@ export interface Choice<T> {
   value: T;
   /** Picked to begin with. */
   on?: boolean;
+  /** Not one of the things listed but a way out, so "all" leaves it alone. */
+  apart?: boolean;
 }
 
 export interface ListState {
   at: number;
   on: boolean[];
+  apart?: boolean[];
   done?: boolean;
 }
 
@@ -30,7 +33,10 @@ export function press(s: ListState, key: string, many: boolean): ListState {
   if (key === '\x1b[A' || key === 'k') return { ...s, at: (s.at + n - 1) % n };
   if (key === '\x1b[B' || key === 'j') return { ...s, at: (s.at + 1) % n };
   if (many && key === ' ') return { ...s, on: s.on.map((x, i) => (i === s.at ? !x : x)) };
-  if (many && key === 'a') return { ...s, on: s.on.map(() => !s.on.every(Boolean)) };
+  if (many && key === 'a') {
+    const all = s.on.every((x, i) => x || s.apart?.[i]);
+    return { ...s, on: s.on.map((x, i) => (s.apart?.[i] ? x : !all)) };
+  }
   if (/^[1-9]$/.test(key) && Number(key) <= n) {
     const i = Number(key) - 1;
     return many ? { at: i, on: s.on.map((x, j) => (j === i ? !x : x)) } : { at: i, on: only(i), done: true };
@@ -107,7 +113,7 @@ function pickWithKeys<T>(ctx: Ctx, choices: Array<Choice<T>>, start: ListState, 
 }
 
 async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean, watch?: () => T | undefined): Promise<T[]> {
-  const start: ListState = { at: Math.max(0, choices.findIndex((c) => c.on)), on: choices.map((c) => !!c.on) };
+  const start: ListState = { at: Math.max(0, choices.findIndex((c) => c.on)), on: choices.map((c) => !!c.on), apart: choices.map((c) => !!c.apart) };
   if (many) start.at = 0;
   if (ctx.keys) return pickWithKeys(ctx, choices, start, many, watch);
   const width = Math.max(...choices.map((c) => c.label.length));
@@ -116,7 +122,7 @@ async function pick<T>(ctx: Ctx, choices: Array<Choice<T>>, many: boolean, watch
   for (;;) {
     const a = (await ctx.prompt(many ? `  Numbers, comma-separated ("all", "none") [${current.join(',') || 'none'}]: ` : `  Number [${current[0] ?? 1}]: `)).trim().toLowerCase();
     if (!a) return many ? choices.filter((c) => c.on).map((c) => c.value) : [choices[(current[0] ?? 1) - 1]!.value];
-    if (many && (a === 'all' || a === 'a')) return choices.map((c) => c.value);
+    if (many && (a === 'all' || a === 'a')) return choices.filter((c) => !c.apart || c.on).map((c) => c.value);
     if (many && a === 'none') return [];
     const picked = a.split(/[\s,]+/).filter(Boolean).map((t) => (/^\d+$/.test(t) ? choices[Number(t) - 1] : choices.find((c) => c.label.toLowerCase() === t || String(c.value).toLowerCase() === t)));
     if (picked.length && picked.every(Boolean) && (many || picked.length === 1)) return [...new Set(picked.map((c) => c!.value))];

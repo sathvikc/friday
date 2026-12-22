@@ -92,6 +92,8 @@ test('lists: keys move, pick, pick all, and Ctrl-C stops', () => {
   s = press(s, ' ', true);
   assert.deepEqual(s.on, [true, true, false]);
   assert.deepEqual(press(s, 'a', true).on, [true, true, true]);
+  assert.deepEqual(press({ ...s, apart: [false, false, true] }, 'a', true).on, [false, false, false], '"all" leaves a way out like "Mine isn\'t listed" alone');
+  assert.deepEqual(press({ at: 0, on: [true, false, false], apart: [false, false, true] }, 'a', true).on, [true, true, false]);
   const one = press(press({ at: 0, on: [true, false, false] }, '\x1b[B', false), '\r', false);
   assert.deepEqual([one.on, one.done], [[false, true, false], true], 'Enter takes the one under the cursor');
   assert.throws(() => press(s, '\x03', true), /Cancelled/);
