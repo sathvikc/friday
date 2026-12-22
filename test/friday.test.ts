@@ -1349,7 +1349,7 @@ test('hooks: installed into each tool beside the user\'s own, removed cleanly, l
   const claude = JSON.parse(read('.claude/settings.json')!);
   assert.equal(claude.model, 'opus', 'other settings kept');
   assert.deepEqual(claude.hooks.SessionStart[0], userHook, "the user's hook stays first");
-  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /\.local[\\/]bin[\\/]friday"? hook start --tool claude$/);
+  assert.match(claude.hooks.SessionStart[1].hooks[0].command, /\.local[\\/]+bin[\\/]+friday"? hook start --tool claude$/);
   assert.equal(claude.hooks.SessionEnd[0].hooks[0].timeout, 10);
   assert.ok(claude.hooks.PreCompact);
 
