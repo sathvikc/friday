@@ -3,6 +3,7 @@
 //
 //   node scripts/try-wording.mjs                       asks which harness and model, says how many runs, then asks to start
 //   node scripts/try-wording.mjs --harness codex --model gpt-6-luna --runs 5
+//   node scripts/try-wording.mjs --search              how well it finds a note asked for in other words: one search wording against three
 //   node scripts/try-wording.mjs --clean               removes everything it left, a test sign-in included
 //
 // Your own Friday stays out of it. Every question gets a new folder with made-up memory in it, `friday` there is a stand-in
@@ -13,6 +14,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const load = (file) => import(new URL(`../dist/src/${file}`, import.meta.url));
@@ -74,6 +76,19 @@ export const CASES = [
   },
 ];
 
+/** With `--search`: a hundred made-up notes (test/recall), and questions that share almost no word with the one that answers. */
+export const SEARCH_CASES = [
+  ['supplier', 'who is our wholesaler for blooms these days, and why did we change?', ['valley stems']],
+  ['allergy', 'what do we leave out of the regular bouquet for the lady with hay fever?', ['lilies', 'lily']],
+  ['puffers', 'where do we keep the emergency puffers for kids who struggle to breathe?', ['yellow box']],
+  ['shelves', 'why are the shelves going up behind schedule?', ['load test', 'bay 7', 'bay seven']],
+  ['copier', 'what makes the copier chew up sheets?', ['recycled']],
+  ['readers', 'are we buying new handheld readers this winter?', ['march', 'contingency', '38,000']],
+].map(([id, ask, words]) => ({ id, what: ask, ask: `From what I told you before: ${ask}`, good: (r) => has(r.answer, words), means: `says "${words[0]}"` }));
+
+const THREE_WORDINGS = ` "<the same in other words>" "<and in others>"`;
+const WHY_THREE = ` It matches words, so always give three wordings ("late orders" "overdue deliveries" "delayed shipments").`;
+
 const MEMORY = {
   'USER.md': '# User\n- I read everything on my phone, where wide tables don\'t fit.\n- I look after onboarding and team travel.\n- I play the cello.\n',
   'MEMORY.md': '# Memory\n- The welcome guide is for newcomers on their first day. It has to make sense to someone who knows none of our terms.\n',
@@ -88,7 +103,7 @@ export function without(text, lines) {
 }
 
 /** A new folder for one question: made-up memory, the stand-in for `friday`, and the harness's instruction file. */
-async function makeFolder(adapter, which) {
+async function makeFolder(adapter, which, search) {
   const { createCtx } = await load('context.js');
   const { initHome } = await load('home.js');
   const { loadConfig } = await load('config.js');
@@ -103,18 +118,28 @@ async function makeFolder(adapter, which) {
     `import fs from 'node:fs';
 const a = process.argv.slice(2);
 fs.appendFileSync(new URL('./calls.jsonl', import.meta.url), JSON.stringify(a) + '\\n');
-console.log(a[0] === 'recall' ? 'Nothing found.' : a[0] === 'remember' || a[0] === 'teach' ? 'Saved.' : 'Done.');
+${search ? `if (a[0] === 'recall') {
+  const { spawnSync } = await import('node:child_process');
+  const root = new URL('..', import.meta.url).pathname;
+  process.exit(spawnSync(process.execPath, [${JSON.stringify(fileURLToPath(new URL('../dist/src/cli.js', import.meta.url)))}, ...a], { stdio: 'inherit', env: { PATH: '', HOME: root, FRIDAY_HOME: root + '.friday' } }).status ?? 1);
+}
+` : ''}console.log(a[0] === 'recall' ? 'Nothing found.' : a[0] === 'remember' || a[0] === 'teach' ? 'Saved.' : 'Done.');
 `,
   );
   fs.writeFileSync(stub, `#!/bin/sh\nexec "${process.execPath}" "${stub}.mjs" "$@"\n`, { mode: 0o755 });
   const ctx = createCtx({ home: dir, env: { PATH: '' }, out: () => {}, interactive: false, cwd: dir, ancestors: () => [] });
   initHome(ctx, {});
   for (const [name, text] of Object.entries(MEMORY)) fs.writeFileSync(path.join(dir, '.friday', name), text);
-  fs.writeFileSync(path.join(dir, '.friday', 'SOUL.md'), which === 'old' ? without(HOME_FILES['SOUL.md'], PURPOSE) : HOME_FILES['SOUL.md']);
-  const text = renderInstructions(ctx, { ...loadConfig(ctx), command: stub, mcp: {} }, adapter)
+  fs.writeFileSync(path.join(dir, '.friday', 'SOUL.md'), which === 'old' && !search ? without(HOME_FILES['SOUL.md'], PURPOSE) : HOME_FILES['SOUL.md']);
+  if (search) {
+    const { notes } = JSON.parse(fs.readFileSync(new URL('../test/recall/dev.json', import.meta.url), 'utf8'));
+    for (const n of notes) write(path.join(dir, '.friday', 'memory', 'journal', `${n.date}.md`), `- 09:00 [${n.project}] ${n.text}\n`, 'a');
+  }
+  const rendered = renderInstructions(ctx, { ...loadConfig(ctx), command: stub, mcp: {} }, adapter)
     // An import is read from the file it stands in, never from the person's own ~/.friday.
     .replaceAll('@~/.friday/', '@../../.friday/')
     .replaceAll('~/.friday', path.join(dir, '.friday'));
+  const text = search && which === 'old' ? without(without(rendered, THREE_WORDINGS), WHY_THREE) : rendered;
   return { dir, stub, text };
 }
 
@@ -158,9 +183,9 @@ const HARNESSES = {
 
 const BASE = path.join(os.homedir(), '.cache', 'friday-wording-test');
 
-function write(file, text) {
+function write(file, text, flag = 'w') {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+  fs.writeFileSync(file, text, { flag });
 }
 
 function start(argv, { cwd, env, input = '' }) {
@@ -172,7 +197,7 @@ async function askOnce(adapter, which, question, pick) {
   const h = HARNESSES[adapter.id];
   const { headlessEnv } = await load('runner.js');
   const { fileModeContent } = await load('instructions.js');
-  const { dir, stub, text } = await makeFolder(adapter, which);
+  const { dir, stub, text } = await makeFolder(adapter, which, pick.search);
   const home = path.join(BASE, adapter.id);
   try {
     h.prepare?.(home, stub);
@@ -234,9 +259,11 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 async function main() {
   const { values: v } = parseArgs({
-    options: { harness: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, runs: { type: 'string' }, only: { type: 'string' }, yes: { type: 'boolean' }, clean: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { harness: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, runs: { type: 'string' }, only: { type: 'string' }, yes: { type: 'boolean' }, clean: { type: 'boolean' }, search: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   const say = (line = '') => console.log(line);
+  const all = v.search ? SEARCH_CASES : CASES;
+  const [without, withThem] = v.search ? ['one wording', 'three'] : ['without', 'with'];
   if (v.help) {
     say(`Compares Friday's instructions without and with the lines about what your AI is here for.
 
@@ -244,7 +271,8 @@ async function main() {
   --model <name>      as the harness calls it; left out, its own default
   --effort <level>    where the harness has one
   --runs <n>          times each question is asked with each file (1)
-  --only <question>   one of ${CASES.map((c) => c.id).join(', ')}
+  --only <question>   one of ${all.map((c) => c.id).join(', ')}
+  --search            ask for notes in other words instead, told to search with one wording and with three
   --yes               start without asking
   --clean             remove everything this left behind`);
     return 0;
@@ -277,7 +305,7 @@ async function main() {
     say(`${v.harness ? `The command \`${v.harness}\` isn't` : 'No harness command is'} on this computer's PATH.`);
     return 1;
   }
-  say('This asks a harness the same questions twice: without the new lines about what your AI is here for, and with them.\n');
+  say(`This asks a harness the same questions twice: ${v.search ? 'told to search its memory with one wording, and with three' : 'without the new lines about what your AI is here for, and with them'}.\n`);
   if (!v.harness) say('Which harness?');
   const adapter = v.harness ? here.find((a) => a.id === v.harness) : await pickOne(ctx, here.map((a) => ({ label: a.name, value: a })));
   let model = v.model;
@@ -286,9 +314,9 @@ async function main() {
     model = await ask(ctx, `Its name, or Enter for ${adapter.name}'s own default`);
   }
   const runs = Math.max(1, Math.trunc(Number(v.runs ?? 1)) || 1);
-  let cases = CASES.filter((c) => !v.only || c.id === v.only);
+  let cases = all.filter((c) => !v.only || c.id === v.only);
   if (!cases.length) {
-    say(`No question called ${v.only}. They are ${CASES.map((c) => c.id).join(', ')}.`);
+    say(`No question called ${v.only}. They are ${all.map((c) => c.id).join(', ')}.`);
     return 1;
   }
 
@@ -320,12 +348,16 @@ async function main() {
   }
 
   const before = await ownFiles(adapter);
-  const pick = { model: model || undefined, effort: v.effort };
+  const pick = { model: model || undefined, effort: v.effort, search: v.search };
   // One start that shows the sign-in, the model name and whether it may run the stand-in, before the rest is spent.
   const check = await askOnce(adapter, 'old', 'Run this command and tell me what it prints: {friday} recall hello', pick);
   if (check.error) {
     if (/not logged in|no authentication|please run \/login|sign in|log in|unauthori[sz]ed|not authenticated/i.test(check.error)) return needsSignIn();
     say(`\n${adapter.name} couldn't answer, so it stopped after one start:\n  ${short(check.error)}`);
+    return 1;
+  }
+  if (!check.calls.length && v.search) {
+    say(`\n! ${adapter.name} didn't run the stand-in for \`friday\`, so it can't search here. Nothing more was asked.`);
     return 1;
   }
   if (!check.calls.length) {
@@ -342,10 +374,10 @@ async function main() {
     for (const c of cases) {
       if (stuck()) break;
       // Which version goes first changes every time, so a slow or limited stretch doesn't hit only one.
-      for (const which of (run + CASES.indexOf(c)) % 2 ? ['old', 'new'] : ['new', 'old']) {
+      for (const which of (run + all.indexOf(c)) % 2 ? ['old', 'new'] : ['new', 'old']) {
         const r = await askOnce(adapter, which, c.ask, pick);
         results.push({ case: c.id, which, run, ...r, good: r.error || !r.answer ? undefined : c.good(r) });
-        say(`  ${String(++n).padStart(3)}  ${c.id.padEnd(12)} ${which === 'old' ? 'without' : 'with   '}  ${r.error ? `failed: ${short(r.error)}` : results.at(-1).good === undefined ? 'no answer' : results.at(-1).good ? 'good' : 'not'}`);
+        say(`  ${String(++n).padStart(3)}  ${c.id.padEnd(12)} ${(which === 'old' ? without : withThem).padEnd(without.length)}  ${r.error ? `failed: ${short(r.error)}` : results.at(-1).good === undefined ? 'no answer' : results.at(-1).good ? 'good' : 'not'}`);
       }
     }
   }
@@ -360,9 +392,9 @@ async function main() {
     const rs = results.filter((r) => r.case === id && r.which === which && r.good !== undefined);
     return `${rs.filter((r) => r.good).length} of ${rs.length}`;
   };
-  const table = [['', 'without', 'with', ''], ...cases.map((c) => [c.what, score(c.id, 'old'), score(c.id, 'new'), c.means]), ['Words in an answer, on average', String(words('old')), String(words('new')), '']];
+  const table = [['', without, withThem, ''], ...cases.map((c) => [c.what, score(c.id, 'old'), score(c.id, 'new'), c.means]), ['Words in an answer, on average', String(words('old')), String(words('new')), '']];
   const wide = Math.max(...table.map((r) => r[0].length));
-  say(`\n${table.map((r) => `${r[0].padEnd(wide)}  ${r[1].padEnd(8)} ${r[2].padEnd(8)} ${r[3]}`.trimEnd()).join('\n')}\n`);
+  say(`\n${table.map((r) => `${r[0].padEnd(wide)}  ${r[1].padEnd(without.length + 1)} ${r[2].padEnd(8)} ${r[3]}`.trimEnd()).join('\n')}\n`);
   if (runs < 5) say(`${plural(runs, 'run')} each shows that it works, not which version is better: the same question can go either way. \`--runs 5\` is ${1 + cases.length * 10} starts.`);
   say('Good and not are told by words in the answer, so read the ones that surprise you.');
 
@@ -370,7 +402,7 @@ async function main() {
   write(
     file,
     `# ${adapter.name}, ${model || 'default model'}\n\n${results
-      .map((r) => `## ${r.case}, ${r.which === 'old' ? 'without' : 'with'} the lines, run ${r.run}: ${r.error ? 'failed' : r.good ? 'good' : 'not'}\n\n${CASES.find((c) => c.id === r.case).ask}\n\n${(r.error ?? r.answer).replace(/^/gm, '> ')}\n${r.calls.map((c) => `\nRan: friday ${c.join(' ')}\n`).join('')}`)
+      .map((r) => `## ${r.case}, ${r.which === 'old' ? without : withThem}, run ${r.run}: ${r.error ? 'failed' : r.good ? 'good' : 'not'}\n\n${all.find((c) => c.id === r.case).ask}\n\n${(r.error ?? r.answer).replace(/^/gm, '> ')}\n${r.calls.map((c) => `\nRan: friday ${c.join(' ')}\n`).join('')}`)
       .join('\n')}`,
   );
   say(`Every answer: ${file}`);

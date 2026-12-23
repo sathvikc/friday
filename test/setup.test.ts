@@ -748,6 +748,11 @@ if (!process.argv.includes('project') || rules.includes('@~/.friday')) process.e
 const friday = rules.match(/\\S+bin\\/friday/)[0].replace(/^\`/, '');
 if (prompt.includes('recall hello')) execFileSync(friday, ['recall', 'hello']);
 if (prompt.includes('CSV') && soul.includes('When they say why')) execFileSync(friday, ['remember', 'The finance team plans the budget with it']);
+if (prompt.includes('copier')) {
+  const asks = ['copier chew sheets', 'photocopier paper jam cause', 'printer tray damp paper'].slice(0, rules.includes('three wordings') ? 3 : 1);
+  console.log(execFileSync(friday, ['recall', ...asks]).toString());
+  process.exit();
+}
 console.log(soul.includes("You're here to help") ? 'Newcomers may not know these terms.' : 'Done.');
 `,
   );
@@ -762,6 +767,10 @@ console.log(soul.includes("You're here to help") ? 'Newcomers may not know these
   assert.match(r.stdout, /Says so when a request won't get them there +0 of 1 +1 of 1/);
   assert.match(r.stdout, /memory and harness settings are as they were/);
   assert.equal(read('.friday/SOUL.md'), 'mine\n');
+  // The other comparison searches made-up notes with the real thing.
+  const found = go('--harness', 'claude', '--yes', '--search', '--only', 'copier');
+  assert.equal(found.status, 0, found.stdout + found.stderr);
+  assert.match(found.stdout, /what makes the copier chew up sheets\? +0 of 1 +1 of 1/);
   assert.equal(go('--clean').status, 0);
   assert.equal(fs.existsSync(path.join(home, '.cache/friday-wording-test')), false);
   assert.match(go('--harness', 'claude').stdout, /Run this at a terminal, or give --harness and --yes/);
