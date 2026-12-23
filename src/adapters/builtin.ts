@@ -460,49 +460,15 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     models: { find: 'Run `gemini --list-models` in another terminal, or type /model in a Gemini session.' },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     sources: ['gemini 0.74.1 run against a stand-in model: the block, the start notes and the hook context reach the request', 'its shipped docs: hooks/reference.md, cli/skills.md, core/subagents.md, cli/headless.md, reference/configuration.md'],
-    notes: ['Google Antigravity reads the same ~/.gemini/GEMINI.md, so Friday reaches it too.'],
-  },
-  {
-    id: 'qwen',
-    name: 'Qwen Code',
-    priority: 51,
-    onlyIfHere: true,
-    detect: { paths: ['${QWEN_HOME:-~/.qwen}/projects'], bins: ['qwen'], env: 'QWEN_CODE_SESSION_ID' },
-    instructions: { mode: 'block', path: '${QWEN_HOME:-~/.qwen}/QWEN.md' },
-    skills: { dir: '~/.agents/skills' },
-    mcp: {
-      add: ['qwen', 'mcp', 'add', '-s', 'user', '{name}', '{command}'],
-      remove: ['qwen', 'mcp', 'remove', '-s', 'user', '{name}'],
-      config: '${QWEN_HOME:-~/.qwen}/settings.json',
-    },
-    transcripts: {
-      dir: '${QWEN_HOME:-~/.qwen}/projects',
-      match: '^[0-9a-f-]{36}\\.jsonl$',
-      include: '[\\\\/]chats[\\\\/][^\\\\/]+\\.jsonl$',
-      session: { env: 'QWEN_CODE_SESSION_ID', match: '[\\\\/]{id}\\.jsonl$' },
-    },
-    hooks: {
-      format: 'claude',
-      file: '${QWEN_HOME:-~/.qwen}/settings.json',
-      events: { start: 'SessionStart', prompt: 'UserPromptSubmit', end: 'SessionEnd', compact: 'PreCompact' },
-      timeouts: { prompt: 5, end: 10 },
-      names: { start: 'SessionStart', prompt: 'UserPromptSubmit', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop', end: 'SessionEnd', compact: 'PreCompact' },
-    },
-    agents: { dir: '${QWEN_HOME:-~/.qwen}/agents', format: 'markdown', ext: '.md', nameField: true },
-    import: { files: ['${QWEN_HOME:-~/.qwen}/QWEN.md', '${QWEN_HOME:-~/.qwen}/memories/*.md', '${QWEN_HOME:-~/.qwen}/projects/*/memory/*.md'] },
-    headless: {
-      argv: ['qwen', '--bare', '--approval-mode', 'plan', '--max-tool-calls', '0', '--chat-recording', 'false'],
-      model: ['-m', '{model}'],
-      cli: { install: 'npm install -g @qwen-code/qwen-code@latest', docs: 'https://github.com/QwenLM/qwen-code#readme', signIn: 'qwen, then type /auth' },
-    },
-    models: { find: 'Type /model in a Qwen Code session.' },
-    capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
-    sources: ['qwen 0.31.0 run against a stand-in model: the block, the start notes and the hook context reach the request', 'its shipped docs: features/hooks.md, features/skills.md, features/sub-agents.md, features/headless.md, configuration/settings.md'],
+    notes: [
+      'Google Antigravity reads the same ~/.gemini/GEMINI.md, so Friday reaches it too.',
+      'Since 2026-06-18 it needs a Gemini Code Assist Standard or Enterprise license or a paid API key; free, Google AI Pro and Ultra accounts moved to Antigravity CLI.',
+    ],
   },
   {
     id: 'opencode',
     name: 'opencode',
-    priority: 52,
+    priority: 51,
     onlyIfHere: true,
     detect: { paths: ['${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db'], bins: ['opencode'], env: 'OPENCODE' },
     instructions: { mode: 'block', path: '${XDG_CONFIG_HOME:-~/.config}/opencode/AGENTS.md' },
@@ -515,30 +481,4 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     overlay: "- Friday can't read opencode's chats or add notes to them by itself. Run `recall` first when a task touches earlier work, and when a session settles something worth keeping, save it with the `friday-save-conversation` skill before you finish.",
     sources: ['opencode 1.19.6 run against a stand-in model: the block reaches the request; `opencode debug skill` lists ~/.agents/skills'],
   },
-  // The rest are from each harness's own docs, read 2026-12-23, and not run here: instructions, and skills where they say so.
-  ...(
-    [
-      ['amp', 'Amp', { paths: ['~/.config/amp'], bins: ['amp'] }, { mode: 'block', path: '~/.config/amp/AGENTS.md' }, true, ['https://ampcode.com/docs/customize/agents-md', 'https://ampcode.com/docs/customize/skills'], 'Its docs name no folder for Windows, so there this path is a guess.'],
-      ['cline', 'Cline', { paths: ['~/.cline', '~/Documents/Cline'] }, { mode: 'file', path: '~/.cline/rules/friday.md' }, false, ['https://docs.cline.bot/customization/cline-rules']],
-      // `goose` on a PATH is as often the database tool of that name.
-      ['goose', 'goose', { paths: ['~/.config/goose'] }, { mode: 'block', path: '~/.config/goose/AGENTS.md' }, true, ['https://goose-docs.ai/docs/guides/context-engineering/using-goosehints/', 'https://goose-docs.ai/docs/guides/context-engineering/using-skills/'], 'Its docs name no folder for Windows, so there this path is a guess.'],
-      ['junie', 'Junie CLI', { paths: ['~/.junie'], bins: ['junie'] }, { mode: 'block', path: '~/.junie/AGENTS.md' }, true, ['https://junie.jetbrains.com/docs/guidelines-and-memory.html', 'https://junie.jetbrains.com/docs/agent-skills.html']],
-      ['kiro', 'Kiro', { paths: ['~/.kiro'], bins: ['kiro', 'kiro-cli'] }, { mode: 'file', path: '~/.kiro/steering/friday.md' }, true, ['https://kiro.dev/docs/steering/', 'https://kiro.dev/docs/skills/'], 'Kiro CLI reads ~/.agents/skills from version 3.7.1.'],
-      ['zed', 'Zed', { paths: [{ default: '~/.config/zed', win32: '${APPDATA:-~/AppData/Roaming}/Zed' }], bins: ['zed', 'zeditor'] }, { mode: 'block', path: { default: '~/.config/zed/AGENTS.md', win32: '${APPDATA:-~/AppData/Roaming}/Zed/AGENTS.md' } }, true, ['https://zed.dev/docs/ai/instructions', 'https://zed.dev/docs/ai/skills'], "Only Zed's own agent reads it; another agent running inside Zed has its own instructions."],
-    ] as Array<[string, string, AdapterSpec['detect'], AdapterSpec['instructions'], boolean, string[], string?]>
-  ).map(
-    ([id, name, detect, instructions, skills, sources, note], i): AdapterSpec => ({
-      id,
-      name,
-      priority: 60 + i,
-      onlyIfHere: true,
-      detect,
-      instructions,
-      ...(skills ? { skills: { dir: '~/.agents/skills' } } : {}),
-      capabilities: { mcp: false, hooks: false, skills, headless: false, transcripts: false },
-      overlay: `- Friday can't read ${name}'s chats or add notes to them by itself. Run \`recall\` first when a task touches earlier work, and \`remember\` what was decided before you finish.`,
-      sources,
-      ...(note ? { notes: [note] } : {}),
-    }),
-  ),
 ];

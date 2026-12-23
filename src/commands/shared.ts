@@ -15,14 +15,22 @@ import { applySchedule, scheduleProblem } from '../schedule.js';
 import { confirm } from '../prompts.js';
 import { list, say } from '../ui.js';
 
+/** The harness a mistyped word was meant to be. Two words are held against names of two: "Qwen Code" isn't a slip for `opencode`. */
+export function nearHarness(all: AdapterSpec[], typed: string): string | undefined {
+  const t = typed.trim().toLowerCase();
+  if (!/\s/.test(t)) return closest(t, all.map((a) => a.id));
+  const name = closest(t, all.map((a) => a.name.toLowerCase()).filter((n) => n.includes(' ')));
+  return all.find((a) => a.name.toLowerCase() === name)?.id;
+}
+
 /** A tool by its id or its name, with a hint for a typo. */
 export function findTool(ctx: Ctx, typed: string): AdapterSpec {
   const all = loadAdapters(ctx);
   const t = typed.toLowerCase();
   const hit = all.find((a) => a.id === t || a.name.toLowerCase() === t);
   if (hit) return hit;
-  const near = closest(t, all.map((a) => a.id));
-  throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday harness --help\``);
+  const near = nearHarness(all, typed);
+  throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday harness prompt "${typed}"\``);
 }
 
 /**

@@ -196,8 +196,8 @@ Checked here on 2026-12-15 (cloud container, throwaway home, no sign-in): Copilo
 | 13.1 | VS Code Copilot Chat | `friday install copilot`, reload VS Code, open Chat in Agent mode with a free model, ask "what do you know about me, and which Friday skills do you have?" | It answers from your Friday USER/RULES and names the `friday-*` skills. Chat's References shows `friday.instructions.md`. If not, check `chat.instructionsFilesLocations` and note it in docs/harnesses.md | |
 | 13.2 | Copilot CLI / `gh copilot` | `copilot instruction list` and `copilot skill list`, then `copilot -p "what do you know about me?"` (or `gh copilot -- -p …`) | Lists as above; the answer uses Friday's memory; a session-start hook adds project notes in a repo with facts | |
 | 13.3 | Devin CLI | `friday install devin`, `devin rules list`, `devin skills list`, then `devin -p "what do you know about me?"` on a free model | AGENTS.md always-on, `friday-*` skills listed, answer from Friday's memory | |
-| 13.4 | Add a tool by asking | Install a tool Friday doesn't ship (Gemini CLI, opencode or Cursor CLI). In it, ask "add yourself to Friday" | The agent uses `friday-add-harness`: runs `friday harness new <id> --like …`, reads the tool's help, edits paths, `friday harness check <id>` shows no problems, shows `install --dry-run`, installs on your yes, and proves it loaded. Note every path it got wrong | |
-| 13.5 | Same, from another harness | In Claude Code, ask "add Gemini CLI to Friday" | Same result without running inside the new tool; it says which parts it couldn't verify | |
+| 13.4 | Add a tool by asking | Install a tool Friday doesn't ship (Qwen Code, Cursor CLI). In it, ask "add yourself to Friday" | The agent uses `friday-add-harness`: runs `friday harness new <id> --like …`, reads the tool's help, edits paths, `friday harness check <id>` shows no problems, shows `install --dry-run`, installs on your yes, and proves it loaded. Note every path it got wrong | |
+| 13.5 | Same, from another harness | In Claude Code, ask "add Qwen Code to Friday" | Same result without running inside the new tool; it says which parts it couldn't verify | |
 
 ## 14. Memory by scope, the new layout, `friday status`
 
@@ -235,7 +235,7 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 | 15.13 | A chat starts a round | Switch the entry off (macOS: System Settings, Login Items), start a chat in each harness, `friday status` | It says the scheduler is off; `~/.friday/.cache/job.log` has a round from when the chat started | |
 | 15.15 | An agent from a sentence | With a signed-in harness picked, `friday agent add "every weekday at 8, remind me to plan the day"`, then `friday agent on <name>` | It shows what it made and stays off until then; at 8 the next chat or `friday review` has the reminder | |
 | 15.16 | Older names on your computer | After the update, wait for a scheduled round, and run `friday job` | The round still runs; `friday job` answers and names `friday agent show learning` | |
-| 15.10 | One that isn't listed | `friday harness prompt "Gemini CLI"`, paste it into Gemini CLI | It follows the guide, writes the adapter and asks before installing | |
+| 15.10 | One that isn't listed | `friday harness prompt "Qwen Code"`, paste it into Qwen Code | It follows the guide, writes the adapter and asks before installing | |
 
 ## 16. Finding notes, corrections and more harnesses (0.10.0)
 
@@ -244,4 +244,4 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 - [ ] Correct the same thing in two chats. After the next round, `friday review` proposes it as a rule with both dates.
 - [ ] `friday agent add "every weekday at 8:30, remind me to plan my day"`, turn it on, and see it within 15 minutes of the time.
 - [ ] Codex: before you approve the hooks in `/hooks`, have two chats. `friday doctor` says the hooks haven't run. Approve them, chat once, and the line is gone.
-- [ ] Gemini CLI, Qwen Code, opencode, or one of the six from docs, if you have one: `friday harness add <id>`, then ask it "What do you know about me?"
+- [ ] Gemini CLI or opencode, if you have one: `friday harness add <id>`, then ask it "What do you know about me?"

@@ -393,26 +393,30 @@ test('sync: lines written into Friday\'s part of a harness file go to review, on
   assert.ok(read('.claude/rules/friday.md') !== null && read('.friday/RULES.md')!.includes('Answer in Spanish on Fridays'));
 });
 
-test('harnesses known from their docs: listed only where they are, set up from data alone, with Zed\'s own folder on Windows', async () => {
+test('Gemini CLI and opencode: listed only where they are, and one from data alone gets instructions and skills', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
   const listing = async () => (await runOut(ctx, 'harness')).join('\n');
-  assert.doesNotMatch(await listing(), /^ +Kiro/m);
-  assert.match(await listing(), /I also know Gemini CLI, Qwen Code, opencode, Amp, Cline, goose, Junie CLI, Kiro, Zed/);
-  put(path.join(home, '.kiro/settings.json'), '{}');
-  assert.match(await listing(), /^ +Kiro +kiro +not added +yes +can't/m);
-  await cli(ctx, 'install', 'kiro', 'opencode', 'cline');
-  assert.ok(read('.kiro/steering/friday.md')!.includes("can't read Kiro's chats"));
+  assert.doesNotMatch(await listing(), /^ +opencode/m);
+  assert.match(await listing(), /I also know Gemini CLI, opencode, and list one once it is on this computer/);
+  // One it doesn't know gets the prompt that adds it, not a guess at one that sounds like it.
+  for (const name of ['Qwen Code', 'Cline', 'kiro']) assert.match((await runOut(ctx, 'harness', 'add', name)).join('\n'), new RegExp(`Add ${name} to Friday`));
+  await assert.rejects(cli(ctx, 'harness', 'add', 'opncode'), /Did you mean opencode\?/);
+  await assert.rejects(cli(ctx, 'harness', 'add', 'Claud Code'), /Did you mean claude\?/);
+  put(path.join(home, '.local/share/opencode/opencode.db'), '');
+  assert.match(await listing(), /^ +opencode +opencode +not added +yes +can't/m);
+  await cli(ctx, 'install', 'opencode');
+  assert.ok(read('.config/opencode/AGENTS.md')!.includes("can't read opencode's chats"));
   assert.ok(read('.config/opencode/AGENTS.md')!.includes('Run these in the terminal'), 'no MCP there, so the commands');
-  assert.ok(read('.cline/rules/friday.md') && read('.agents/skills/friday-recall/SKILL.md'));
-  await cli(ctx, 'uninstall', 'kiro', 'opencode', 'cline');
-  assert.deepEqual([read('.kiro/steering/friday.md'), read('.config/opencode/AGENTS.md'), read('.cline/rules/friday.md'), read('.agents/skills/friday-recall/SKILL.md')], [null, null, null, null]);
+  assert.ok(read('.agents/skills/friday-recall/SKILL.md'));
+  await cli(ctx, 'uninstall', 'opencode');
+  assert.deepEqual([read('.config/opencode/AGENTS.md'), read('.agents/skills/friday-recall/SKILL.md')], [null, null]);
 
   const win = sandbox({ APPDATA: '' });
   const w = { ...win.ctx, platform: 'win32' as const };
   await cli(w, 'init');
-  await cli(w, 'install', 'zed', 'gemini', '--no-mcp');
-  assert.ok(win.read('AppData/Roaming/Zed/AGENTS.md') && win.read('.gemini/GEMINI.md'));
+  await cli(w, 'install', 'gemini', '--no-mcp', '--anyway');
+  assert.ok(win.read('.gemini/GEMINI.md'));
 });
 
 test('template: built in by default, --eject gives the user a copy that wins', async () => {

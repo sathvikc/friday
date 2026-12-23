@@ -3,7 +3,6 @@ import { FridayError, pretty, resolvePath } from '../context.js';
 import { type Config, DEFAULT_CONFIG, loadConfig, tryConfig } from '../config.js';
 import type { AdapterSpec } from '../adapters/types.js';
 import { loadAdapters } from '../adapters/registry.js';
-import { closest } from '../help.js';
 import { describeRunner } from '../models.js';
 import { detectAdapter, listed } from '../presence.js';
 import { pickMany } from '../prompts.js';
@@ -12,7 +11,7 @@ import { list, rows, style, table, title } from '../ui.js';
 import { backgroundCommands } from './background.js';
 import { buildCommands } from './build.js';
 import { setupCommands } from './setup.js';
-import { findTool } from './shared.js';
+import { findTool, nearHarness } from './shared.js';
 
 /**
  * `friday harness`: the AI apps Friday is in, with the same verbs as everything else. `install`, `uninstall` and
@@ -90,7 +89,7 @@ export const harness: Handler = async (c) => {
         const known = (n: string) => all.some((a) => a.id === n.toLowerCase() || a.name.toLowerCase() === n.toLowerCase());
         const unknown = names.filter((n) => !known(n));
         // A near miss is a typo; anything else is a harness Friday doesn't know yet.
-        if (unknown.length && !unknown.some((n) => closest(n.toLowerCase(), all.map((a) => a.id)))) {
+        if (unknown.length && !unknown.some((n) => nearHarness(all, n))) {
           c.say(`Friday doesn't know ${list(unknown)} yet, but your AI can teach it.`);
           return buildCommands.adapter!(one('adapter', 'prompt', ...unknown));
         }

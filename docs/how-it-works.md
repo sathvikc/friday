@@ -49,13 +49,9 @@ Friday renders one instruction file per harness from `base.md` plus your memory,
 | Codex | `~/.codex/AGENTS.md` (or `AGENTS.override.md` if you use one) | managed block, content inlined | `~/.agents/skills` |
 | Claude Code | `~/.claude/rules/friday.md` | own file, `@~/.friday/*.md` imported live | `~/.claude/skills` |
 | Gemini CLI | `~/.gemini/GEMINI.md` | managed block, content inlined | `~/.agents/skills` |
-| Qwen Code | `~/.qwen/QWEN.md` | managed block, content inlined | `~/.agents/skills` |
 | opencode | `~/.config/opencode/AGENTS.md` | managed block, content inlined | `~/.agents/skills` |
-| Amp, goose, Junie CLI, Zed | `AGENTS.md` in the harness's own settings folder | managed block, content inlined | `~/.agents/skills` |
-| Kiro | `~/.kiro/steering/friday.md` | own file, content inlined | `~/.agents/skills` |
-| Cline | `~/.cline/rules/friday.md` | own file, content inlined | none |
 
-Setup lists the ones after Claude Code only when they are on your computer. Gemini CLI and Qwen Code get everything the first four get. The rest get instructions and skills: Friday can't read their chats or add notes to them, so their instructions ask the AI to search and save by itself.
+Setup lists Gemini CLI and opencode only when they are on your computer. Gemini CLI gets everything the first four get. Since June 18, 2026 it needs a Gemini Code Assist Standard or Enterprise license or a paid API key: Google moved free, Google AI Pro and Ultra accounts to Antigravity CLI. opencode gets instructions and skills: Friday can't read its chats or add notes to them, so its instructions ask the AI to search and save by itself. Any other harness is [one file](#adding-a-harness).
 
 **Content is put into each harness, not referenced.** Agents skip "go read this file" instructions, so Devin, Copilot and Codex get your soul, profile, rules and memory rendered in, and Friday re-renders them after every change. Claude Code is the exception: it resolves `@imports` itself, so it reads `~/.friday` live. Each harness also gets wording tuned to how its own system prompt works (see [prompting.md](prompting.md)).
 

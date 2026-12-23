@@ -355,7 +355,7 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
   assert.equal(turnFromLine('not json'), null);
 });
 
-test('transcripts: Gemini CLI and Qwen Code, without what hooks put into the message, filed under their project', async () => {
+test('transcripts: Gemini CLI, without what hooks put into the message, filed under their project', async () => {
   const j = JSON.stringify;
   assert.deepEqual(
     [
@@ -363,16 +363,11 @@ test('transcripts: Gemini CLI and Qwen Code, without what hooks put into the mes
       j({ type: 'user', content: [{ text: '<hook_context>Friday: notes</hook_context>\n\nIs the depot open?\n' }, { text: '<hook_context>more</hook_context>' }] }),
       j({ type: 'gemini', content: 'Not on Mondays.', thoughts: [] }),
       j({ $set: { lastUpdated: 'x' } }),
-      j({ type: 'user', message: { role: 'user', parts: [{ text: 'Is it open?\n\n<qwen:user-prompt-submit-context>\nFriday: notes\n</qwen:user-prompt-submit-context>' }] } }),
-      j({ type: 'system', message: { role: 'user', parts: [{ text: '<system-reminder>x' }] } }),
-      j({ type: 'assistant', message: { role: 'model', parts: [{ text: 'thinking', thought: true }, { text: 'Yes.' }] } }),
-      j({ type: 'user', message: { role: 'user', parts: [{ functionResponse: { name: 'shell' } }] } }),
+      j({ type: 'user', content: [{ functionResponse: { name: 'shell' } }] }),
     ].flatMap((l) => turnFromLine(l) ?? []),
     [
       { role: 'user', text: 'Is the depot open?' },
       { role: 'assistant', text: 'Not on Mondays.' },
-      { role: 'user', text: 'Is it open?' },
-      { role: 'assistant', text: 'Yes.' },
     ],
   );
   const { ctx, home, read, lines } = sandbox();
@@ -396,8 +391,8 @@ test('harnesses known only by their adapter: a note says which one wrote it', ()
   const from = (ancestors: string[], env: Record<string, string> = {}) => detectSource({ ...ctx, env: { ...ctx.env, ...env }, ancestors: () => ancestors }).tool;
   assert.equal(from(['/bin/zsh', 'node /usr/local/lib/node_modules/.bin/gemini']), 'gemini');
   assert.equal(from(['C:\\Users\\me\\opencode.exe run']), 'opencode');
-  assert.equal(from(['git add amp']), 'cli', 'a word on the line is not a harness');
-  assert.equal(from([], { TERM_PROGRAM: 'vscode', QWEN_CODE_SESSION_ID: 'x' }), 'qwen', 'inside an editor\'s terminal');
+  assert.equal(from(['git add gemini']), 'cli', 'a word on the line is not a harness');
+  assert.equal(from([], { TERM_PROGRAM: 'vscode', GEMINI_CLI: '1' }), 'gemini', 'inside an editor\'s terminal');
   assert.equal(from(['/opt/claude'], { GEMINI_CLI: '1' }), 'claude', 'the nearest process wins over an inherited variable');
 });
 

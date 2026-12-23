@@ -19,7 +19,7 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  * Shapes seen: Claude Code {type:"user", message:{role, content}} and, for messages sent mid-turn,
  * {type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}; Codex rollout
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
- * Gemini CLI {type:"user"|"gemini", content: "text" or [{text}]}, Qwen Code {type, message:{parts:[{text}]}},
+ * Gemini CLI {type:"user"|"gemini", content: "text" or [{text}]},
  * Copilot CLI and VS Code legacy events {type:"user.message"|"assistant.message", data:{content}}.
  * Devin CLI keeps sessions in SQLite, read through `node:sqlite` (see devinSessions). Devin Desktop and
  * cloud sessions aren't readable: use the friday-save-conversation skill there.
@@ -47,16 +47,16 @@ export interface TranscriptHit {
 }
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
-/** A part of a message that is text. Gemini CLI and Qwen Code give parts no type, and mark what the model thought. */
-const isText = (p: Record<string, unknown>) => (p.type === undefined ? typeof p.text === 'string' && !p.thought : TEXT_PARTS.has(String(p.type)));
+/** A part of a message that is text. Gemini CLI gives parts no type. */
+const isText = (p: Record<string, unknown>) => (p.type === undefined ? typeof p.text === 'string' : TEXT_PARTS.has(String(p.type)));
 const TAG_ONLY = /^<\/?[a-z_-]+(\s[^>]*)?>$/i;
 const TURN_TYPE = /^(user|assistant|gemini)([._]message)?$/;
 // Codex lists attached files ahead of the request: "# Files mentioned by the user: <paths> … ## My request:\n<text>".
 // Pasted files ("# Files pasted by the user:") are the user's own text and stay.
 const ATTACHMENTS = /^# Files mentioned by the user:[\s\S]*?\n## My request:\n/;
 
-// Gemini CLI and Qwen Code keep what a hook added (Friday's own notes too) inside the user's message.
-const HOOK_CONTEXT = /<(hook_context|qwen:user-prompt-submit-context)>[\s\S]*?<\/\1>/g;
+// Gemini CLI keeps what a hook added (Friday's own notes too) inside the user's message.
+const HOOK_CONTEXT = /<hook_context>[\s\S]*?<\/hook_context>/g;
 
 function roleOf(o: Record<string, unknown>): Turn['role'] | null {
   const pick = (v: unknown) => (v === 'user' || v === 'assistant' ? v : null);
@@ -109,7 +109,7 @@ export function turnFromLine(line: string): Turn | null {
   const role = roleOf(o);
   if (!role) return null;
   const msg = (o.message ?? o.payload ?? o.data ?? o) as Record<string, unknown>;
-  const text = textOf(msg.content ?? msg.parts ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined))
+  const text = textOf(msg.content ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined))
     .trim()
     .replace(ATTACHMENTS, '')
     .replace(HOOK_CONTEXT, '')

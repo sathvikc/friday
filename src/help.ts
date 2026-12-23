@@ -283,7 +283,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         ],
         examples: [
           ['harness add codex', 'Add one'],
-          ['harness add "Gemini CLI"', 'One Friday doesn\'t know yet'],
+          ['harness add "Acme Agent"', 'One Friday doesn\'t know yet'],
         ],
         see: ['install', 'agent'],
       },
