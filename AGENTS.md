@@ -15,6 +15,7 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 npm install
 npm test             # tsc build + node:test, one file per area, against throwaway homes
 npm run build        # dist/src/cli.js is the bin
+node scripts/bench-recall.mjs dev   # how well a note is found; `held` is for a final check, never tune on it
 node dist/src/cli.js <cmd>   # run locally; use HOME=/some/tmp to avoid touching your real config
 ```
 Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
@@ -37,7 +38,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/runner.ts` | Who does a background call: `job.runners` in order or in turns, the daily budget, running a tool headless. |
 | `src/self.ts`, `src/notice.ts` | The build in use, the launcher, the PATH line, `friday update`; the daily look for a new version. |
 | `src/context.ts` | `Ctx`: home, env, platform, dry-run, output, clock, prompt. **All I/O goes through it**, so tests run against fake homes and fake platforms. `resolvePath` handles `~`, `${VAR:-default}` and per-OS `PathSpec`. |
-| `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude). |
+| `src/adapters/builtin.ts` | The built-in tools as pure data. Order = priority (Devin, Copilot, Codex, Claude, then the ones listed only where they are installed, `onlyIfHere`). |
 | `src/adapters/types.ts` | `AdapterSpec`, the contract for built-in and user JSON adapters. |
 | `src/adapters/registry.ts` | Loads built-ins + `~/.friday/adapters/*.json`, detection. |
 | `src/adapters/check.ts` | Onboarding a tool: `friday harness new` (a skeleton, or a built-in's shape with paths moved), `friday harness check` (each part on this machine, paths another harness owns refused), the prompt and guide for one that isn't listed. Skill `friday-add-harness` drives it. |
@@ -49,13 +50,15 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/layout.ts` | Where things live in `~/.friday` (path helpers for `memory/…` and `inbox/prep`), and `migrateLayout`, which moves an older home on the next command without losing a line. |
 | `src/scopes.ts` | Memory scopes beyond global: project preferences and summary (`teachProject`, `setSummary`), topics (`memory/topics/<name>.md`, front matter `description`/`when`/`projects`), matching a prompt to topics by whole words, the text a topic adds to a session. |
 | `src/render.ts` | ~40-line template engine: `{{x}}`, `{{#if}}…{{else}}…{{/if}}`, `{{#unless}}`. |
+| `src/corrections.ts` | `memory/corrections.md`: what the person corrected and in how many chats; the second proposes a rule, a rule repeated in 3 a hook; ideas also need two chats. |
+| `src/pullback.ts` | Lines written into Friday's part of a harness file: found by hashes of what Friday wrote (`.cache/written/`), sent to `friday review` before sync replaces the part. |
 | `src/search.ts` | BM25 ranking for `recall` and transcript search: stemming, synonyms, prefixes, recency weight. |
 | `src/hooks.ts` | `friday hook`: session hooks per tool (`AdapterSpec.hooks`), project notes, preferences, summary and topic index at start, topics a prompt names (`prompt` event), capture at end and before compaction; the user's own hooks (`hooks/<name>/HOOK.md`, events mapped by `AdapterSpec.hooks.names`, run by `friday hook run`). |
 | `src/import.ts` | `friday harness import`: copies each tool's own instructions and local memory into `memory/imports/<tool>/` (`AdapterSpec.import`). |
 | `src/job.ts` | The background job: model-free survey and plan (live projects first, busiest next, each project oldest first, batched, call caps) → headless distillation by `job.runners` in order (`AdapterSpec.headless`) → journal, `inbox/`, `friday review`.; the distill step also keeps a summary per project, learns into topics and saves preferences scoped to a repo or topic (`applyDistilled`). |
 | `src/review.ts` | `friday review`: everything that waits for the user as Yes, No or Later; typed words read once by the background harness (`understand`), kept beside the rule until one can. |
 | `src/activity.ts` | The activity log: model-free polls of the user's own tools and commands (`activity.sources`) into `activity/<day>.md`, each event once, snapshot in `.cache/activity.json`. |
-| `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule, check, reconcile, ration, digest (`inbox/digest.md`), `prepare` plans in `inbox/prep/`, and the digest lines the start hook shows. |
+| `src/programs.ts` | Programs, the agents a user asks for (`programs/*.md`, none shipped; `every: once`, no check): schedule (`every`, `at`, `after` another), check, reconcile, ration, a line after 3 failures, digest (`inbox/digest.md`), `prepare` plans in `inbox/prep/`, and the digest lines the start hook shows. |
 | `src/agent-draft.ts` | `friday agent add "<what>"`: the prompt, the checked answer, the program file. Never a command from a model. |
 | `src/gone.ts` | What an older home still has on that Friday no longer does by itself, and what to do instead. |
 | `src/tools.ts` | Saved tools (`tools/<name>/TOOL.md` + script): parse, run with the secret from `secretEnv`/`secretCommand` as `FRIDAY_SECRET`, cap output at `max`, exit 3 = expired sign-in, refuse secrets in files and background runs of writers and drafts; scaffold; the list agents see. |
@@ -107,7 +110,7 @@ copilot instruction list; copilot skill list           # npm i @github/copilot
 devin rules list; devin rules show AGENTS; devin skills list   # curl -fsSL https://cli.devin.ai/install.sh | bash
 ```
 
-`scripts/try-wording.mjs` compares a signed-in harness without and with the lines about what the AI is here for, in a folder of its own. It calls models, so it asks first. To compare another wording, change what `makeFolder` takes out for `old`, and `CASES`.
+`scripts/try-wording.mjs` compares a signed-in harness without and with the lines about what the AI is here for, in a folder of its own. It calls models, so it asks first. `--search` compares searching with one wording and with three, over the made-up notes in `test/recall/`. To compare another wording, change what `makeFolder` takes out for `old`, and `CASES`.
 
 ## Verifying transcript parsing on a real machine
 The cloud container that built `src/transcripts.ts` only had a Claude Code transcript. On a machine with real sessions, check each tool without touching your real `~/.friday`:

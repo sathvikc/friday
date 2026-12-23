@@ -199,3 +199,31 @@ For `scripts/try-wording.mjs`. Real CLIs against a fake local model server, read
 | Codex 0.180.0 | Another `CODEX_HOME`, which needs a sign-in of its own (`codex login status` exits 1 without one). | `--ignore-user-config` and `-c project_doc_max_bytes=0`: the global `AGENTS.md` is sent either way. |
 | Copilot CLI 1.0.129 | Another `COPILOT_HOME`, or `--no-custom-instructions`, which drops the project's files too. | |
 | Devin | Not run. Its docs say the settings follow XDG and the sign-in is in `XDG_DATA_HOME`, so `XDG_CONFIG_HOME` should move the one and not the other. The script asks `devin rules show AGENTS` first and stops if that isn't so. | |
+
+## Gemini CLI, Qwen Code and opencode (verified 2026-12-23)
+
+Real CLIs with a throwaway HOME against a stand-in model server, reading what each request held. No login. Each also has shipped docs that agree.
+
+| | Gemini CLI 0.74.1 | Qwen Code 0.31.0 | opencode 1.19.6 |
+|---|---|---|---|
+| Global instructions | `~/.gemini/GEMINI.md` (`GEMINI_CLI_HOME`); Google Antigravity reads the same file | `~/.qwen/QWEN.md` (`QWEN_HOME`) | `~/.config/opencode/AGENTS.md` (`XDG_CONFIG_HOME`) |
+| Skills | `~/.agents/skills` | `~/.agents/skills` | `~/.agents/skills` (`opencode debug skill` lists them) |
+| MCP | `gemini mcp add -s user`; connects in trusted folders; not offered in a run without a terminal in its default mode | `qwen mcp add -s user`; tools reach the request | `opencode mcp add` writes one and no command removes it, so Friday doesn't |
+| Hooks | `~/.gemini/settings.json`, Claude's shape with its own names: `SessionStart`, `BeforeAgent`, `BeforeTool`, `AfterTool`, `AfterAgent`, `SessionEnd`, `PreCompress`. **Timeouts are milliseconds** | `~/.qwen/settings.json`, Claude's shape and names | JavaScript plugins, so none |
+| Chats | `~/.gemini/tmp/<project>/chats/session-<time>-<first 8 of the id>.jsonl`; the project's folder is in `.project_root` beside `chats/`. Hook text is inside the user's turn, between `<hook_context>` marks | `~/.qwen/projects/<slug>/chats/<id>.jsonl`; hook text between `<qwen:user-prompt-submit-context>` marks | a SQLite file of its own, not read |
+| Without a terminal | prompt on stdin, `--approval-mode plan -e none`; it still reads `GEMINI.md` and saves the session, in a `friday-job-*` project that Friday ignores | `--bare --approval-mode plan --max-tool-calls 0 --chat-recording false` | not used; it waits for stdin to close |
+
+Not tried: a signed-in run, Windows and Mac by hand.
+
+## Harnesses from their docs only (read 2026-12-23, not run)
+
+| Harness | Global instructions | Skills in `~/.agents/skills` | Source |
+|---|---|---|---|
+| Amp | `~/.config/amp/AGENTS.md`; no Windows folder named | yes | ampcode.com/docs/customize/agents-md, /skills |
+| Cline | `~/.cline/rules/*.md` | not documented for that folder | docs.cline.bot/customization/cline-rules |
+| goose | `~/.config/goose/AGENTS.md` | yes | goose-docs.ai, context engineering |
+| Junie CLI | `~/.junie/AGENTS.md` | yes | junie.jetbrains.com/docs/guidelines-and-memory.html, /agent-skills.html |
+| Kiro | `~/.kiro/steering/*.md` | yes; Kiro CLI from 3.7.1 | kiro.dev/docs/steering, /skills |
+| Zed | `~/.config/zed/AGENTS.md`, Windows `%APPDATA%\Zed\AGENTS.md` | yes | zed.dev docs |
+
+Left out: Factory Droid (its docs don't name the file), Kilo (no global file documented), Cursor (a person's own rules are in its settings, not in a file).

@@ -1,6 +1,6 @@
 # Friday
 
-One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux.
+One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux. Gemini CLI, Qwen Code, opencode, Amp, Cline, goose, Junie CLI, Kiro and Zed work too, some with [fewer parts](docs/how-it-works.md).
 
 A harness is the app an AI works in. Each one starts every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. Teach something in one and the others know it. Everything is plain text files in `~/.friday`, on your computer. There is no new app, no API key and no dependency to review.
 
@@ -44,7 +44,7 @@ Mostly you just talk to your harnesses. They save and look up memory themselves.
 
 ```sh
 friday status                              # what's running, what waits for you, where work stands
-friday recall "flour order"                # search memory and past chats
+friday recall "flour order" "bread delivery"   # search memory and past chats; other wordings find more
 friday teach "keep answers short"          # something that should always hold
 friday remember "prices go up in March"    # a note, dated today
 friday review                              # say yes, no or later to what Friday picked up
@@ -59,7 +59,7 @@ Everything you can add takes the same words: `list`, `show`, `add`, `update` and
 
 ```sh
 friday harness add codex                   # put Friday in another harness
-friday agent add "every Friday at 4, remind me to write my report"
+friday agent add "every Friday at 4, remind me to write my report"   # needs the harness from step 5
 friday agent                               # what works in the background, and when it last ran
 friday agent update learning               # who does background work: harness, model, effort
 friday skill remove month-end              # kept aside, and `friday undo` brings it back

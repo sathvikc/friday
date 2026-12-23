@@ -236,3 +236,12 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 | 15.15 | An agent from a sentence | With a signed-in harness picked, `friday agent add "every weekday at 8, remind me to plan the day"`, then `friday agent on <name>` | It shows what it made and stays off until then; at 8 the next chat or `friday review` has the reminder | |
 | 15.16 | Older names on your computer | After the update, wait for a scheduled round, and run `friday job` | The round still runs; `friday job` answers and names `friday agent show learning` | |
 | 15.10 | One that isn't listed | `friday harness prompt "Gemini CLI"`, paste it into Gemini CLI | It follows the guide, writes the adapter and asks before installing | |
+
+## 16. Finding notes, corrections and more harnesses (0.10.0)
+
+- [ ] `node scripts/try-wording.mjs --search`: does the harness search with three wordings, and does it then find more? It asks before it spends anything.
+- [ ] In a new chat, ask about something you saved weeks ago in other words. The first message should bring the note in, or the AI should run `recall` with three wordings.
+- [ ] Correct the same thing in two chats. After the next round, `friday review` proposes it as a rule with both dates.
+- [ ] `friday agent add "every weekday at 8:30, remind me to plan my day"`, turn it on, and see it within 15 minutes of the time.
+- [ ] Codex: before you approve the hooks in `/hooks`, have two chats. `friday doctor` says the hooks haven't run. Approve them, chat once, and the line is gone.
+- [ ] Gemini CLI, Qwen Code, opencode, or one of the six from docs, if you have one: `friday harness add <id>`, then ask it "What do you know about me?"
