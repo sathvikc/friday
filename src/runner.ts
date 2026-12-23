@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 import { describeRunner } from './models.js';
 import { findCli } from './clis.js';
 import { readJson, readText, resolveCmdShim, writeText } from './fsx.js';
-import { dayKey } from './memory.js';
+import { dayKey, timeKey } from './memory.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 
@@ -167,12 +167,21 @@ export interface JobState {
   /** Model calls made today, for `callsPerDay`. */
   day?: string;
   calls?: number;
+  /** Rounds in a row in which nothing could be learned because something went wrong. */
+  fails?: number;
 }
 
 const stateFile = (ctx: Ctx) => path.join(ctx.fridayHome, '.cache', 'job.json');
 
 export function jobState(ctx: Ctx): JobState {
   return readJson<JobState>(stateFile(ctx), { distilled: 0, pending: 0 });
+}
+
+/** Remember how many rounds in a row went wrong. */
+export function saveFails(ctx: Ctx, fails: number): void {
+  const state = jobState(ctx);
+  if ((state.fails ?? 0) === fails) return;
+  writeText(ctx, stateFile(ctx), `${JSON.stringify({ ...state, fails }, null, 2)}\n`);
 }
 
 /** Count one model call against today's budget (`callsPerDay`), shared by distillation and programs. False when spent. */
@@ -212,6 +221,33 @@ export interface Asked<T> {
   /** A tool answered but not usably, or the prompt was too long for it: the prompt's problem, not the tool's. */
   unusable?: string;
   errors: string[];
+  /** Nothing but quota stood in the way: worth asking again later, and nobody's fault. */
+  resting?: boolean;
+}
+
+// ---------- out of quota ----------
+
+const QUOTA_RE = /\b(quota|rate.?limit|usage limit|too many requests|429|limit reached|hit your limit|out of credits|insufficient credits)\b/i;
+/** How long a harness that said it is out of quota is left alone, so background work doesn't knock every 15 minutes. */
+const REST_MS = 3_600_000;
+const restFile = (ctx: Ctx) => path.join(ctx.fridayHome, '.cache', 'resting.json');
+
+interface Rest {
+  until: string;
+  why: string;
+}
+
+/** Who rests, until when, and what it said. */
+function resting(ctx: Ctx): Record<string, Rest> {
+  const now = ctx.now().toISOString();
+  return Object.fromEntries(Object.entries(readJson<Record<string, Rest>>(restFile(ctx), {})).filter(([, r]) => r.until > now));
+}
+
+function rest(ctx: Ctx, r: JobRunner, until?: Rest): void {
+  const all = resting(ctx);
+  if (!until && !(runnerName(r) in all)) return;
+  delete all[runnerName(r)];
+  writeText(ctx, restFile(ctx), `${JSON.stringify({ ...all, ...(until ? { [runnerName(r)]: until } : {}) })}\n`);
 }
 
 /**
@@ -223,7 +259,15 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
   const first = cfg.job.order === 'take-turns' ? opts.turn % runners.length : 0;
   const rctx = runnerCtx(ctx, cfg);
   const res: Asked<T> = { started: false, errors: [] };
+  const rests = resting(ctx);
+  let quota = 0;
   for (const r of [...runners.slice(first), ...runners.slice(0, first)]) {
+    const now = rests[runnerName(r)];
+    if (now) {
+      quota++;
+      res.errors.push(`${now.why}. I ask it again at ${timeKey(new Date(now.until))}`);
+      continue;
+    }
     let answer: string;
     try {
       answer = (opts.run ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
@@ -232,8 +276,13 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
       res.errors.push(`${describeRunner(r, r.adapter.name)}: ${(e as Error).message}`);
       if (e instanceof PromptTooLong) res.unusable = res.errors.at(-1);
       else if (!(e instanceof ToolMissing)) res.started = true;
+      if (QUOTA_RE.test((e as Error).message)) {
+        quota++;
+        rest(ctx, r, { until: new Date(ctx.now().getTime() + REST_MS).toISOString(), why: res.errors.at(-1)!.slice(0, 300) });
+      }
       continue;
     }
+    rest(ctx, r);
     try {
       return { ...res, value: read(answer), by: runnerName(r) };
     } catch (e) {
@@ -241,6 +290,7 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
       res.errors.push(res.unusable);
     }
   }
+  if (quota === runners.length) res.resting = true;
   return res;
 }
 

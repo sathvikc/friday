@@ -14,7 +14,7 @@ import { handleMessage } from '../src/mcp.js';
 import { runHook } from '../src/hooks.js';
 import { loadConfig, saveConfig } from '../src/config.js';
 import { eventsOf, parseItems, pollActivity, type Item } from '../src/activity.js';
-import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, digestLines, loadPrograms, runCheck } from '../src/programs.js';
+import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, digestLines, loadPrograms, runCheck, schedule } from '../src/programs.js';
 import { activeTools, errorLines, getTool, loadTools, runTool, secretsIn, toolsForInstructions } from '../src/tools.js';
 import { approveTool, buildPrompt, buildQueuedTools, parseDraft, readQueue, rejectTool, wantTool } from '../src/toolqueue.js';
 import { parseFrontMatter } from '../src/frontmatter.js';
@@ -214,6 +214,93 @@ test('programs: hours slept through come back once, the same day, and a daily on
   put(path.join(home, '.friday/.cache/programs.json'), JSON.stringify({ brief: { lastRun: at(6, 7).toISOString(), items: {} } }));
   assert.deepEqual(runPrograms(ctx, loadConfig(ctx)).map((r) => [r.name, r.ran, r.late]), [['brief', true, true]]);
   assert.match(read('.friday/inbox/digest.md')!, /- \[ \] brief: .*\(late: it runs from 7:00 to 8:00\)/);
+});
+
+test('programs: a clock time runs once it has come, once a day or once at all, and not for a time before the agent was made', async () => {
+  const parse = (front: string) => ({ ...parseProgram('x', '/x.md', `---\nenabled: true\n${front}\n---\nDo it.\n`), since: new Date(2026, 11, 7, 7).getTime() });
+  const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m); // Dec 7 is a Monday
+  const due = (p: ReturnType<typeof parse>, last: Date | undefined, now: Date) => isDue(p, last?.toISOString(), now);
+  const daily = parse('at: 8:30, 17:00\ndays: mon-fri');
+  assert.equal(due(daily, undefined, at(7, 8, 15)), false);
+  assert.equal(due(daily, undefined, at(7, 8, 40)), 'now');
+  assert.equal(due(daily, at(7, 8, 40), at(7, 9)), false);
+  assert.equal(due(daily, at(7, 8, 40), at(7, 17, 5)), 'now', 'the second time of the day');
+  assert.equal(due(daily, at(7, 17, 5), at(8, 11)), 'late', 'the computer was asleep at 8:30');
+  assert.equal(due(daily, at(11, 17, 5), at(12, 9)), false, 'not on a Saturday');
+  assert.equal(due({ ...daily, since: at(7, 10).getTime() }, undefined, at(7, 11)), false, 'made after 8:30: the first run is at 17:00');
+  const once = parse('at: 2026-12-10 09:00');
+  assert.deepEqual([due(once, undefined, at(10, 8)), due(once, undefined, at(10, 9, 10)), due(once, undefined, at(14, 7)), due(once, at(10, 9, 10), at(11, 9))], [false, 'now', 'late', false]);
+  assert.deepEqual([schedule(daily), schedule(once)], ['Mon to Fri at 8:30 and 17:00', 'once, 2026-12-10 at 9:00']);
+  for (const bad of ['25:00', 'noon', '2026-13-01 9:00', '2026-02-30']) assert.throws(() => parse(`at: ${bad}`), /isn't a time/);
+});
+
+test('programs: one agent works on what another found, sees its own last answer, and a circle is reported', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = { ...loadConfig(ctx), git: false };
+  cfg.job.runners = [{ tool: 'claude' }];
+  writeExampleAgents(home);
+  const file = (name: string, front: string) => put(path.join(home, `.friday/programs/${name}.md`), `---\nenabled: true\n${front}\n---\nWrite one reply for all of them.\n`);
+  file('a-replies', 'after: late-orders\nthen: prepare');
+  finds(home, 'late-orders', [{ key: '12', title: 'Forty chairs, 4 days late' }]);
+  const prompts: string[] = [];
+  const runner = (_c: unknown, _a: unknown, prompt: string) => (prompts.push(prompt), `Reply ${prompts.length}`);
+  const go = (day: number, h: number) => runPrograms({ ...ctx, now: () => new Date(2026, 11, day, h) }, cfg, { runner }).filter((r) => r.ran || r.error).map((r) => [r.name, r.error ?? r.raised.length]);
+  assert.deepEqual(go(7, 10), [['late-orders', 1], ['a-replies', 1]], 'after the other one, in the same round');
+  assert.match(prompts[0]!, /Write one reply for all of them[\s\S]*agent "late-orders" found on 2026-12-07[\s\S]*Forty chairs, 4 days late/);
+  assert.doesNotMatch(prompts[0]!, /last time/);
+  assert.deepEqual(go(7, 15), [['late-orders', 0]], 'nothing new, so nothing to work on');
+  finds(home, 'late-orders', [{ key: '13', title: 'Two lamps, 1 day late' }]);
+  assert.deepEqual(go(8, 10), [['late-orders', 1], ['a-replies', 1]]);
+  assert.match(prompts[1]!, /Two lamps[\s\S]*wrote last time, on 2026-12-07[\s\S]*Reply 1/);
+  assert.doesNotMatch(prompts[1]!, /Forty chairs/);
+  assert.match(read('.friday/inbox/digest.md')!, /a-replies: a-replies \(plan: /);
+
+  file('b', 'after: c');
+  file('c', 'after: b');
+  file('d', 'after: nobody');
+  const stuck = Object.fromEntries(go(8, 11));
+  assert.match(String(stuck.b), /waits for c, which waits for it/);
+  assert.match(String(stuck.d), /there is no such agent/);
+});
+
+test('programs: three failures in a row are said once and taken back by a good run; out of quota it keeps its turn', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  const cfg = { ...loadConfig(ctx), git: false };
+  cfg.job.runners = [{ tool: 'claude' }];
+  writeExampleAgents(home);
+  const at = (h: number) => ({ ...ctx, now: () => new Date(2026, 11, 7, h, 5) });
+  const script = path.join(home, '.friday/tools/late-orders/late-orders.mjs');
+  const good = fs.readFileSync(script, 'utf8');
+  const prog = () => loadPrograms(ctx).find((p) => p.name === 'late-orders')!;
+  const said = () => digestLines(ctx).filter((l) => !l.done && l.key === 'failing:late-orders');
+  fs.writeFileSync(script, 'process.exit(1);\n');
+  for (const [h, n] of [[9, 0], [10, 0], [11, 1], [12, 1]] as const) {
+    runProgram(at(h), cfg, prog(), { force: true });
+    assert.equal(said().length, n);
+  }
+  assert.match(said()[0]!.text, /the agent late-orders has failed 3 times in a row/);
+  fs.writeFileSync(script, good);
+  runProgram(at(13), cfg, prog(), { force: true });
+  assert.deepEqual(said(), []);
+
+  put(path.join(home, '.friday/programs/brief.md'), '---\nenabled: true\nat: 9:00\nthen: prepare\n---\nPlan the day.\n');
+  fs.utimesSync(path.join(home, '.friday/programs/brief.md'), new Date(2026, 11, 6), new Date(2026, 11, 6));
+  let asked = 0;
+  let quota = true;
+  const runner = () => {
+    asked++;
+    if (quota) throw new Error('You have hit your limit');
+    return 'The plan';
+  };
+  const brief = (h: number) => runPrograms(at(h), cfg, { runner }).find((r) => r.name === 'brief')!;
+  assert.match(brief(9).waits!, /hit your limit/);
+  assert.match(runPrograms({ ...ctx, now: () => new Date(2026, 11, 7, 9, 30) }, cfg, { runner }).find((r) => r.name === 'brief')!.waits!, /I ask it again at 10:05/);
+  assert.equal(asked, 1, 'left alone for an hour');
+  quota = false;
+  assert.equal(brief(11).prepared, 1, 'the same day, once there is quota again');
+  assert.equal(brief(12).ran, false);
 });
 
 test('programs: what a tool finds is raised once, reminded, resolved when it is gone, and stays done when ticked', async () => {

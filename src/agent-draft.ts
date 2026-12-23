@@ -2,7 +2,8 @@ import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
 import type { Config } from './config.js';
 import { exists, readText, writeText } from './fsx.js';
-import { parseDays, parseEvery, parseProgram, type Program, programsDir } from './programs.js';
+import { parseAt, parseDays, parseEvery, parseProgram, type Program, programsDir, readPrograms } from './programs.js';
+import { dayKey, timeKey } from './memory.js';
 import { askOnBudget, jobRunners, type Runner, runnerCtx } from './runner.js';
 import { activeTools } from './tools.js';
 
@@ -25,21 +26,24 @@ export interface NeedsChat {
 
 const line = (v: unknown, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 /** The settings a sentence can change. Any other line in the file is the user's own and stays. */
-const ASKED = ['enabled', 'every', 'hours', 'days', 'check', 'tool', 'args', 'command', 'then', 'title'];
+const ASKED = ['enabled', 'every', 'at', 'after', 'hours', 'days', 'check', 'tool', 'args', 'command', 'then', 'title'];
 
 const quote = (t: string) => t.replace(/[<>]/g, '').trim();
 
 export function draftPrompt(ctx: Ctx, what: string, current?: Program): string {
   const tools = activeTools(ctx).filter((t) => !t.writes);
+  const others = readPrograms(ctx).programs.map((p) => p.name).filter((n) => n !== current?.name);
   return `A user wants ${current ? `their background agent "${current.name}" changed` : 'a background agent'}: something that runs on their computer without them, on a schedule. Write its settings.
 
 Answer with JSON only, no prose and no code fence:
-{"name": "", "every": "", "hours": "", "days": "", "look": "", "args": [], "then": "digest" | "prepare", "title": "", "steps": ""}
+{"name": "", "every": "", "at": "", "after": "", "hours": "", "days": "", "look": "", "args": [], "then": "digest" | "prepare", "title": "", "steps": ""}
 or, when it needs something that isn't listed under "look", or has to change or send something:
 {"chat": "<what is missing, in one short sentence to the user>"}
 
 - name: a few words in small letters with dashes, like review-reminder.${current ? ` Keep "${current.name}".` : ''}
-- every: how often, like 30m, 4h or 1d. "once" for a single run. A daily or weekly time is 1d or 7d with hours.
+- every: how often, like 30m, 4h or 1d. "once" for a single run as soon as possible. Empty when "at" or "after" is set.
+- at: when they name a time: like 8:30, or 8:30, 17:00, with days for some days only. One moment is like 2027-01-05 9:00 (now is ${dayKey(ctx.now())} ${timeKey(ctx.now())}). Else empty.
+- after: when it should work on what another agent found, that agent's name. One of: ${others.join(', ') || 'none yet'}. Else empty.
 - hours: the hours it may start in, like 8-10 for "in the morning", or empty for any time.
 - days: like mon-fri or fri, or empty for every day.
 - look: what it checks first. One of:${tools.map((t) => `\n  - "tool:${t.name}": ${quote(t.description)}`).join('')}
@@ -65,8 +69,12 @@ export function parseDraftAgent(ctx: Ctx, answer: string, current?: Program): Ag
   if (line(a.chat)) return { chat: line(a.chat) };
   const name = current?.name ?? line(a.name, 60).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   if (!name) throw new FridayError('The model gave the agent no name.');
+  const at = line(a.at, 60);
+  if (at) parseAt(at);
+  const after = line(a.after, 60);
+  if (after && !readPrograms(ctx).programs.some((p) => p.name === after && p.name !== name)) throw new FridayError(`The model named an agent that isn't there: ${after}`);
   const every = line(a.every, 20) || '1d';
-  parseEvery(every);
+  if (!at && !after) parseEvery(every);
   const hours = line(a.hours, 10);
   const days = line(a.days, 60);
   parseDays(days);
@@ -82,8 +90,8 @@ export function parseDraftAgent(ctx: Ctx, answer: string, current?: Program): Ag
   const text = [
     '---',
     `enabled: ${current?.enabled ?? false}`,
-    `every: ${every}`,
-    ...(hours ? [`hours: ${hours}`] : []),
+    ...(after ? [`after: ${after}`] : at ? [`at: ${at}`] : [`every: ${every}`]),
+    ...(hours && !at && !after ? [`hours: ${hours}`] : []),
     ...(days ? [`days: ${days}`] : []),
     ...(tool ? [`tool: ${tool}`, ...(args.length ? [`args: ${JSON.stringify(args)}`] : [])] : command ? [`command: ${command}`] : []),
     `then: ${prepare ? 'prepare' : 'digest'}`,
