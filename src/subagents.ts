@@ -71,7 +71,7 @@ const yamlValue = (v: string) => (/^[\w .,/@()[\]-]*$/.test(v) && !/^[\s[]/.test
 /** The file a tool reads for one subagent. */
 export function renderSubagent(a: Subagent, harness: HarnessSpec): string {
   const spec = harness.agents!;
-  const own = a.fields[harness.id] ?? {};
+  const own = { ...spec.defaults, ...a.fields[harness.id] };
   const note = `${MARK}: edit ~/.friday/agents/${a.name}.md, then run friday sync`;
   if (spec.format === 'toml') {
     const lines = [`# ${note}`, `name = ${JSON.stringify(a.installed)}`, `description = ${JSON.stringify(a.description)}`];

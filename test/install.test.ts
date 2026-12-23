@@ -709,6 +709,36 @@ test('Antigravity: its own hooks file, and one part for it and Gemini CLI in the
   assert.match(found, /sessions\/antigravity\/.*-shop-c-1\.md/);
   assert.doesNotMatch(found, /kiln\.txt|USER_/);
 
+  // Long messages are cut in that file and whole in the one beside it. A subagent's chat is not the user's, and one
+  // whose hook never ran is filed under the folder of the first command it ran.
+  const chats = path.join(home, '.gemini/antigravity/brain');
+  const said = `Glaze list: ${'cobalt, '.repeat(900)}and tenmoku.`;
+  const start = { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE' };
+  const ran = (Cwd: string) => ({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls', Cwd } }] });
+  const wrap = (text: string) => `<USER_REQUEST>\n${text}\n</USER_REQUEST>`;
+  put(path.join(chats, 'c-2/.system_generated/logs/transcript.jsonl'), line({ ...start, content: wrap('Glaze list: cobalt'), truncated_fields: ['content'] }) + line(ran('"/w/pottery"')));
+  put(path.join(chats, 'c-2/.system_generated/logs/transcript_full.jsonl'), line({ ...start, content: wrap(said) }) + line(ran('/w/pottery')));
+  put(path.join(chats, 'c-3/.system_generated/logs/transcript.jsonl'), line({ ...start, content: wrap('Is the wheel oiled?') }) + line(ran('"/w/workshop"')));
+  const sent = 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-07T09:00:00Z sender=c-2 priority=MESSAGE_PRIORITY_HIGH content=check the glaze shelf';
+  put(path.join(chats, 'c-4/.system_generated/logs/transcript.jsonl'), line({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: sent }) + line({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'The tenmoku is on the shelf.' }));
+  const glaze = (await runOut(ctx, 'recall', 'tenmoku')).join('\n');
+  assert.match(glaze, /sessions\/antigravity\/.*-pottery-c-2\.md/);
+  assert.doesNotMatch(glaze, /c-4|on the shelf/);
+  assert.match((await runOut(ctx, 'recall', 'wheel oiled')).join('\n'), /-workshop-c-3\.md/);
+
+  // A command it runs carries the chat's id, which is how a chat is saved by name.
+  ctx.env.ANTIGRAVITY_CONVERSATION_ID = 'c-2';
+  const saved = (await runOut(ctx, 'save-conversation', '--session', '--title', 'glazes')).join('\n');
+  delete ctx.env.ANTIGRAVITY_CONVERSATION_ID;
+  assert.match(saved, /glazes/);
+
+  // Its subagents need to be told what they may use; the user's own word wins.
+  put(path.join(home, '.friday/agents/reader.md'), '---\ndescription: Reads the notes\nantigravity.tools: [read_file]\n---\nRead.\n');
+  put(path.join(home, '.friday/agents/fixer.md'), '---\ndescription: Fixes the notes\n---\nFix.\n');
+  await cli(ctx, 'sync');
+  assert.match(read('.gemini/config/agents/friday-fixer.md')!, /^---\nname: friday-fixer\ndescription: Fixes the notes\nsubagent: true\nmainAgent: false\ntools: \[read_file, edit_file, write_file, run_command, manage_task, search_web\]\n---\n/);
+  assert.match(read('.gemini/config/agents/friday-reader.md')!, /\ntools: \[read_file\]\n---/);
+
   await cli(ctx, 'uninstall', 'gemini');
   assert.match(read('.gemini/GEMINI.md')!, /Antigravity is one of them/);
   assert.doesNotMatch((await runOut(ctx, 'sync')).join('\n'), /You wrote/);

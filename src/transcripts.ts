@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
 import { chatsSince } from './config.js';
-import { cacheFile, listDir, readJson, readText, writeText } from './fsx.js';
+import { cacheFile, exists, listDir, readJson, readText, writeText } from './fsx.js';
 import { loadHarnesses } from './harnesses/registry.js';
 import { scriptChats, scriptMessages } from './harnesses/script.js';
 import type { HarnessSpec } from './harnesses/types.js';
@@ -419,7 +419,9 @@ export function isSubagentThread(file: string): boolean {
   const nl = head.indexOf('\n');
   const first = nl >= 0 ? head.slice(0, nl) : head;
   try {
-    const o = JSON.parse(first) as { payload?: { source?: unknown } };
+    const o = JSON.parse(first) as { type?: string; content?: unknown; payload?: { source?: unknown } };
+    // Antigravity's starts with what another chat sent it, with that chat's id. A hook's text there has no sender.
+    if (o.type === 'SYSTEM_MESSAGE' && typeof o.content === 'string' && /\[Message\] timestamp=\S+ sender=(?!system\b)\S+/.test(o.content)) return true;
     const source = o.payload?.source;
     return !!source && typeof source === 'object' && 'subagent' in source;
   } catch {
@@ -455,8 +457,15 @@ export function transcriptCwd(file: string): string | undefined {
     } finally {
       fs.closeSync(fd);
     }
-    const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
+    const text = buf.toString('utf8', 0, n);
+    const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(text);
     if (m) return JSON.parse(`"${m[1]}"`) as string;
+    // Antigravity has it only on the commands it ran, and in its shorter file as JSON inside the JSON.
+    const ran = /"Cwd"\s*:\s*("(?:[^"\\]|\\.)+")/.exec(text);
+    if (ran) {
+      const dir = JSON.parse(ran[1]!) as string;
+      return dir.startsWith('"') ? (JSON.parse(dir) as string) : dir;
+    }
     // Gemini CLI keeps it once per project, beside the folder of its chats.
     const root = readText(path.join(path.dirname(path.dirname(file)), '.project_root'));
     if (root?.trim()) return root.trim();
@@ -525,7 +534,8 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
       const digest = createHash('sha256').update(`${input.keyNamespace}\0${relative}`).digest('hex').slice(0, 8);
       return `${digest}:${input.keyNamespace}:${key}`;
     };
-    const files = walkFiles(root, new RegExp(input.match)).filter((f) => include?.test(f) !== false && !exclude?.test(f));
+    const whole = (f: string) => (input.uncut && exists(path.join(path.dirname(f), input.uncut)) ? path.join(path.dirname(f), input.uncut) : f);
+    const files = walkFiles(root, new RegExp(input.match)).filter((f) => include?.test(f) !== false && !exclude?.test(f)).map(whole);
     if (input.format === 'devin-sqlite') {
       out.push(...files.flatMap((db) =>
         devinSessions(db).map((s) => ({
@@ -552,7 +562,7 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
           mtime: st.mtime,
           bytes: st.size,
           started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
-          cwd: () => (t.folder === 'hook' ? readJson<Record<string, string>>(foldersFile(ctx), {})[`${a.id}:${idOf(file)}`] : transcriptCwd(file)),
+          cwd: () => (t.folder === 'hook' ? readJson<Record<string, string>>(foldersFile(ctx), {})[`${a.id}:${idOf(file)}`] : undefined) ?? transcriptCwd(file),
           turns: (o: { dedupe?: boolean } = {}) => input.format === 'vscode-chat' ? readVscodeTurns(file, o) : readTurns(file, o),
         });
       } catch {

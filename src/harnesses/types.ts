@@ -45,6 +45,8 @@ export interface TranscriptInput {
   key?: string;
   /** Namespaces file identities when session IDs can overlap across distinct local transcript sources. */
   keyNamespace?: string;
+  /** A file beside each one with the same chat in full, for a harness that cuts long messages in the first. Read instead where it is there. */
+  uncut?: string;
   /** `hook`: its chats don't say which folder they were in, so Friday keeps it when a hook does. */
   folder?: 'hook';
   format?: 'jsonl' | 'devin-sqlite' | 'vscode-chat' | 'script';
@@ -157,8 +159,9 @@ export interface HarnessSpec {
    * Where the tool reads the user's own subagents (custom agents), so `~/.friday/agents/<name>.md` reaches
    * every harness. `markdown`: front matter (`name` too when `nameField`) and the instructions as the body.
    * `toml`: `name`, `description` and `developer_instructions` (Codex). `ext` is the file name's ending.
+   * `defaults`: front matter this harness needs, unless the subagent's file says otherwise (`<harness>.<field>`).
    */
-  agents?: { dir: PathSpec; format: 'markdown' | 'toml'; ext: string; nameField?: boolean };
+  agents?: { dir: PathSpec; format: 'markdown' | 'toml'; ext: string; nameField?: boolean; defaults?: Record<string, string> };
   capabilities: Capabilities;
   /**
    * What `friday harness import` copies from this harness: the user's own global instructions and the tool's

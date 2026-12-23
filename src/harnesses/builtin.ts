@@ -466,28 +466,29 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     ],
   },
   {
-    // The app, the editor and the command `agy` share everything here but their chats. From Google's docs, read
-    // 2026-12-23, and not run: `agy` comes only with Google's own installer.
+    // The app, the editor and the command `agy` share everything here but their chats. From Google's docs and a run of
+    // their engine on its own; docs/harnesses.md says which part is from where.
     id: 'antigravity',
     name: 'Antigravity',
     priority: 49,
     onlyIfHere: true,
-    detect: { paths: ['~/.gemini/antigravity-cli', '~/.gemini/antigravity', '~/.gemini/antigravity-ide'], bins: ['agy'] },
+    detect: { paths: ['~/.gemini/antigravity-cli', '~/.gemini/antigravity', '~/.gemini/antigravity-ide'], bins: ['agy'], env: 'ANTIGRAVITY_AGENT' },
     // The file Gemini CLI reads too. Each file is cut at 24,000 bytes.
     instructions: { mode: 'block', path: '~/.gemini/GEMINI.md', maxBytes: 24_000 },
     skills: { dir: '~/.agents/skills' },
     mcp: { add: ['agy', 'mcp', 'add', '{name}', '--', '{command}'], remove: ['agy', 'mcp', 'remove', '{name}'], config: '~/.gemini/config/mcp_config.json' },
-    // The folder is in Google's docs; what a line holds is from two projects that read it, and it names no folder.
+    // A line names no folder except on a command it ran. transcript.jsonl cuts long messages; the one beside it doesn't.
     transcripts: {
       dir: '~/.gemini/antigravity-cli/brain',
       match: '^transcript\\.jsonl$',
+      uncut: 'transcript_full.jsonl',
       key: '[\\\\/]brain[\\\\/]([^\\\\/]+)[\\\\/]',
       folder: 'hook',
-      session: { match: '[\\\\/]brain[\\\\/]{id}[\\\\/]' },
+      session: { env: 'ANTIGRAVITY_CONVERSATION_ID', match: '[\\\\/]brain[\\\\/]{id}[\\\\/]' },
       sources: [
-        { dir: '~/.gemini/antigravity/brain', match: '^transcript\\.jsonl$', key: '[\\\\/]brain[\\\\/]([^\\\\/]+)[\\\\/]' },
+        { dir: '~/.gemini/antigravity/brain', match: '^transcript\\.jsonl$', uncut: 'transcript_full.jsonl', key: '[\\\\/]brain[\\\\/]([^\\\\/]+)[\\\\/]' },
         // An upgraded editor can keep copies of the app's chats, so these never join one of those.
-        { dir: '~/.gemini/antigravity-ide/brain', match: '^transcript\\.jsonl$', key: '[\\\\/]brain[\\\\/]([^\\\\/]+)[\\\\/]', keyNamespace: 'editor' },
+        { dir: '~/.gemini/antigravity-ide/brain', match: '^transcript\\.jsonl$', uncut: 'transcript_full.jsonl', key: '[\\\\/]brain[\\\\/]([^\\\\/]+)[\\\\/]', keyNamespace: 'editor' },
       ],
     },
     // No event says that a chat is over; Friday reads its chats before each search and in its background rounds.
@@ -498,12 +499,19 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
       timeouts: { start: 10, prompt: 5 },
       names: { start: 'SessionStart', 'pre-tool': 'PreToolUse', 'post-tool': 'PostToolUse', stop: 'Stop' },
     },
-    agents: { dir: '~/.gemini/config/agents', format: 'markdown', ext: '.md', nameField: true },
+    // Without `tools` a subagent can only read. Google's own guide for bringing one over from Claude Code gives it these.
+    agents: {
+      dir: '~/.gemini/config/agents',
+      format: 'markdown',
+      ext: '.md',
+      nameField: true,
+      defaults: { subagent: 'true', mainAgent: 'false', tools: '[read_file, edit_file, write_file, run_command, manage_task, search_web]' },
+    },
     import: { files: ['~/.gemini/GEMINI.md', '~/.gemini/AGENTS.md', '~/.gemini/config/AGENTS.md', '~/.gemini/config/GEMINI.md', '~/.gemini/config/rules/*.md'] },
     // Its chats don't tell Friday's own background runs from the user's, so it does none.
     capabilities: { mcp: true, hooks: true, skills: true, headless: false, transcripts: true },
-    sources: ['https://antigravity.google/docs/customization-discovery/', 'https://antigravity.google/docs/rules', 'https://antigravity.google/docs/hooks', 'https://antigravity.google/docs/mcp', 'https://antigravity.google/docs/subagents', 'chat lines: https://github.com/thedotmack/claude-mem/pull/4058, https://jazzyalex.github.io/agent-sessions/guides/antigravity-cli-local-history.html'],
-    notes: ['Read from docs, not run.', "Shares its instruction file with Gemini CLI: Friday keeps one part in it for both."],
+    sources: ['https://antigravity.google/docs/customization-discovery/', 'https://antigravity.google/docs/rules', 'https://antigravity.google/docs/hooks', 'https://antigravity.google/docs/mcp', 'https://antigravity.google/docs/subagents', 'its engine run against a stand-in model, from google-antigravity 0.1.24 on PyPI: instructions, skills, MCP, chats, subagent chats and what a command sees'],
+    notes: ['Its engine has been run; the command agy, the app and the editor have not. Hooks are from its docs.', "Shares its instruction file with Gemini CLI: Friday keeps one part in it for both."],
   },
   {
     id: 'opencode',
