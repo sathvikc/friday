@@ -1,4 +1,4 @@
-import type { ModelInfo } from './adapters/types.js';
+import type { ModelInfo } from './harnesses/types.js';
 import path from 'node:path';
 import { type Ctx, FridayError, pretty } from './context.js';
 import { cacheFile, readText, writeText } from './fsx.js';
@@ -20,7 +20,7 @@ export interface ActivitySource {
 export interface Config {
   /** 2: background work runs only on tools the user picked (`upgradeConfig`). */
   version: 1 | 2;
-  /** Adapters Friday is installed into, in priority order. */
+  /** Harnesses Friday is installed into, in priority order. */
   harnesses: string[];
   /** Command agents run to reach Friday. Auto-detected when unset. */
   command?: string;

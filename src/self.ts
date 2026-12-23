@@ -151,7 +151,7 @@ function isFriday(file: string): boolean {
   if (text.includes(LAUNCHER_MARK) || /dist[\\/]src[\\/]cli\.js/.test(text)) return true;
   try {
     const real = fs.realpathSync(file);
-    return path.basename(real) === 'cli.js' && fs.existsSync(path.join(path.dirname(real), 'adapters', 'builtin.js'));
+    return path.basename(real) === 'cli.js' && ['harnesses', 'adapters'].some((d) => fs.existsSync(path.join(path.dirname(real), d, 'builtin.js')));
   } catch {
     return false;
   }

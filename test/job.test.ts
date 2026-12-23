@@ -14,7 +14,7 @@ import { headlessEnv, jobRunners } from '../src/runner.js';
 import { parseCatalog } from '../src/models.js';
 import { isLean, renderInstructions } from '../src/instructions.js';
 import { learnFacts } from '../src/facts.js';
-import { BUILTIN_ADAPTERS as builtinAdapters } from '../src/adapters/builtin.js';
+import { BUILTIN_HARNESSES as builtinHarnesses } from '../src/harnesses/builtin.js';
 import { setSummary } from '../src/scopes.js';
 import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, learnWith, runOut } from './helpers.js';
 
@@ -391,16 +391,16 @@ test('job on Windows: an npm .cmd shim runs without a shell, so prompt text is p
   const { resolveCmdShim } = await import('../src/fsx.js');
   assert.deepEqual(resolveCmdShim(path.join(bin, 'copilot.cmd')), { command: process.execPath, prefix: [path.join(bin, 'node_modules', '@github', 'copilot', 'npm-loader.js')] });
   const prompt = 'Distill this.\nUser: run "make test" & echo PWNED | more\n\nAssistant: done %PATH% ^ <x>';
-  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const copilot = builtinHarnesses.find((a) => a.id === 'copilot')!;
   const c = JSON.parse(runHeadless(win, copilot, prompt));
   assert.equal(c.argv[c.argv.indexOf('-p') + 1], prompt, 'the prompt arrives whole, newlines and & included');
-  const claude = builtinAdapters.find((a) => a.id === 'claude')!;
+  const claude = builtinHarnesses.find((a) => a.id === 'claude')!;
   const k = JSON.parse(runHeadless(win, claude, prompt));
   assert.equal(k.argv[k.argv.indexOf('--tools') + 1], '', "Claude's empty --tools argument survives");
   assert.equal(k.input, prompt, 'prompt on stdin');
   // A shim of another shape is refused rather than run through cmd.exe.
   put(path.join(bin, 'codex.cmd'), '@echo off\r\ncall somewhere-else %*\r\n');
-  assert.throws(() => runHeadless(win, builtinAdapters.find((a) => a.id === 'codex')!, prompt), /only runs through a shell/);
+  assert.throws(() => runHeadless(win, builtinHarnesses.find((a) => a.id === 'codex')!, prompt), /only runs through a shell/);
 });
 
 test('job on Windows: batches for Copilot are cut to fit its prompt argument, so big sessions never stop the job', async () => {
@@ -426,7 +426,7 @@ test('job on Windows: batches for Copilot are cut to fit its prompt argument, so
   cfg.harnesses = ['copilot', 'claude'];
   const sizes: number[] = [];
   const { promptLimit } = await import('../src/runner.js');
-  const copilot = builtinAdapters.find((a) => a.id === 'copilot')!;
+  const copilot = builtinHarnesses.find((a) => a.id === 'copilot')!;
   const runner = (c: Ctx, a: typeof copilot, prompt: string) => {
     sizes.push(prompt.length);
     if (prompt.length > promptLimit(c, a)!) throw new Error('too long');
@@ -639,7 +639,7 @@ test('job: a chat starts a round when the last one is old, and only when backgro
 
 test('snapshot: rendered instructions per tool, with and without MCP', async () => {
   const { ctx } = await snapshotHome();
-  for (const a of builtinAdapters.filter((x) => !x.onlyIfHere)) {
+  for (const a of builtinHarnesses.filter((x) => !x.onlyIfHere)) {
     const cfg = loadConfig(ctx);
     matchSnapshot(a.id, renderInstructions(ctx, { ...cfg, mcp: {} }, a));
     matchSnapshot(`${a.id}-mcp`, renderInstructions(ctx, { ...cfg, mcp: { [a.id]: ['friday', 'mcp'] } }, a));
@@ -649,7 +649,7 @@ test('snapshot: rendered instructions per tool, with and without MCP', async () 
 test('token budget: a fresh home renders small for every tool', async () => {
   const { ctx } = await snapshotHome();
   const cfg = loadConfig(ctx);
-  for (const a of builtinAdapters) {
+  for (const a of builtinHarnesses) {
     const text = renderInstructions(ctx, cfg, a);
     // ~4 characters a token. Always-loaded text costs every turn of every session.
     assert.ok(text.length < 9000, `${a.id} renders ${text.length} characters`);
@@ -794,13 +794,13 @@ test('lean harnesses: Claude Code and Codex get the core; Devin and Copilot the 
   const claudeFile = read('.claude/rules/friday.md')!;
   assert.ok(claudeFile.includes('## Using memory') && claudeFile.includes('Where each kind of thing goes') && !claudeFile.includes('## More on memory'), 'Claude: the core, routing list included');
   assert.ok(!read('.codex/AGENTS.md')!.includes('## More on memory'), 'Codex: the core only');
-  for (const a of builtinAdapters) assert.equal(renderInstructions(ctx, cfg, a).includes('## More on memory'), !isLean(cfg, a), a.id);
+  for (const a of builtinHarnesses) assert.equal(renderInstructions(ctx, cfg, a).includes('## More on memory'), !isLean(cfg, a), a.id);
   assert.equal(runHook(ctx, cfg, 'start', 'claude', { session_id: 'l1', cwd: home, model: 'claude-sonnet-4-6' }), '', 'nothing moves to session start');
 
   // The user decides which tools are lean.
   put(path.join(home, '.friday/friday.json'), JSON.stringify({ ...JSON.parse(read('.friday/friday.json')!), lean: { harnesses: ['copilot'] } }));
   const mine = loadConfig(ctx);
-  const byId = (id: string) => builtinAdapters.find((a) => a.id === id)!;
+  const byId = (id: string) => builtinHarnesses.find((a) => a.id === id)!;
   assert.ok(renderInstructions(ctx, mine, byId('claude')).includes('## More on memory'));
   assert.ok(!renderInstructions(ctx, mine, byId('copilot')).includes('## More on memory'));
 });

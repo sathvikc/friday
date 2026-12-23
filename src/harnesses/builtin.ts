@@ -1,8 +1,8 @@
 import type { PathSpec } from '../context.js';
-import type { AdapterSpec, TranscriptInput } from './types.js';
+import type { HarnessSpec, TranscriptInput } from './types.js';
 
 /**
- * Built-in adapters, in priority order: Devin, Copilot, Codex, Claude Code, then the ones shown only where they are used.
+ * Built-in harnesses, in priority order: Devin, Copilot, Codex, Claude Code, then the ones shown only where they are used.
  * Every path was checked against official docs and the shipped CLIs (see docs/harnesses.md);
  * the per-tool overlays follow docs/prompting.md.
  *
@@ -60,7 +60,7 @@ function vscodeLegacyChatSources(app: string): TranscriptInput[] {
   ];
 }
 
-export const BUILTIN_ADAPTERS: AdapterSpec[] = [
+export const BUILTIN_HARNESSES: HarnessSpec[] = [
   {
     id: 'devin',
     name: 'Devin',
@@ -137,7 +137,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     ],
     notes: [
       'Same config for Devin CLI and Devin Local (desktop).',
-      'Devin also reads ~/.claude/CLAUDE.md, but not ~/.claude/rules, so the Claude Code adapter never loads twice here.',
+      'Devin also reads ~/.claude/CLAUDE.md, but not ~/.claude/rules, so it never gets the rules for Claude Code as well.',
       "Devin's session history lives in its cloud, not in local files Friday can search. To keep a session, ask Devin to run /friday-save-conversation.",
     ],
   },
@@ -244,7 +244,7 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
       'https://docs.github.com/en/copilot/concepts/copilot-surfaces/github-copilot-app',
     ],
     notes: [
-      'One adapter covers VS Code agent mode, Copilot CLI and the GitHub Copilot app: they share the Copilot runtime and ~/.copilot.',
+      'This one covers VS Code agent mode, Copilot CLI and the GitHub Copilot app: they share the Copilot runtime and ~/.copilot.',
       'The Copilot app also has its own "App instructions" field in its settings. Leave it empty or keep it short so it does not repeat Friday.',
       'Friday never writes .github/copilot-instructions.md: that file lives in the repo and would be committed.',
     ],

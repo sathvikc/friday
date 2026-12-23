@@ -1,5 +1,5 @@
 /**
- * Onboarding a harness Friday doesn't ship: `friday harness new` writes a JSON adapter to start from,
+ * Onboarding a harness Friday doesn't ship: `friday harness new` writes a JSON file to start from,
  * `friday harness check` says what each part of it would do on this machine, before `install` writes
  * anything. The `friday-add-harness` skill walks an agent through filling it in from the harness's docs.
  */
@@ -10,15 +10,15 @@ import { exists, findBin, readText, writeText } from '../fsx.js';
 import { renderInstructions, renderSkill } from '../instructions.js';
 import { isOurLauncher, launcherPath, otherFriday, ownCommand } from '../self.js';
 import { SKILLS } from '../templates.js';
-import { adapterSources } from '../transcripts.js';
-import { BUILTIN_ADAPTERS } from './builtin.js';
-import { customAdapterDir, loadAdapters, validateAdapter } from './registry.js';
-import type { AdapterSpec } from './types.js';
+import { harnessSources } from '../transcripts.js';
+import { BUILTIN_HARNESSES } from './builtin.js';
+import { harnessesDir, harnessFile, harnessProblems, loadHarnesses } from './registry.js';
+import type { HarnessSpec } from './types.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 /** The starting point for a new tool: every part Friday can use, pointing under `~/.<id>`, all off. */
-function skeleton(id: string, name: string): AdapterSpec & { _todo: string[] } {
+function skeleton(id: string, name: string): HarnessSpec & { _todo: string[] } {
   const home = `~/.${id}`;
   return {
     id,
@@ -39,7 +39,7 @@ function skeleton(id: string, name: string): AdapterSpec & { _todo: string[] } {
 }
 
 /** A built-in's spec as a starting point: its shape, with every path moved under `~/.<id>` so nothing points at the other tool. */
-function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec & { _todo: string[] } {
+function likeBuiltin(id: string, name: string, like: HarnessSpec): HarnessSpec & { _todo: string[] } {
   // A path is moved from the segment that names the other tool (`.codex`, `devin`, `.claude.json`) on.
   const names = new Set([like.id, ...(like.detect.bins ?? [])]);
   const one = (raw: string) => {
@@ -52,7 +52,7 @@ function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec &
   const move = (p: PathSpec): PathSpec => one(typeof p === 'string' ? p : p.default);
   const bin = like.detect.bins?.[0];
   const argv = (a: string[]) => a.map((x, i) => (i === 0 && x === bin ? id : x));
-  const spec: AdapterSpec = {
+  const spec: HarnessSpec = {
     id,
     name,
     detect: { paths: [`~/.${id}`], bins: [id] },
@@ -70,16 +70,16 @@ function likeBuiltin(id: string, name: string, like: AdapterSpec): AdapterSpec &
   return JSON.parse(JSON.stringify({ ...spec, _todo: [`Copied from ${like.id}: check each path, event name, flag and format against ${name}'s own docs or CLI help, and delete what it doesn't have.`, ...skeleton(id, name)._todo.slice(1)] }));
 }
 
-export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: string } = {}): string {
+export function newHarness(ctx: Ctx, id: string, opts: { name?: string; like?: string } = {}): string {
   if (!ID_RE.test(id)) throw new FridayError('The id is lowercase letters, digits and dashes, like "acme-agent".');
-  const file = path.join(customAdapterDir(ctx), `${id}.json`);
+  const file = harnessFile(ctx, id) ?? path.join(harnessesDir(ctx), `${id}.json`);
   if (exists(file)) throw new FridayError(`${pretty(file, ctx)} already exists. Edit it, then \`friday harness check ${id}\`.`);
   const name = opts.name ?? id.replace(/(^|-)(\w)/g, (_m, s: string, c: string) => `${s ? ' ' : ''}${c.toUpperCase()}`);
   let spec: object;
   if (opts.like) {
-    const like = BUILTIN_ADAPTERS.find((a) => a.id === opts.like);
-    if (!like) throw new FridayError(`--like takes a built-in harness: ${BUILTIN_ADAPTERS.map((a) => a.id).join(', ')}`);
-    if (like.id === id) throw new FridayError(`To change ${like.name}'s own adapter, copy it: friday harness --json`);
+    const like = BUILTIN_HARNESSES.find((a) => a.id === opts.like);
+    if (!like) throw new FridayError(`--like takes a built-in harness: ${BUILTIN_HARNESSES.map((a) => a.id).join(', ')}`);
+    if (like.id === id) throw new FridayError(`To change ${like.name} itself, copy its entry from \`friday harness --json\``);
     spec = likeBuiltin(id, name, like);
   } else spec = skeleton(id, name);
   writeText(ctx, file, JSON.stringify(spec, null, 2) + '\n');
@@ -98,15 +98,15 @@ export function harnessGuide(ctx: Ctx, cfg: Config): string {
   return renderSkill(ctx, cfg, own ?? SKILLS['friday-add-harness']!).replace(/^---\n[\s\S]*?\n---\n/, '').trim();
 }
 
-export interface AdapterCheck {
+export interface HarnessCheck {
   id?: string;
   lines: string[];
   problems: number;
   warnings: number;
 }
 
-/** What each part of an adapter would do here: paths, programs, collisions with other harnesses, the rendered size. */
-export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCheck {
+/** What each part of a harness would do here: paths, programs, collisions with other harnesses, the rendered size. */
+export function checkHarness(ctx: Ctx, cfg: Config, idOrFile: string): HarnessCheck {
   const lines: string[] = [];
   let problems = 0;
   let warnings = 0;
@@ -114,8 +114,8 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   const warn = (s: string) => (warnings++, lines.push(`  ! ${s}`));
   const ok = (s: string) => lines.push(`  ✓ ${s}`);
 
-  const asFile = idOrFile.endsWith('.json') ? path.resolve(ctx.cwd, idOrFile) : path.join(customAdapterDir(ctx), `${idOrFile}.json`);
-  let spec: AdapterSpec & { _todo?: unknown };
+  const asFile = idOrFile.endsWith('.json') ? path.resolve(ctx.cwd, idOrFile) : (harnessFile(ctx, idOrFile) ?? path.join(harnessesDir(ctx), `${idOrFile}.json`));
+  let spec: HarnessSpec & { _todo?: unknown };
   let source: string;
   const text = readText(asFile);
   if (text !== null) {
@@ -125,15 +125,11 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
     } catch (e) {
       return { lines: [`${source}`, `  ✗ not valid JSON: ${(e as Error).message}`], problems: 1, warnings: 0 };
     }
-    try {
-      validateAdapter(spec, source);
-    } catch (e) {
-      for (const p of (e as Error).message.replace(/^Invalid adapter [^:]+: /, '').split('; ')) problem(p);
-      return { lines: [source, ...lines], problems, warnings };
-    }
-    spec = { ...spec, detect: spec.detect ?? {} };
+    for (const p of harnessProblems(spec)) problem(p);
+    if (problems) return { lines: [source, ...lines], problems, warnings };
+    spec = { ...spec, detect: spec.detect ?? {}, file: asFile };
   } else {
-    const builtin = BUILTIN_ADAPTERS.find((a) => a.id === idOrFile);
+    const builtin = BUILTIN_HARNESSES.find((a) => a.id === idOrFile);
     if (!builtin) throw new FridayError(`There's no harness "${idOrFile}": start one with \`friday harness new ${idOrFile}\`.`);
     spec = builtin;
     source = 'built-in';
@@ -144,8 +140,8 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   if (spec._todo) warn('_todo is still in the file: finish those steps, then delete it');
 
   // Paths another harness already uses: installing would write into that harness's files.
-  const others = loadAdapters(ctx).filter((a) => a.id !== spec.id);
-  const owner = (p: string, pick: (a: AdapterSpec) => PathSpec | undefined) => others.find((a) => {
+  const others = loadHarnesses(ctx).filter((a) => a.id !== spec.id);
+  const owner = (p: string, pick: (a: HarnessSpec) => PathSpec | undefined) => others.find((a) => {
     const q = pick(a);
     return q && where(q) === p;
   });
@@ -205,7 +201,7 @@ export function checkAdapter(ctx: Ctx, cfg: Config, idOrFile: string): AdapterCh
   if (spec.transcripts) {
     const dirs = [spec.transcripts, ...(spec.transcripts.sources ?? [])].map((t) => where(t.dir));
     const present = dirs.filter(exists);
-    const n = adapterSources(ctx, spec).length;
+    const n = harnessSources(ctx, spec).length;
     if (!present.length) warn(`transcripts   no source folders exist here (${dirs.map(shown).join(', ')})`);
     else {
       const location = present.length === 1 ? `in ${shown(present[0]!)}` : `across ${present.map(shown).join(', ')}`;

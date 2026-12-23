@@ -3,7 +3,7 @@ import path from 'node:path';
 import { type Ctx, FridayError, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { ensureDir, exists, listDir, readText, removePath } from './fsx.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { skillsSourceDir } from './memory.js';
 
 /**
@@ -40,14 +40,14 @@ export function backupsDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'backups');
 }
 
-/** Every path an adapter's install, sync or uninstall can write. */
-export function adapterPaths(ctx: Ctx, adapter: AdapterSpec): string[] {
-  const paths = [resolvePath(adapter.instructions.path, ctx), ...(adapter.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
-  if (adapter.sandbox) paths.push(resolvePath(adapter.sandbox.config, ctx));
-  if (adapter.hooks) paths.push(resolvePath(adapter.hooks.file, ctx));
-  if (adapter.mcp && adapter.mcp.backup !== false) paths.push(resolvePath(adapter.mcp.config, ctx));
-  if (adapter.skills) {
-    const dir = resolvePath(adapter.skills.dir, ctx);
+/** Every path a harness's install, sync or uninstall can write. */
+export function harnessPaths(ctx: Ctx, harness: HarnessSpec): string[] {
+  const paths = [resolvePath(harness.instructions.path, ctx), ...(harness.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
+  if (harness.sandbox) paths.push(resolvePath(harness.sandbox.config, ctx));
+  if (harness.hooks) paths.push(resolvePath(harness.hooks.file, ctx));
+  if (harness.mcp && harness.mcp.backup !== false) paths.push(resolvePath(harness.mcp.config, ctx));
+  if (harness.skills) {
+    const dir = resolvePath(harness.skills.dir, ctx);
     const names = new Set(listDir(skillsSourceDir(ctx)));
     for (const name of listDir(dir)) if (exists(path.join(dir, name, '.friday-managed'))) names.add(name);
     for (const name of names) paths.push(path.join(dir, name));
@@ -116,11 +116,11 @@ function prune(ctx: Ctx, keep: number): void {
 }
 
 /**
- * Snapshot what `adapters` may touch, run `op`, keep the set only if something changed.
+ * Snapshot what `harnesses` may touch, run `op`, keep the set only if something changed.
  * Returns the op's result and the kept set's id.
  */
-export function withBackup<T>(ctx: Ctx, cfg: Config, reason: string, adapters: AdapterSpec[], op: () => T, opts: { always?: boolean } = {}): { result: T; backup?: string } {
-  if (ctx.dryRun || !adapters.length) return { result: op() };
+export function withBackup<T>(ctx: Ctx, cfg: Config, reason: string, harnesses: HarnessSpec[], op: () => T, opts: { always?: boolean } = {}): { result: T; backup?: string } {
+  if (ctx.dryRun || !harnesses.length) return { result: op() };
   // <time>-<seq>-<reason>: sorts chronologically even when several land in the same second.
   const t = stamp(ctx.now());
   const seq = Math.max(0, ...listDir(backupsDir(ctx)).filter((n) => n.startsWith(`${t}-`)).map((n) => Number(n.slice(t.length + 1, t.length + 3)) || 0)) + 1;
@@ -131,10 +131,10 @@ export function withBackup<T>(ctx: Ctx, cfg: Config, reason: string, adapters: A
     id,
     created: ctx.now().toISOString(),
     reason,
-    tools: adapters.map((a) => a.id),
+    tools: harnesses.map((a) => a.id),
     harnesses: [...cfg.harnesses],
     mcp: { ...(cfg.mcp ?? {}) },
-    entries: adapters.flatMap((a) => adapterPaths(ctx, a)).map((p) => ({ path: p, existed: false, kind: 'file' as const })),
+    entries: harnesses.flatMap((a) => harnessPaths(ctx, a)).map((p) => ({ path: p, existed: false, kind: 'file' as const })),
   };
   snapshot(set, dir);
   let result: T;

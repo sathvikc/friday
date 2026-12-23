@@ -8,8 +8,8 @@ import { describeRunner } from './models.js';
 import { findCli } from './clis.js';
 import { readJson, readText, resolveCmdShim, writeText } from './fsx.js';
 import { dayKey, timeKey } from './memory.js';
-import { loadAdapters } from './adapters/registry.js';
-import type { AdapterSpec } from './adapters/types.js';
+import { loadHarnesses } from './harnesses/registry.js';
+import type { HarnessSpec } from './harnesses/types.js';
 
 /**
  * Asking a model in the background: which of the user's tools does it (`job.runners`), running it headless,
@@ -19,30 +19,30 @@ import type { AdapterSpec } from './adapters/types.js';
 
 /** A tool with its model and setting, as the user picked it in `job.runners`. */
 export type JobRunner = Config['job']['runners'][number];
-export type ReadyRunner = JobRunner & { adapter: AdapterSpec };
+export type ReadyRunner = JobRunner & { harness: HarnessSpec };
 
 /** The setting Friday suggests for each installed harness that can work in the background: its cheapest capable one. */
 export function suggestedRunners(ctx: Ctx, harnesses: string[]): JobRunner[] {
-  return loadAdapters(ctx)
+  return loadHarnesses(ctx)
     .filter((a) => harnesses.includes(a.id) && a.headless)
     .map((a) => ({ tool: a.id, ...a.headless!.recommended }));
 }
 
 /** The tools the user picked for background work, in order. Empty until they pick: Friday never picks for them. */
 export function jobRunners(ctx: Ctx, cfg: Config): ReadyRunner[] {
-  const all = loadAdapters(ctx);
+  const all = loadHarnesses(ctx);
   return cfg.job.runners.flatMap((r) => {
-    const adapter = all.find((a) => a.id === r.tool && a.headless);
-    if (!adapter) return [];
+    const harness = all.find((a) => a.id === r.tool && a.headless);
+    if (!harness) return [];
     // A routing tier the tool no longer offers (Copilot retired `efficiency`) falls back to the recommended one,
     // so a saved runner doesn't fail every run.
-    const router = adapter.models?.known?.find((m) => m.id === r.model && m.router);
-    const tier = r.tier && router?.tiers && !router.tiers.includes(r.tier) ? (adapter.headless!.recommended?.tier ?? r.tier) : r.tier;
-    return [{ ...r, ...(tier ? { tier } : {}), adapter }];
+    const router = harness.models?.known?.find((m) => m.id === r.model && m.router);
+    const tier = r.tier && router?.tiers && !router.tiers.includes(r.tier) ? (harness.headless!.recommended?.tier ?? r.tier) : r.tier;
+    return [{ ...r, ...(tier ? { tier } : {}), harness }];
   });
 }
 
-export type Runner = (ctx: Ctx, adapter: AdapterSpec, prompt: string, choice?: Omit<JobRunner, 'tool'>) => string;
+export type Runner = (ctx: Ctx, harness: HarnessSpec, prompt: string, choice?: Omit<JobRunner, 'tool'>) => string;
 
 /** Windows caps a command line at 32,767 characters; a prompt passed as an argument must fit. */
 const ARG_PROMPT_MAX_WIN32 = 30_000;
@@ -73,8 +73,8 @@ export function runnerCtx(ctx: Ctx, cfg: Config): Ctx {
 }
 
 /** The longest prompt this harness can take here, when it takes the prompt as an argument on Windows; else none. */
-export function promptLimit(ctx: Ctx, adapter: AdapterSpec): number | undefined {
-  return ctx.platform === 'win32' && adapter.headless?.argv.includes('{prompt}') ? ARG_PROMPT_MAX_WIN32 : undefined;
+export function promptLimit(ctx: Ctx, harness: HarnessSpec): number | undefined {
+  return ctx.platform === 'win32' && harness.headless?.argv.includes('{prompt}') ? ARG_PROMPT_MAX_WIN32 : undefined;
 }
 
 /**
@@ -91,12 +91,12 @@ export function headlessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * Run the tool headless from an empty folder (no repo instructions load). The prompt goes on stdin, unless the
  * argv takes `{prompt}` (as an argument) or `{promptFile}` (the path of a file holding it).
  */
-export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
-  const spec = adapter.headless!;
+export const runHeadless: Runner = (ctx, harness, prompt, choice = {}) => {
+  const spec = harness.headless!;
   const inline = spec.argv.includes('{prompt}');
-  const limit = promptLimit(ctx, adapter);
+  const limit = promptLimit(ctx, harness);
   if (inline && limit !== undefined && prompt.length > limit) {
-    throw new PromptTooLong(`the prompt is too long to pass to ${adapter.name} on Windows`);
+    throw new PromptTooLong(`the prompt is too long to pass to ${harness.name} on Windows`);
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-'));
   const out = path.join(work, 'answer.txt');
@@ -112,7 +112,7 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
     const fill = (a: string) =>
       a === '{prompt}' ? prompt : a.replace('{promptFile}', promptFile).replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
     const argv = [...spec.argv, ...extra].map(fill);
-    const bin = findCli(ctx, adapter);
+    const bin = findCli(ctx, harness);
     if (!bin) throw new ToolMissing(`${argv[0]} isn't on PATH for the background job.`);
     // Never through a shell: the prompt is text from the user's sessions. A Windows shim is run as what it wraps.
     let command = bin;
@@ -125,7 +125,7 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
     }
     const limit = runnerTimeout(ctx);
     // Said before the wait, so a run from a terminal doesn't look frozen.
-    ctx.out(`  ${adapter.name}${choice.model ? ` (${[choice.model, choice.tier, choice.effort].filter(Boolean).join(', ')})` : ''} is working on it, up to ${Math.round(limit / 60_000)} min…`);
+    ctx.out(`  ${harness.name}${choice.model ? ` (${[choice.model, choice.tier, choice.effort].filter(Boolean).join(', ')})` : ''} is working on it, up to ${Math.round(limit / 60_000)} min…`);
     const r = spawnSync(command, args, {
       cwd: work,
       input: inline || viaFile ? '' : prompt,
@@ -137,12 +137,12 @@ export const runHeadless: Runner = (ctx, adapter, prompt, choice = {}) => {
       windowsHide: true,
     });
     if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
-      throw new FridayError(`${adapter.name} didn't answer within ${Math.round(limit / 60_000)} min, so it was stopped (a headless run can wait on a permission prompt nobody sees)`);
+      throw new FridayError(`${harness.name} didn't answer within ${Math.round(limit / 60_000)} min, so it was stopped (a headless run can wait on a permission prompt nobody sees)`);
     }
     if (r.status !== 0) {
       // Some say what went wrong on stdout (Claude Code: "Not logged in"), others on stderr.
       const tail = (t: string | undefined) => (t ?? '').trim().split('\n').slice(-3).join(' ').slice(-300);
-      throw new FridayError(`${adapter.name} exited ${r.status ?? r.signal}: ${[tail(r.stdout), tail(r.stderr), r.error?.message].filter(Boolean).join(' · ')}`);
+      throw new FridayError(`${harness.name} exited ${r.status ?? r.signal}: ${[tail(r.stdout), tail(r.stderr), r.error?.message].filter(Boolean).join(' · ')}`);
     }
     return spec.argv.some((a) => a.includes('{out}')) ? (readText(out) ?? '') : (r.stdout ?? '');
   } finally {
@@ -270,10 +270,10 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
     }
     let answer: string;
     try {
-      answer = (opts.run ?? runHeadless)(rctx, r.adapter, prompt, { model: r.model, effort: r.effort, tier: r.tier });
+      answer = (opts.run ?? runHeadless)(rctx, r.harness, prompt, { model: r.model, effort: r.effort, tier: r.tier });
       res.started = true;
     } catch (e) {
-      res.errors.push(`${describeRunner(r, r.adapter.name)}: ${(e as Error).message}`);
+      res.errors.push(`${describeRunner(r, r.harness.name)}: ${(e as Error).message}`);
       if (e instanceof PromptTooLong) res.unusable = res.errors.at(-1);
       else if (!(e instanceof ToolMissing)) res.started = true;
       if (QUOTA_RE.test((e as Error).message)) {
@@ -286,7 +286,7 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
     try {
       return { ...res, value: read(answer), by: runnerName(r) };
     } catch (e) {
-      res.unusable = `${describeRunner(r, r.adapter.name)}: ${(e as Error).message}`;
+      res.unusable = `${describeRunner(r, r.harness.name)}: ${(e as Error).message}`;
       res.errors.push(res.unusable);
     }
   }

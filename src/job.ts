@@ -736,7 +736,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     const held = new Set<string>();
     // When every runner takes the prompt as a capped argument (Copilot on Windows), batches are cut to fit;
     // a prompt none of them can take would otherwise stop the job at the same batch every run.
-    const limits = runners.map((r) => promptLimit(ctx, r.adapter));
+    const limits = runners.map((r) => promptLimit(ctx, r.harness));
     const fit = limits.every((l) => l !== undefined) ? Math.min(...(limits as number[])) : undefined;
     const maxChars = fit ? Math.min(cfg.job.maxChars, Math.floor(fit * 0.6)) : cfg.job.maxChars;
     for (const batch of batches(p.queue, maxChars, budget)) {
@@ -817,7 +817,7 @@ export function releaseLock(ctx: Ctx, name = 'job'): void {
 export function describeJob(ctx: Ctx, cfg: Config): string[] {
   const on = cfg.job.enabled;
   const runners = jobRunners(ctx, cfg);
-  const who = runners.length ? runners.map((r) => describeRunner(r, r.adapter.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ') : 'no harness picked yet';
+  const who = runners.length ? runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ') : 'no harness picked yet';
   if (!on) {
     return [
       title(ctx, 'Background learning', 'off'),

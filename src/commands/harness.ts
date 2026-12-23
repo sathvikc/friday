@@ -1,10 +1,10 @@
 import type { Call, Handler } from '../args.js';
 import { FridayError, pretty, resolvePath } from '../context.js';
 import { type Config, DEFAULT_CONFIG, loadConfig, tryConfig } from '../config.js';
-import type { AdapterSpec } from '../adapters/types.js';
-import { loadAdapters } from '../adapters/registry.js';
+import type { HarnessSpec } from '../harnesses/types.js';
+import { brokenHarness, brokenHarnesses, loadHarnesses } from '../harnesses/registry.js';
 import { describeRunner } from '../models.js';
-import { detectAdapter, listed } from '../presence.js';
+import { detectHarness, listed } from '../presence.js';
 import { pickMany } from '../prompts.js';
 import { jobRunners } from '../runner.js';
 import { list, rows, style, table, title } from '../ui.js';
@@ -17,27 +17,28 @@ import { findTool, nearHarness } from './shared.js';
  * `friday harness`: the AI apps Friday is in, with the same verbs as everything else. `install`, `uninstall` and
  * `sync` with a name do the same thing, and stay because people know them from other programs.
  */
-const where = (c: Call, cfg: Config, a: AdapterSpec) =>
+const where = (c: Call, cfg: Config, a: HarnessSpec) =>
   cfg.harnesses.includes(a.id) ? style(c.ctx, 'green', 'added') : cfg.waiting.includes(a.id) ? 'waiting for it' : style(c.ctx, 'dim', 'not added');
 
 function listHarnesses(c: Call, cfg: Config): void {
   const { ctx } = c;
   const all = listed(ctx, cfg);
-  const more = loadAdapters(ctx).filter((a) => !all.includes(a));
+  const more = loadHarnesses(ctx).filter((a) => !all.some((x) => x.id === a.id));
   const runners = jobRunners(ctx, cfg);
   c.say(title(ctx, 'Harnesses', 'the AI apps Friday can be in'));
   c.say();
   for (const l of table(ctx, ['Name', 'Id', 'Friday', 'On this computer', 'Background work'], all.map((a) => {
     const r = runners.find((x) => x.tool === a.id);
-    return [a.name, a.id, where(c, cfg, a), detectAdapter(ctx, a).detected ? 'yes' : 'no', r ? describeRunner(r, '').replace(/^\s*\(?|\)$/g, '') || 'yes' : a.headless ? '-' : "can't"];
+    return [a.name, a.id, where(c, cfg, a), detectHarness(ctx, a).detected ? 'yes' : 'no', r ? describeRunner(r, '').replace(/^\s*\(?|\)$/g, '') || 'yes' : a.headless ? '-' : "can't"];
   }))) c.say(l);
   const left = all.filter((a) => !cfg.harnesses.includes(a.id));
-  const out = left.find((a) => detectAdapter(ctx, a).detected) ?? left[0];
+  const out = left.find((a) => detectHarness(ctx, a).detected) ?? left[0];
+  for (const l of brokenHarnesses(ctx)) c.say(`\n  ! ${l}`);
   if (more.length) c.say(`\nI also know ${list(more.map((a) => a.name), 20)}, and list one once it is on this computer.`);
   c.say(`${more.length ? '' : '\n'}${out ? `Add one: \`friday harness add ${out.id}\`. ` : ''}One that isn't here: \`friday harness add "<its name>"\` gives you a prompt your AI adds it from.`);
 }
 
-async function show(c: Call, cfg: Config, a: AdapterSpec): Promise<number> {
+async function show(c: Call, cfg: Config, a: HarnessSpec): Promise<number> {
   const { ctx } = c;
   if (c.flag('instructions') || c.str('model')) return buildCommands.render!(c.as('render', a.id));
   c.say(title(ctx, a.name, cfg.harnesses.includes(a.id) ? 'Friday is in it' : cfg.waiting.includes(a.id) ? 'picked for when it is on this computer' : "Friday isn't in it"));
@@ -63,7 +64,7 @@ export const harness: Handler = async (c) => {
   const one = <T extends string>(command: T, ...pos: string[]) => c.as(command, ...pos);
   switch (part) {
     case 'list':
-      if (c.flag('json')) c.out(JSON.stringify(loadAdapters(ctx), null, 2));
+      if (c.flag('json')) c.out(JSON.stringify(loadHarnesses(ctx).map(({ file: _file, ...a }) => a), null, 2));
       else listHarnesses(c, tryConfig(ctx) ?? DEFAULT_CONFIG);
       return 0;
     case 'show':
@@ -84,9 +85,11 @@ export const harness: Handler = async (c) => {
       if (!names.length) return c.usage('Name the harness to take Friday out of. All of them: `friday uninstall`');
       return setupCommands.uninstall!(one('uninstall', ...names));
     default: {
-      const all = loadAdapters(ctx);
+      const all = loadHarnesses(ctx);
       if (names.length) {
         const known = (n: string) => all.some((a) => a.id === n.toLowerCase() || a.name.toLowerCase() === n.toLowerCase());
+        const broken = names.map((n) => brokenHarness(ctx, n)).filter(Boolean);
+        if (broken.length) throw new FridayError(broken.join('\n'));
         const unknown = names.filter((n) => !known(n));
         // A near miss is a typo; anything else is a harness Friday doesn't know yet.
         if (unknown.length && !unknown.some((n) => nearHarness(all, n))) {
@@ -102,7 +105,7 @@ export const harness: Handler = async (c) => {
         return 0;
       }
       if (!ctx.interactive) throw new FridayError(`Name the harness: ${left.map((a) => a.id).join(', ')}`);
-      const picked = await pickMany(ctx, left.map((a) => ({ label: a.name, hint: detectAdapter(ctx, a).detected ? 'on this computer' : 'not found here', value: a.id, on: detectAdapter(ctx, a).detected })));
+      const picked = await pickMany(ctx, left.map((a) => ({ label: a.name, hint: detectHarness(ctx, a).detected ? 'on this computer' : 'not found here', value: a.id, on: detectHarness(ctx, a).detected })));
       return picked.length ? setupCommands.install!(one('install', ...picked)) : 0;
     }
   }

@@ -3,12 +3,12 @@ import { type Ctx, FridayError, resolvePath } from './context.js';
 import { exists, listDir, readText, removePath, writeText } from './fsx.js';
 import { parseFrontMatter } from './frontmatter.js';
 import { SKILL_PREFIX } from './memory.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 
 /**
  * Subagents: specialists the user's AI harness hands part of a session to (a reviewer, a release-notes
  * writer). One file each in ~/.friday/agents/<name>.md, written once and rendered into every harness's
- * own format and folder (`AdapterSpec.agents`). Background agents, which run without the user, are
+ * own format and folder (`HarnessSpec.agents`). Background agents, which run without the user, are
  * programs (programs.ts), not these.
  *
  *   ---
@@ -69,9 +69,9 @@ const tomlValue = (v: string) => (/^(true|false|-?\d+(\.\d+)?|\[.*\]|".*")$/.tes
 const yamlValue = (v: string) => (/^[\w .,/@()[\]-]*$/.test(v) && !/^[\s[]/.test(v) ? v : /^\[.*\]$/.test(v) ? v : JSON.stringify(v));
 
 /** The file a tool reads for one subagent. */
-export function renderSubagent(a: Subagent, adapter: AdapterSpec): string {
-  const spec = adapter.agents!;
-  const own = a.fields[adapter.id] ?? {};
+export function renderSubagent(a: Subagent, harness: HarnessSpec): string {
+  const spec = harness.agents!;
+  const own = a.fields[harness.id] ?? {};
   const note = `${MARK}: edit ~/.friday/agents/${a.name}.md, then run friday sync`;
   if (spec.format === 'toml') {
     const lines = [`# ${note}`, `name = ${JSON.stringify(a.installed)}`, `description = ${JSON.stringify(a.description)}`];
@@ -93,50 +93,50 @@ export interface SubagentReport {
 }
 
 /** Write the tool's copy of every subagent meant for it, and remove copies whose source is gone. */
-export function installSubagents(ctx: Ctx, adapter: AdapterSpec): SubagentReport | undefined {
-  if (!adapter.agents) return undefined;
-  const dir = resolvePath(adapter.agents.dir, ctx);
-  const want = loadSubagents(ctx).filter((a) => !a.only || a.only.includes(adapter.id));
+export function installSubagents(ctx: Ctx, harness: HarnessSpec): SubagentReport | undefined {
+  if (!harness.agents) return undefined;
+  const dir = resolvePath(harness.agents.dir, ctx);
+  const want = loadSubagents(ctx).filter((a) => !a.only || a.only.includes(harness.id));
   const report: SubagentReport = { dir, written: [], skipped: [] };
   const keep = new Set<string>();
   for (const a of want) {
-    const file = path.join(dir, `${a.installed}${adapter.agents.ext}`);
+    const file = path.join(dir, `${a.installed}${harness.agents.ext}`);
     keep.add(file);
     const existing = readText(file);
     if (existing !== null && !isOurs(existing)) {
       report.skipped.push(a.installed); // the user's own agent with that name: never overwrite it
       continue;
     }
-    if (writeText(ctx, file, renderSubagent(a, adapter))) report.written.push(a.installed);
+    if (writeText(ctx, file, renderSubagent(a, harness))) report.written.push(a.installed);
   }
-  removeSubagents(ctx, adapter, keep);
+  removeSubagents(ctx, harness, keep);
   return report.written.length || report.skipped.length || want.length ? report : undefined;
 }
 
 /** Remove Friday's copies in this harness's folder, except `keep`. Returns the files removed. */
-export function removeSubagents(ctx: Ctx, adapter: AdapterSpec, keep = new Set<string>()): string[] {
-  if (!adapter.agents) return [];
-  const dir = resolvePath(adapter.agents.dir, ctx);
+export function removeSubagents(ctx: Ctx, harness: HarnessSpec, keep = new Set<string>()): string[] {
+  if (!harness.agents) return [];
+  const dir = resolvePath(harness.agents.dir, ctx);
   const gone: string[] = [];
   for (const f of listDir(dir)) {
     const file = path.join(dir, f);
-    if (!f.startsWith(SKILL_PREFIX) || !f.endsWith(adapter.agents.ext) || keep.has(file)) continue;
+    if (!f.startsWith(SKILL_PREFIX) || !f.endsWith(harness.agents.ext) || keep.has(file)) continue;
     if (isOurs(readText(file)) && removePath(ctx, file)) gone.push(file);
   }
   return gone;
 }
 
 /** Whether a file is one Friday put in this harness's agents folder. */
-export function isOurSubagent(ctx: Ctx, adapter: AdapterSpec, file: string): boolean {
-  return !!adapter.agents && path.dirname(file) === resolvePath(adapter.agents.dir, ctx) && isOurs(readText(file));
+export function isOurSubagent(ctx: Ctx, harness: HarnessSpec, file: string): boolean {
+  return !!harness.agents && path.dirname(file) === resolvePath(harness.agents.dir, ctx) && isOurs(readText(file));
 }
 
 /** Friday's copies in this harness's folder, for `friday files`. */
-export function installedSubagents(ctx: Ctx, adapter: AdapterSpec): string[] {
-  if (!adapter.agents) return [];
-  const dir = resolvePath(adapter.agents.dir, ctx);
+export function installedSubagents(ctx: Ctx, harness: HarnessSpec): string[] {
+  if (!harness.agents) return [];
+  const dir = resolvePath(harness.agents.dir, ctx);
   return listDir(dir)
-    .filter((f) => f.startsWith(SKILL_PREFIX) && f.endsWith(adapter.agents!.ext))
+    .filter((f) => f.startsWith(SKILL_PREFIX) && f.endsWith(harness.agents!.ext))
     .map((f) => path.join(dir, f))
     .filter((f) => exists(f) && isOurs(readText(f)));
 }

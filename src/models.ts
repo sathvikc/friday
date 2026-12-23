@@ -4,14 +4,14 @@ import { spawnSync } from 'node:child_process';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import { findBin, readText, writeText } from './fsx.js';
-import type { AdapterSpec, ModelInfo } from './adapters/types.js';
+import type { HarnessSpec, ModelInfo } from './harnesses/types.js';
 import { style, table } from './ui.js';
 
 /**
  * The models each harness can run, so the user can pick who does background work and with what: context
  * window, effort levels, routing tiers and, when known, price. Three layers, later ones win per field:
  *
- * 1. what Friday ships in the adapter (`models.known`: aliases, routers, list prices);
+ * 1. what Friday ships in the harness (`models.known`: aliases, routers, list prices);
  * 2. what the tool's own CLI lists (`models.discover`), cached for a day, since catalogs change monthly;
  * 3. the user's `models` in friday.json, for prices on their contract or models only they can see.
  */
@@ -62,8 +62,8 @@ export function parseCatalog(format: string, text: string): ModelInfo[] {
   return [];
 }
 
-function discover(ctx: Ctx, adapter: AdapterSpec): ModelInfo[] | null {
-  const spec = adapter.models?.discover;
+function discover(ctx: Ctx, harness: HarnessSpec): ModelInfo[] | null {
+  const spec = harness.models?.discover;
   if (!spec) return null;
   const bin = findBin(spec.argv[0]!, ctx);
   if (!bin) return null;
@@ -93,23 +93,23 @@ function merge(...lists: Array<ModelInfo[] | undefined>): ModelInfo[] {
 }
 
 /** Models of one harness: shipped, discovered (cached a day; `refresh` re-reads), then the user's own. */
-export function modelsFor(ctx: Ctx, cfg: Config, adapter: AdapterSpec, opts: { refresh?: boolean } = {}): ModelInfo[] {
+export function modelsFor(ctx: Ctx, cfg: Config, harness: HarnessSpec, opts: { refresh?: boolean } = {}): ModelInfo[] {
   let cache: Cache = {};
   try {
     cache = JSON.parse(readText(cachePath(ctx)) ?? '{}') as Cache;
   } catch {
     /* rebuilt below */
   }
-  let found = cache[adapter.id];
-  if (adapter.models?.discover && (opts.refresh || !found || ctx.now().getTime() - found.at > DAY)) {
-    const models = discover(ctx, adapter);
+  let found = cache[harness.id];
+  if (harness.models?.discover && (opts.refresh || !found || ctx.now().getTime() - found.at > DAY)) {
+    const models = discover(ctx, harness);
     if (models) {
       found = { at: ctx.now().getTime(), models };
-      cache[adapter.id] = found;
+      cache[harness.id] = found;
       if (fs.existsSync(ctx.fridayHome)) writeText(ctx, cachePath(ctx), `${JSON.stringify(cache)}\n`);
     }
   }
-  return merge(adapter.models?.known, found?.models, cfg.models?.[adapter.id]);
+  return merge(harness.models?.known, found?.models, cfg.models?.[harness.id]);
 }
 
 export interface RunnerChoice {
@@ -128,9 +128,9 @@ export function checkRunner(models: ModelInfo[], r: RunnerChoice): string | unde
   return undefined;
 }
 
-export function describeRunner(r: RunnerChoice, adapterName = r.tool): string {
+export function describeRunner(r: RunnerChoice, harnessName = r.tool): string {
   const bits = [r.model ?? 'default model', r.tier && `${r.tier} tier`, r.effort && `${r.effort} effort`].filter(Boolean);
-  return `${adapterName} (${bits.join(', ')})`;
+  return `${harnessName} (${bits.join(', ')})`;
 }
 
 const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}K`);

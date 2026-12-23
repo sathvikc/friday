@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { type Handler } from '../args.js';
 import { FridayError } from '../context.js';
 import { configPath, loadConfig } from '../config.js';
-import type { HookEvent } from '../adapters/types.js';
+import type { HookEvent } from '../harnesses/types.js';
 import { HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from '../hooks.js';
 
 /**

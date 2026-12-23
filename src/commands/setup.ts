@@ -6,8 +6,8 @@ import {
   appliedConfig, configPath, configProblems, DEFAULT_CONFIG, editedByHand, getSetting, loadConfig, markApplied, parseSetting, saveConfig,
   setSetting, SETTINGS, tryConfig,
 } from '../config.js';
-import type { AdapterSpec } from '../adapters/types.js';
-import { getAdapter, loadAdapters } from '../adapters/registry.js';
+import type { HarnessSpec } from '../harnesses/types.js';
+import { brokenHarnesses, harnessName, loadHarnesses } from '../harnesses/registry.js';
 import { findBackup, listBackups, removeBackup, restoreBackup, withBackup } from '../backup.js';
 import { describeChanges } from '../changes.js';
 import { openEditor } from '../editor.js';
@@ -21,7 +21,7 @@ import { purposeState, updateSoul } from '../soul.js';
 import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
 import { newer, noteUpdate } from '../notice.js';
-import { detectAdapter, listed } from '../presence.js';
+import { detectHarness, listed } from '../presence.js';
 import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
@@ -55,9 +55,9 @@ function choicesFrom(c: Call): Choices {
 }
 
 /** The harnesses that are here, and the ones to wait for. `--anyway`, or being in one already, counts as here. */
-function sortOut(c: Call, picked: AdapterSpec[]): Pick<Choices, 'tools' | 'waiting'> {
+function sortOut(c: Call, picked: HarnessSpec[]): Pick<Choices, 'tools' | 'waiting'> {
   const in_ = tryConfig(c.ctx)?.harnesses ?? [];
-  const here = (a: AdapterSpec) => c.flag('anyway') || in_.includes(a.id) || detectAdapter(c.ctx, a).detected;
+  const here = (a: HarnessSpec) => c.flag('anyway') || in_.includes(a.id) || detectHarness(c.ctx, a).detected;
   return { tools: picked.filter(here), waiting: picked.filter((a) => !here(a)) };
 }
 
@@ -91,7 +91,7 @@ const install: Handler = async (c) => {
     return 0;
   }
   const choices = choicesFrom(c);
-  if (named.length) Object.assign(choices, sortOut(c, loadAdapters(ctx).filter((a) => named.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id))));
+  if (named.length) Object.assign(choices, sortOut(c, loadHarnesses(ctx).filter((a) => named.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id))));
   if (named.length || c.flag('yes') || c.flag('all')) {
     if (!choices.tools.length && !choices.waiting.length) {
       throw new FridayError(`None of the harnesses Friday works with is on this computer. Name one to have it added once it is: \`friday install ${listed(ctx).map((a) => a.id).join('|')}\``);
@@ -110,7 +110,7 @@ const install: Handler = async (c) => {
   return 0;
 };
 
-function describeImport(c: Call, a: AdapterSpec): void {
+function describeImport(c: Call, a: HarnessSpec): void {
   const r = importFrom(c.ctx, a);
   const fresh = r.files.filter((f) => f.status !== 'same');
   c.say(r.files.length ? `  ✓ ${a.name}: ${plural(r.files.length, 'file')}${fresh.length < r.files.length ? `, ${fresh.length || 'none'} changed since the last time` : ' copied'}` : `  · ${a.name}: nothing of yours to copy`);
@@ -120,7 +120,7 @@ function describeImport(c: Call, a: AdapterSpec): void {
 
 const importTools: Handler = (c) => {
   const cfg = loadConfig(c.ctx);
-  const tools = c.pos.length ? c.pos.map((id) => findTool(c.ctx, id)) : cfg.harnesses.map((id) => getAdapter(c.ctx, id));
+  const tools = c.pos.length ? c.pos.map((id) => findTool(c.ctx, id)) : loadHarnesses(c.ctx).filter((a) => cfg.harnesses.includes(a.id));
   if (!tools.length) c.usage('Friday isn\'t in any harness yet, so name the ones to copy from.');
   c.say(title(c.ctx, 'What your harnesses know'));
   for (const a of tools) describeImport(c, a);
@@ -150,9 +150,10 @@ const uninstall: Handler = async (c) => {
   const cfg = loadConfig(ctx);
   const purge = c.flag('purge');
   const named = c.pos.length && !purge ? c.pos.map((id) => findTool(ctx, id).id) : undefined;
-  const all = loadAdapters(ctx);
+  const all = loadHarnesses(ctx);
   const tools = all.filter((a) => (named ? named.includes(a.id) && !cfg.waiting.includes(a.id) : cfg.harnesses.includes(a.id)));
   const waiting = all.filter((a) => cfg.waiting.includes(a.id) && (!named || named.includes(a.id)));
+  if (!named) for (const l of brokenHarnesses(ctx)) c.say(`! ${l}. Until then I can't take Friday out of it.`);
   if (!tools.length && !waiting.length && !purge) {
     c.say("Friday isn't in any harness.");
     return 0;
@@ -211,7 +212,7 @@ function asideFolder(ctx: Ctx): string {
 function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean; only?: string[] } = {}): boolean {
   const cfg = loadConfig(c.ctx);
   const ctx: Ctx = { ...c.ctx, dryRun: c.ctx.dryRun || !!opts.preview, changes: [] };
-  const all = loadAdapters(ctx);
+  const all = loadHarnesses(ctx);
   // Tools the user took out of `harnesses` by hand leave as if uninstalled.
   const leaving = opts.only?.length ? [] : all.filter((a) => appliedConfig(ctx).harnesses?.includes(a.id) && !cfg.harnesses.includes(a.id));
   const tools = all.filter((a) => cfg.harnesses.includes(a.id) && (!opts.only?.length || opts.only.includes(a.id)));
@@ -256,6 +257,7 @@ const sync: Handler = (c) => {
   const stale = staleBuild(c.ctx);
   if (stale) c.say(`  ! ${stale}`);
   for (const p of configProblems(c.ctx)) c.say(`  ! friday.json: ${p}`);
+  for (const p of brokenHarnesses(c.ctx)) c.say(`  ! ${p}`);
   if (!c.flag('diff') && !c.ctx.dryRun) {
     addArrived(c.ctx, cfg);
     // Before the harnesses, so they get it in the same go.
@@ -264,7 +266,7 @@ const sync: Handler = (c) => {
   } else if (purposeState(c.ctx) === 'starter') c.say('  · SOUL.md would get what your AI is here for');
   if (!cfg.harnesses.length && !appliedConfig(c.ctx).harnesses?.length) {
     if (cfg.waiting.length) {
-      c.say(`  Nothing to do: ${list(cfg.waiting.map((id) => getAdapter(c.ctx, id).name))} ${cfg.waiting.length > 1 ? "aren't" : "isn't"} on this computer yet.`);
+      c.say(`  Nothing to do: ${list(cfg.waiting.map((id) => harnessName(c.ctx, id)))} ${cfg.waiting.length > 1 ? "aren't" : "isn't"} on this computer yet.`);
       return 0;
     }
     c.say("  Friday isn't in any harness yet. Start with `friday install`.");
@@ -420,12 +422,12 @@ const backup: Handler = async (c) => {
     const sets = listBackups(ctx);
     c.say(title(ctx, 'Backups', `of your harnesses' files; the last ${cfg.backups.keep} are kept`));
     if (!sets.length) c.say('  None yet. Friday makes one before it changes your harnesses.');
-    sets.forEach((b, i) => c.say(`  ${String(i + 1).padStart(2)}  ${ago(ctx, b.created).padEnd(16)}  ${(b.reason === 'manual' ? 'made by you' : `before a${/^[aeiou]/.test(b.reason) ? 'n' : ''} ${b.reason}`).padEnd(19)}  ${style(ctx, 'dim', list(b.tools.map((id) => loadAdapters(ctx).find((a) => a.id === id)?.name ?? id)))}`));
+    sets.forEach((b, i) => c.say(`  ${String(i + 1).padStart(2)}  ${ago(ctx, b.created).padEnd(16)}  ${(b.reason === 'manual' ? 'made by you' : `before a${/^[aeiou]/.test(b.reason) ? 'n' : ''} ${b.reason}`).padEnd(19)}  ${style(ctx, 'dim', list(b.tools.map((id) => loadHarnesses(ctx).find((a) => a.id === id)?.name ?? id)))}`));
     if (sets.length) c.say('\nPut one back: `friday backup restore <number>`. Your memory has its own history: `friday undo --list`.');
     return 0;
   }
   if (part === 'create' || part === 'add') {
-    const tools = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id));
+    const tools = loadHarnesses(ctx).filter((a) => cfg.harnesses.includes(a.id));
     if (!tools.length) throw new FridayError("Friday isn't in any harness, so there is nothing to back up.");
     const made = withBackup(ctx, cfg, 'manual', tools, () => undefined, { always: true }).backup;
     c.say(made ? `✓ Backed up the files of ${list(tools.map((a) => a.name))}` : 'Nothing to back up.');
@@ -443,7 +445,7 @@ const backup: Handler = async (c) => {
     return 0;
   }
   const set = findBackup(ctx, c.pos[1]);
-  const tools = loadAdapters(ctx).filter((a) => set.tools.includes(a.id) || cfg.harnesses.includes(a.id));
+  const tools = loadHarnesses(ctx).filter((a) => set.tools.includes(a.id) || cfg.harnesses.includes(a.id));
   // The restore is backed up too, so it can be undone the same way.
   const { result, backup: undo } = withBackup(ctx, cfg, 'restore', tools, () => {
     // Before the files: the harness's own command changes its settings, and those may be in the set.

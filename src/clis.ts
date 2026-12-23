@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, pretty, resolvePath } from './context.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { exists, findBin } from './fsx.js';
 import { type Choice, pickOne } from './prompts.js';
 import { say } from './ui.js';
@@ -13,7 +13,7 @@ import { say } from './ui.js';
  * terminal and setup goes on by itself.
  */
 
-export const command = (a: AdapterSpec): string => a.headless!.argv[0]!;
+export const command = (a: HarnessSpec): string => a.headless!.argv[0]!;
 
 /** The folders on the PATH a new terminal gets. An install just now changed the shell's startup files, not this process. */
 function newTerminalPath(ctx: Ctx): string[] {
@@ -39,7 +39,7 @@ const INSTALLED_TO = { unix: ['~/.local/bin'], win32: ['${USERPROFILE:-~}/.local
  * The tool's command on this computer. One found outside this process's PATH is added to it, so everything after,
  * the scheduler included, finds it too. `thorough` also asks the shell what a new terminal would find.
  */
-export function findCli(ctx: Ctx, a: AdapterSpec, thorough = false): string | null {
+export function findCli(ctx: Ctx, a: HarnessSpec, thorough = false): string | null {
   const cmd = command(a);
   if (path.isAbsolute(cmd)) return exists(cmd) ? cmd : null;
   const here = findBin(cmd, ctx);
@@ -54,7 +54,7 @@ export function findCli(ctx: Ctx, a: AdapterSpec, thorough = false): string | nu
 }
 
 /** Whether the tool is signed in, where it can say so without a model call; undefined where it can't. */
-export function signedIn(ctx: Ctx, a: AdapterSpec): boolean | undefined {
+export function signedIn(ctx: Ctx, a: HarnessSpec): boolean | undefined {
   const check = a.headless?.cli?.signedIn;
   const bin = findCli(ctx, a);
   if (!check || !bin) return undefined;
@@ -62,13 +62,13 @@ export function signedIn(ctx: Ctx, a: AdapterSpec): boolean | undefined {
   return r.error ? undefined : r.status === 0;
 }
 
-export const installCommand = (ctx: Ctx, a: AdapterSpec): string | undefined => {
+export const installCommand = (ctx: Ctx, a: HarnessSpec): string | undefined => {
   const how = a.headless?.cli?.install;
   return typeof how === 'string' ? how : how?.[ctx.platform === 'win32' ? 'win32' : 'default'];
 };
 
 /** How to get a missing command, in a line or two for an error or a warning. */
-export function howToInstall(ctx: Ctx, a: AdapterSpec): string {
+export function howToInstall(ctx: Ctx, a: HarnessSpec): string {
   const how = installCommand(ctx, a);
   return `${a.name} needs its terminal command, \`${command(a)}\`, for background work, and it isn't on this computer.${how ? ` Install it with:\n      ${how}` : ''}`;
 }
@@ -77,7 +77,7 @@ export function howToInstall(ctx: Ctx, a: AdapterSpec): string {
  * Wait for the tool's command while the person installs it, and for them to sign in where that can be checked.
  * `other` offers going back to pick another harness.
  */
-export async function waitForCli(ctx: Ctx, a: AdapterSpec, other: boolean): Promise<'ready' | 'other' | 'skip'> {
+export async function waitForCli(ctx: Ctx, a: HarnessSpec, other: boolean): Promise<'ready' | 'other' | 'skip'> {
   const cmd = command(a);
   const cli = a.headless!.cli;
   const elsewhere: Array<Choice<'other' | 'skip'>> = [

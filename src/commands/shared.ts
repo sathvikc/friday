@@ -1,8 +1,8 @@
 import type { Call } from '../args.js';
 import { type Ctx, FridayError, pretty } from '../context.js';
 import type { Config } from '../config.js';
-import type { AdapterSpec } from '../adapters/types.js';
-import { loadAdapters } from '../adapters/registry.js';
+import type { HarnessSpec } from '../harnesses/types.js';
+import { brokenHarness, loadHarnesses } from '../harnesses/registry.js';
 import { setAside } from '../curator.js';
 import { openEditor } from '../editor.js';
 import { readText } from '../fsx.js';
@@ -16,7 +16,7 @@ import { confirm } from '../prompts.js';
 import { list, say } from '../ui.js';
 
 /** The harness a mistyped word was meant to be. Two words are held against names of two: "Qwen Code" isn't a slip for `opencode`. */
-export function nearHarness(all: AdapterSpec[], typed: string): string | undefined {
+export function nearHarness(all: HarnessSpec[], typed: string): string | undefined {
   const t = typed.trim().toLowerCase();
   if (!/\s/.test(t)) return closest(t, all.map((a) => a.id));
   const name = closest(t, all.map((a) => a.name.toLowerCase()).filter((n) => n.includes(' ')));
@@ -24,11 +24,13 @@ export function nearHarness(all: AdapterSpec[], typed: string): string | undefin
 }
 
 /** A tool by its id or its name, with a hint for a typo. */
-export function findTool(ctx: Ctx, typed: string): AdapterSpec {
-  const all = loadAdapters(ctx);
+export function findTool(ctx: Ctx, typed: string): HarnessSpec {
+  const all = loadHarnesses(ctx);
   const t = typed.toLowerCase();
   const hit = all.find((a) => a.id === t || a.name.toLowerCase() === t);
   if (hit) return hit;
+  const broken = brokenHarness(ctx, t);
+  if (broken) throw new FridayError(broken);
   const near = nearHarness(all, typed);
   throw new FridayError(`Friday doesn't know a harness called "${typed}".${near ? ` Did you mean ${near}?` : ''} It works with ${all.map((a) => a.id).join(', ')}.\nTo add another: \`friday harness prompt "${typed}"\``);
 }
@@ -39,11 +41,11 @@ export function findTool(ctx: Ctx, typed: string): AdapterSpec {
  */
 export function parseRunner(ctx: Ctx, cfg: Config, typed: string): JobRunner {
   const [tool, model, setting] = typed.trim().split('/');
-  const adapter = findTool(ctx, tool!);
-  if (!adapter.headless) throw new FridayError(`${adapter.name} has no command Friday can run, so it can't work in the background.`);
-  const r: JobRunner = { tool: adapter.id, ...(model ? { model } : {}) };
+  const harness = findTool(ctx, tool!);
+  if (!harness.headless) throw new FridayError(`${harness.name} has no command Friday can run, so it can't work in the background.`);
+  const r: JobRunner = { tool: harness.id, ...(model ? { model } : {}) };
   if (setting) {
-    const m = modelsFor(ctx, cfg, adapter).find((x) => x.id === model);
+    const m = modelsFor(ctx, cfg, harness).find((x) => x.id === model);
     if (m?.router || m?.tiers?.includes(setting)) r.tier = setting;
     else r.effort = setting;
   }

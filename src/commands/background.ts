@@ -1,7 +1,7 @@
 import type { Call, Handler } from '../args.js';
 import { type Ctx, FridayError } from '../context.js';
 import { type Config, loadConfig, saveConfig } from '../config.js';
-import { getAdapter, loadAdapters } from '../adapters/registry.js';
+import { getHarness, harnessName, loadHarnesses } from '../harnesses/registry.js';
 import { activityLines, describeActivity, pollActivity } from '../activity.js';
 import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from '../curator.js';
 import { doctor } from '../doctor.js';
@@ -38,17 +38,17 @@ const check: Handler = (c) => {
 // ---------- the background job ----------
 
 const names = (ctx: Ctx, runners: JobRunner[], order: Config['job']['order']) =>
-  runners.map((r) => describeRunner(r, getAdapter(ctx, r.tool).name)).join(order === 'take-turns' ? ' and ' : ', then ');
+  runners.map((r) => describeRunner(r, harnessName(ctx, r.tool))).join(order === 'take-turns' ? ' and ' : ', then ');
 
 /** Keep who does background work, saying what looks off: a tool's own list of models can lag, so it isn't an error. */
 function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['job']['order']): void {
   for (const r of runners) {
-    const a = getAdapter(c.ctx, r.tool);
+    const a = getHarness(c.ctx, r.tool);
     if (!findCli(c.ctx, a, true)) {
       c.say(`! ${howToInstall(c.ctx, a)}`);
       continue;
     }
-    const problem = checkRunner(modelsFor(c.ctx, cfg, getAdapter(c.ctx, r.tool)), r);
+    const problem = checkRunner(modelsFor(c.ctx, cfg, getHarness(c.ctx, r.tool)), r);
     if (problem) c.say(`! ${problem}. Friday will try it anyway; \`friday harness models ${r.tool}\` lists the names.`);
   }
   cfg.job.runners = runners;
@@ -57,7 +57,7 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
 }
 
 async function pick(c: Call, cfg: Config): Promise<boolean> {
-  const tools = backgroundTools(loadAdapters(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
+  const tools = backgroundTools(loadHarnesses(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
   if (!tools.length) throw new FridayError('None of your harnesses can work in the background. `friday harness add` adds one that can.');
   if (!c.ctx.interactive) {
     const here = tools.filter((a) => findCli(c.ctx, a, true));
@@ -110,7 +110,7 @@ const job: Handler = async (c) => {
     case 'test': {
       const runners = jobRunners(ctx, cfg);
       if (!runners.length) throw new FridayError('No harness is picked for background work: `friday agent update learning`');
-      const failed = runners.map(({ adapter, ...r }) => sayHello(ctx, cfg, adapter, r)).filter((h) => !h.ok);
+      const failed = runners.map(({ harness, ...r }) => sayHello(ctx, cfg, harness, r)).filter((h) => !h.ok);
       for (const h of failed) c.say(`  ! ${h.why}`);
       return failed.length ? 1 : 0;
     }
@@ -229,32 +229,32 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
 const models: Handler = (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  const tools = c.pos.length ? c.pos.map((x) => findTool(ctx, x)) : loadAdapters(ctx).filter((a) => a.headless && cfg.harnesses.includes(a.id));
+  const tools = c.pos.length ? c.pos.map((x) => findTool(ctx, x)) : loadHarnesses(ctx).filter((a) => a.headless && cfg.harnesses.includes(a.id));
   if (!tools.length) {
     c.say('None of your harnesses can work in the background, so there are no models to pick. `friday harness add` adds one that can.');
     return 0;
   }
   const rctx = runnerCtx(ctx, cfg);
-  const all = tools.map((adapter) => {
-    const here = !!adapter.headless && !!findCli(rctx, adapter, true);
-    return { adapter, here, models: here ? modelsFor(ctx, cfg, adapter, { refresh: c.flag('refresh') }) : [] };
+  const all = tools.map((harness) => {
+    const here = !!harness.headless && !!findCli(rctx, harness, true);
+    return { harness, here, models: here ? modelsFor(ctx, cfg, harness, { refresh: c.flag('refresh') }) : [] };
   });
   if (c.flag('json')) {
-    c.out(JSON.stringify(Object.fromEntries(all.map((x) => [x.adapter.id, x.models])), null, 2));
+    c.out(JSON.stringify(Object.fromEntries(all.map((x) => [x.harness.id, x.models])), null, 2));
     return 0;
   }
   const usable: string[] = [];
-  all.forEach(({ adapter, here, models: known }, i) => {
+  all.forEach(({ harness, here, models: known }, i) => {
     if (i) c.say();
-    c.say(title(ctx, adapter.name));
+    c.say(title(ctx, harness.name));
     if (!here) {
-      c.say(`  ! ${adapter.headless ? howToInstall(ctx, adapter) : "It can't work in the background."}`);
+      c.say(`  ! ${harness.headless ? howToInstall(ctx, harness) : "It can't work in the background."}`);
       return;
     }
-    const rec = adapter.headless!.recommended;
-    usable.push([adapter.id, rec?.model, rec?.tier ?? rec?.effort].filter(Boolean).join('/'));
+    const rec = harness.headless!.recommended;
+    usable.push([harness.id, rec?.model, rec?.tier ?? rec?.effort].filter(Boolean).join('/'));
     if (rec) c.say(`  Suggested for background work: ${[rec.model, rec.tier && `${rec.tier} tier`, rec.effort && `${rec.effort} effort`].filter(Boolean).join(', ')}`);
-    if (adapter.models?.find) c.say(`  To see them in ${adapter.name} itself: ${adapter.models.find}`);
+    if (harness.models?.find) c.say(`  To see them in ${harness.name} itself: ${harness.models.find}`);
     if (known.length) {
       c.say();
       for (const l of modelRows(ctx, known)) c.say(l);

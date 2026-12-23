@@ -7,7 +7,7 @@ import { exists, listDir, readText } from './fsx.js';
 import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { wrapBlock } from './block.js';
 import { splitLearned } from './learned.js';
 import { fridayOnPath, isOurLauncher, launcherPath, pathFiles } from './self.js';
@@ -30,27 +30,27 @@ export function homeLabel(ctx: Ctx): string {
 }
 
 /** Render the instructions one harness receives: base template + memory + that harness's overlay. */
-export function renderInstructions(ctx: Ctx, cfg: Config, adapter: AdapterSpec): string {
+export function renderInstructions(ctx: Ctx, cfg: Config, harness: HarnessSpec): string {
   const custom = readText(path.join(ctx.fridayHome, 'instructions', 'base.md'));
-  const data = templateData(ctx, cfg, adapter);
+  const data = templateData(ctx, cfg, harness);
   // Tools in `lean.harnesses` get the core alone; the rest get the longer guidance in the same file.
-  const detail = isLean(cfg, adapter) ? '' : renderTemplate(DETAIL_TEMPLATE, data).trim();
+  const detail = isLean(cfg, harness) ? '' : renderTemplate(DETAIL_TEMPLATE, data).trim();
   return renderTemplate(custom ?? BASE_TEMPLATE, { ...data, detail });
 }
 
 /** True when this harness gets only the core instructions (`lean.harnesses`). */
-export function isLean(cfg: Config, adapter: AdapterSpec): boolean {
-  return cfg.lean.harnesses.includes(adapter.id);
+export function isLean(cfg: Config, harness: HarnessSpec): boolean {
+  return cfg.lean.harnesses.includes(harness.id);
 }
 
-function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
-  const overlayFile = cleanForPrompt(readText(path.join(ctx.fridayHome, 'instructions', 'harness', `${adapter.id}.md`)) ?? '');
-  const overlay = [adapter.overlay?.trim(), overlayFile].filter(Boolean).join('\n\n');
+function templateData(ctx: Ctx, cfg: Config, harness: HarnessSpec) {
+  const overlayFile = cleanForPrompt(readText(path.join(ctx.fridayHome, 'instructions', 'harness', `${harness.id}.md`)) ?? '');
+  const overlay = [harness.overlay?.trim(), overlayFile].filter(Boolean).join('\n\n');
   const data = {
     name: identityName(ctx),
-    harness: { id: adapter.id, name: adapter.name },
-    caps: adapter.capabilities,
-    mcp: !!cfg.mcp?.[adapter.id],
+    harness: { id: harness.id, name: harness.name },
+    caps: harness.capabilities,
+    mcp: !!cfg.mcp?.[harness.id],
     cmd: resolveCommand(ctx, cfg),
     home: homeLabel(ctx),
     soul: readCurated(ctx, 'soul'),
@@ -60,7 +60,7 @@ function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
     recent: recentNotes(ctx, cfg),
     tools: toolsForInstructions(ctx, resolveCommand(ctx, cfg)),
     overlay,
-    imports: importLines(ctx, adapter),
+    imports: importLines(ctx, harness),
   };
   // Render overlay first so it can use the same variables.
   data.overlay = overlay ? renderTemplate(overlay, data).trim() : '';
@@ -68,8 +68,8 @@ function templateData(ctx: Ctx, cfg: Config, adapter: AdapterSpec) {
 }
 
 /** For tools that resolve imports themselves: one import line per memory file that exists. */
-function importLines(ctx: Ctx, adapter: AdapterSpec): string {
-  const syntax = adapter.instructions.imports?.syntax;
+function importLines(ctx: Ctx, harness: HarnessSpec): string {
+  const syntax = harness.instructions.imports?.syntax;
   if (!syntax) return '';
   const order: CuratedKey[] = ['soul', 'user', 'rules', 'memory'];
   const home = homeLabel(ctx);
@@ -83,17 +83,17 @@ function importLines(ctx: Ctx, adapter: AdapterSpec): string {
 }
 
 /** Where this harness's instructions go (honours preferExisting, e.g. Codex's AGENTS.override.md). */
-export function instructionTarget(ctx: Ctx, adapter: AdapterSpec): string {
-  for (const p of adapter.instructions.preferExisting ?? []) {
+export function instructionTarget(ctx: Ctx, harness: HarnessSpec): string {
+  for (const p of harness.instructions.preferExisting ?? []) {
     const full = resolvePath(p, ctx);
     if (exists(full) && (readText(full) ?? '').trim() !== '') return full;
   }
-  return resolvePath(adapter.instructions.path, ctx);
+  return resolvePath(harness.instructions.path, ctx);
 }
 
 /** Full content for a file-mode target. */
-export function fileModeContent(adapter: AdapterSpec, body: string): string {
-  return `${adapter.instructions.frontmatter ?? ''}${wrapBlock(body)}`;
+export function fileModeContent(harness: HarnessSpec, body: string): string {
+  return `${harness.instructions.frontmatter ?? ''}${wrapBlock(body)}`;
 }
 
 export function renderSkill(ctx: Ctx, cfg: Config, raw: string): string {

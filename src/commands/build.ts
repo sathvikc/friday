@@ -2,8 +2,8 @@ import path from 'node:path';
 import type { Handler } from '../args.js';
 import { FridayError, pretty } from '../context.js';
 import { DEFAULT_CONFIG, loadConfig, saveConfig, tryConfig } from '../config.js';
-import { checkAdapter, harnessGuide, harnessPrompt, newAdapter } from '../adapters/check.js';
-import { getAdapter } from '../adapters/registry.js';
+import { checkHarness, harnessGuide, harnessPrompt, newHarness } from '../harnesses/check.js';
+import { harnessName, loadHarnesses } from '../harnesses/registry.js';
 import { readText, writeText } from '../fsx.js';
 import { gitCommit } from '../git.js';
 import { IDEA_KINDS, markIdeas, readIdeas, suggest } from '../ideas.js';
@@ -119,7 +119,7 @@ const server: Handler = (c) => {
     if (!now) throw new FridayError(`There's no server "${name}". \`friday server\` lists them.`);
     if (part === 'show') {
       c.say(title(ctx, name, 'an MCP server in every harness'));
-      for (const l of rows(ctx, [['Command', now.join(' ')], ['In', list(cfg.harnesses.map((id) => getAdapter(ctx, id).name)) || 'no harness yet']])) c.say(l);
+      for (const l of rows(ctx, [['Command', now.join(' ')], ['In', list(cfg.harnesses.map((id) => harnessName(ctx, id))) || 'no harness yet']])) c.say(l);
       return 0;
     }
     if (!c.rest.length) return c.usage(`Say what starts it now: \`friday server update ${name} -- <command>...\``);
@@ -134,7 +134,7 @@ const server: Handler = (c) => {
     cfg.servers = others;
   }
   saveConfig(ctx, cfg);
-  const tools = cfg.harnesses.map((id) => getAdapter(ctx, id));
+  const tools = loadHarnesses(ctx).filter((a) => cfg.harnesses.includes(a.id));
   const warnings = tools.flatMap((a) => mcpWarnings(registerMcp(ctx, cfg, a)).map((w) => `${a.name}: ${w}`));
   if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: server ${part} ${name}`);
   c.say(part !== 'remove' ? `✓ ${part === 'add' ? 'Added' : 'Changed'} ${name} ${part === 'add' ? 'to' : 'in'} ${list(tools.map((a) => a.name)) || 'Friday'}. Open chats need a restart to see it.` : `✓ Took ${name} out of ${list(tools.map((a) => a.name)) || 'Friday'}`);
@@ -192,12 +192,12 @@ const adapter: Handler = (c) => {
   const id = c.pos[1];
   if (!id) return c.usage('Name the harness.');
   if (part === 'new') {
-    const file = newAdapter(ctx, id, { name: c.str('name'), like: c.str('like') });
+    const file = newHarness(ctx, id, { name: c.str('name'), like: c.str('like') });
     c.say(`✓ Started ${pretty(file, ctx)}`);
     c.say(`  Fill it in from its docs, then: \`friday harness check ${id}\``);
     return 0;
   }
-  const r = checkAdapter(ctx, loadConfig(ctx), id);
+  const r = checkHarness(ctx, loadConfig(ctx), id);
   for (const l of r.lines) c.say(l);
   c.say(r.problems ? `\n${plural(r.problems, 'thing')} to fix before it can be installed.` : `\n✓ Ready: \`friday harness add ${r.id}\`${r.warnings ? `. ${plural(r.warnings, 'thing')} to look at first.` : ''}`);
   return r.problems ? 1 : 0;

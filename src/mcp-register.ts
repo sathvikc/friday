@@ -4,7 +4,7 @@ import type { Ctx } from './context.js';
 import { type Config, saveConfig } from './config.js';
 import { findBin } from './fsx.js';
 import { selfArgv } from './self.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 
 export const MCP_NAME = 'friday';
 
@@ -54,35 +54,35 @@ export const SERVER_PRESETS: Record<string, { command: string[]; about: string }
   browser: { command: ['npx', '-y', '@playwright/mcp@latest'], about: "browser use (Microsoft's Playwright MCP)" },
 };
 
-const recordKey = (adapter: AdapterSpec, name: string) => (name === MCP_NAME ? adapter.id : `${adapter.id}/${name}`);
+const recordKey = (harness: HarnessSpec, name: string) => (name === MCP_NAME ? harness.id : `${harness.id}/${name}`);
 
 /** Register (or re-register, if the command changed) one server with one harness. */
-function registerOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string, command: string[]): McpReport {
-  const add = expand(adapter.mcp!.add, command, name);
-  const k = recordKey(adapter, name);
+function registerOne(ctx: Ctx, cfg: Config, harness: HarnessSpec, name: string, command: string[]): McpReport {
+  const add = expand(harness.mcp!.add, command, name);
+  const k = recordKey(harness, name);
   const recorded = cfg.mcp?.[k];
-  if (recorded && recorded.join('\0') === command.join('\0')) return { id: adapter.id, name, status: 'current' };
+  if (recorded && recorded.join('\0') === command.join('\0')) return { id: harness.id, name, status: 'current' };
   // A missing CLI is reported the same way in a dry run, so a preview matches what the sync would do.
-  if (!findBin(add[0]!, ctx)) return { id: adapter.id, name, status: 'no-cli', manual: display(add) };
-  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(add) };
-  exec(ctx, expand(adapter.mcp!.remove, command, name)); // replace any stale entry; fails harmlessly when none
+  if (!findBin(add[0]!, ctx)) return { id: harness.id, name, status: 'no-cli', manual: display(add) };
+  if (ctx.dryRun) return { id: harness.id, name, status: 'dry-run', manual: display(add) };
+  exec(ctx, expand(harness.mcp!.remove, command, name)); // replace any stale entry; fails harmlessly when none
   const r = exec(ctx, add);
-  if (!r.ok) return { id: adapter.id, name, status: 'failed', manual: display(add), detail: r.output.split('\n').slice(-3).join(' ') };
+  if (!r.ok) return { id: harness.id, name, status: 'failed', manual: display(add), detail: r.output.split('\n').slice(-3).join(' ') };
   cfg.mcp = { ...(cfg.mcp ?? {}), [k]: command };
   saveConfig(ctx, cfg);
-  return { id: adapter.id, name, status: 'registered' };
+  return { id: harness.id, name, status: 'registered' };
 }
 
-function unregisterOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string): McpReport | undefined {
-  const k = recordKey(adapter, name);
+function unregisterOne(ctx: Ctx, cfg: Config, harness: HarnessSpec, name: string): McpReport | undefined {
+  const k = recordKey(harness, name);
   if (!cfg.mcp?.[k]) return undefined;
-  const remove = expand(adapter.mcp!.remove, cfg.mcp[k]!, name);
-  if (ctx.dryRun) return { id: adapter.id, name, status: 'dry-run', manual: display(remove) };
+  const remove = expand(harness.mcp!.remove, cfg.mcp[k]!, name);
+  if (ctx.dryRun) return { id: harness.id, name, status: 'dry-run', manual: display(remove) };
   const r = exec(ctx, remove);
   const { [k]: _gone, ...rest } = cfg.mcp;
   cfg.mcp = rest;
   saveConfig(ctx, cfg);
-  return r.ok ? { id: adapter.id, name, status: 'removed' } : { id: adapter.id, name, status: 'failed', manual: display(remove), detail: r.output.split('\n').slice(-3).join(' ') };
+  return r.ok ? { id: harness.id, name, status: 'removed' } : { id: harness.id, name, status: 'failed', manual: display(remove), detail: r.output.split('\n').slice(-3).join(' ') };
 }
 
 /**
@@ -90,35 +90,35 @@ function unregisterOne(ctx: Ctx, cfg: Config, adapter: AdapterSpec, name: string
  * the same abilities (browser use, computer use, the company's own MCPs). Servers taken out of `servers`
  * are removed from the tool again; servers the user added to a tool by hand are never touched.
  */
-export function registerMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport[] {
-  if (!adapter.mcp || !adapter.capabilities.mcp) return [];
-  const out = [registerOne(ctx, cfg, adapter, MCP_NAME, serverCommand(ctx))];
-  for (const [name, command] of Object.entries(cfg.servers ?? {})) out.push(registerOne(ctx, cfg, adapter, name, command));
+export function registerMcp(ctx: Ctx, cfg: Config, harness: HarnessSpec): McpReport[] {
+  if (!harness.mcp || !harness.capabilities.mcp) return [];
+  const out = [registerOne(ctx, cfg, harness, MCP_NAME, serverCommand(ctx))];
+  for (const [name, command] of Object.entries(cfg.servers ?? {})) out.push(registerOne(ctx, cfg, harness, name, command));
   for (const k of Object.keys(cfg.mcp ?? {})) {
     const [id, name] = k.split('/');
-    if (id === adapter.id && name && !(name in (cfg.servers ?? {}))) {
-      const r = unregisterOne(ctx, cfg, adapter, name);
+    if (id === harness.id && name && !(name in (cfg.servers ?? {}))) {
+      const r = unregisterOne(ctx, cfg, harness, name);
       if (r) out.push(r);
     }
   }
   return out;
 }
 
-export function unregisterMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec): McpReport[] {
-  if (!adapter.mcp) return [];
+export function unregisterMcp(ctx: Ctx, cfg: Config, harness: HarnessSpec): McpReport[] {
+  if (!harness.mcp) return [];
   return Object.keys(cfg.mcp ?? {})
-    .filter((k) => k === adapter.id || k.startsWith(`${adapter.id}/`))
-    .flatMap((k) => unregisterOne(ctx, cfg, adapter, k.split('/')[1] ?? MCP_NAME) ?? []);
+    .filter((k) => k === harness.id || k.startsWith(`${harness.id}/`))
+    .flatMap((k) => unregisterOne(ctx, cfg, harness, k.split('/')[1] ?? MCP_NAME) ?? []);
 }
 
 /** Put a harness's servers back as `then` had them, for a restore: only where its settings file isn't in the backup itself. */
-export function restoreMcp(ctx: Ctx, cfg: Config, adapter: AdapterSpec, then: Record<string, string[]>): McpReport[] {
-  if (!adapter.mcp || adapter.mcp.backup !== false) return [];
-  const mine = (all: Record<string, string[]>) => Object.keys(all).filter((k) => k === adapter.id || k.startsWith(`${adapter.id}/`));
+export function restoreMcp(ctx: Ctx, cfg: Config, harness: HarnessSpec, then: Record<string, string[]>): McpReport[] {
+  if (!harness.mcp || harness.mcp.backup !== false) return [];
+  const mine = (all: Record<string, string[]>) => Object.keys(all).filter((k) => k === harness.id || k.startsWith(`${harness.id}/`));
   const name = (k: string) => k.split('/')[1] ?? MCP_NAME;
   return [
-    ...mine(cfg.mcp ?? {}).filter((k) => !then[k]).flatMap((k) => unregisterOne(ctx, cfg, adapter, name(k)) ?? []),
-    ...mine(then).map((k) => registerOne(ctx, cfg, adapter, name(k), then[k]!)),
+    ...mine(cfg.mcp ?? {}).filter((k) => !then[k]).flatMap((k) => unregisterOne(ctx, cfg, harness, name(k)) ?? []),
+    ...mine(then).map((k) => registerOne(ctx, cfg, harness, name(k), then[k]!)),
   ];
 }
 

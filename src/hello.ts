@@ -1,6 +1,6 @@
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { exists } from './fsx.js';
 import { describeRunner } from './models.js';
 import { type JobRunner, type Runner, runHeadless, runnerCtx, spendCall } from './runner.js';
@@ -36,7 +36,7 @@ export function troubleIn(message: string): Trouble {
   return 'other';
 }
 
-function explain(a: AdapterSpec, r: JobRunner, message: string): Hello {
+function explain(a: HarnessSpec, r: JobRunner, message: string): Hello {
   const trouble = troubleIn(message);
   const said = message.replace(/^.*? exited \S+:\s*/, '').trim();
   const model = r.model ?? 'its default model';
@@ -53,7 +53,7 @@ function explain(a: AdapterSpec, r: JobRunner, message: string): Hello {
 }
 
 /** One small model call. Counted against the day's budget, once there is a home to count it in. */
-export function sayHello(ctx: Ctx, cfg: Config, a: AdapterSpec, r: JobRunner, run: Runner = runHeadless): Hello {
+export function sayHello(ctx: Ctx, cfg: Config, a: HarnessSpec, r: JobRunner, run: Runner = runHeadless): Hello {
   const quiet = runnerCtx({ ...ctx, out: () => {}, env: { FRIDAY_RUNNER_TIMEOUT: SECONDS, ...ctx.env } }, cfg);
   if (exists(ctx.fridayHome) && !ctx.dryRun) spendCall(ctx, cfg);
   let result: Hello = { ok: true };

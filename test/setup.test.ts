@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { getAdapter } from '../src/adapters/registry.js';
+import { getHarness } from '../src/harnesses/registry.js';
 import { renderInstructions } from '../src/instructions.js';
 import { parseArgs } from '../src/args.js';
 import { HANDLERS, run } from '../src/cli.js';
@@ -17,7 +17,7 @@ import { readIdeas, waitingForUser } from '../src/ideas.js';
 import { applyDistilled, distillPrompt, knownFor, proposals, runJob } from '../src/job.js';
 import { learnProfile } from '../src/learned.js';
 import { newer, noteUpdate, updateNotice } from '../src/notice.js';
-import { detectAdapter } from '../src/presence.js';
+import { detectHarness } from '../src/presence.js';
 import { type AnswerState, keysIn, press, pressAnswer, readAnswer } from '../src/prompts.js';
 import { addDigestLine, digestLines } from '../src/programs.js';
 import { keptReplies } from '../src/review.js';
@@ -384,10 +384,10 @@ test('uninstall removes the folders Friday made and only those, and what it left
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'devin', 'codex', '--no-mcp');
   assert.ok(fs.existsSync(path.join(home, '.config/devin/AGENTS.md')));
-  assert.equal(detectAdapter(ctx, getAdapter(ctx, 'devin')).detected, false, "Friday's own files are no sign of Devin");
+  assert.equal(detectHarness(ctx, getHarness(ctx, 'devin')).detected, false, "Friday's own files are no sign of Devin");
   assert.match((await runOut(ctx, 'doctor')).join('\n'), /Devin, Codex: has Friday's files, but isn't on this computer/);
   put(path.join(home, '.config/devin/config.json'), '{"theme":"dark"}');
-  assert.equal(detectAdapter(ctx, getAdapter(ctx, 'devin')).detected, true, "a file of Devin's own is");
+  assert.equal(detectHarness(ctx, getHarness(ctx, 'devin')).detected, true, "a file of Devin's own is");
   fs.rmSync(path.join(home, '.config/devin/config.json'));
   await run(['uninstall'], ctx);
   assert.deepEqual(fs.readdirSync(home).sort(), ['.agents', '.friday'], 'every folder Friday made is gone; one that was there stays');
@@ -438,7 +438,7 @@ test('setup: one that is not on the list gets a prompt that adds it, and the gui
 
 test('hello: a failed test says what went wrong and what to do, with the harness\'s own words', async () => {
   const { ctx } = sandbox();
-  const claude = getAdapter(ctx, 'claude');
+  const claude = getHarness(ctx, 'claude');
   const cases: Array<[string, string, RegExp]> = [
     ['Claude Code exited 1: Not logged in · Please run /login · Claude Code doesn\'t recognize the model "x"', 'sign-in', /isn't signed in[\s\S]*claude auth login/],
     ['Claude Code exited 1: There\'s an issue with the selected model (x). It may not exist or you may not have access to it.', 'model', /doesn't take the model "x"/],
@@ -688,8 +688,8 @@ test('purpose: every harness is told what `remember` in it means, by command and
   for (const id of ['devin', 'copilot', 'codex', 'claude']) {
     for (const lean of [[], [id]]) {
       const cfg = { ...loadConfig(ctx), command: 'friday', lean: { harnesses: lean } };
-      const byCommand = renderInstructions(ctx, { ...cfg, mcp: {} }, getAdapter(ctx, id));
-      const byMcp = renderInstructions(ctx, { ...cfg, mcp: { [id]: ['friday', 'mcp'] } }, getAdapter(ctx, id));
+      const byCommand = renderInstructions(ctx, { ...cfg, mcp: {} }, getHarness(ctx, id));
+      const byMcp = renderInstructions(ctx, { ...cfg, mcp: { [id]: ['friday', 'mcp'] } }, getHarness(ctx, id));
       const soul = (t: string) => t.indexOf(id === 'claude' ? '@~/.friday/SOUL.md' : PURPOSE);
       assert.ok(soul(byCommand) > 0 && byCommand.indexOf('- `friday remember "<one line>"') > soul(byCommand), id);
       assert.ok(soul(byMcp) > 0 && byMcp.indexOf('Use the `friday` MCP tools (`recall`, `remember`') > soul(byMcp), id);
@@ -789,7 +789,7 @@ test('learned: chats build USER, MEMORY and SOUL below what the user wrote, whic
   learnProfile(ctx, cfg, [{ file: 'user', text: 'Has two staff' }, { file: 'soul', text: 'Likes short answers' }, { file: 'memory', text: 'The shop opens at 7' }]);
   const user = read('.friday/USER.md')!;
   assert.ok(user.indexOf('I run a small bakery') < user.indexOf('## Learned from your chats') && user.indexOf('## Learned from your chats') < user.indexOf('- Has two staff'));
-  assert.match(renderInstructions(ctx, cfg, getAdapter(ctx, 'claude')), /the line above wins/, 'a tool that imports the files is told which part wins');
+  assert.match(renderInstructions(ctx, cfg, getHarness(ctx, 'claude')), /the line above wins/, 'a tool that imports the files is told which part wins');
   // Taught later: still above the learned part.
   await cli(ctx, 'teach', '--as', 'user', 'I live in Ghent');
   const later = read('.friday/USER.md')!;

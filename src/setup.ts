@@ -1,9 +1,9 @@
 import { type Ctx, pretty } from './context.js';
 import { type Config, DEFAULT_CONFIG, loadConfig, markApplied, saveConfig, tryConfig } from './config.js';
-import type { AdapterSpec, ModelInfo } from './adapters/types.js';
-import { harnessPrompt } from './adapters/check.js';
-import { loadAdapters } from './adapters/registry.js';
-import { arrived, detectAdapter, listed } from './presence.js';
+import type { HarnessSpec, ModelInfo } from './harnesses/types.js';
+import { harnessPrompt } from './harnesses/check.js';
+import { loadHarnesses } from './harnesses/registry.js';
+import { arrived, detectHarness, listed } from './presence.js';
 import { archiveSessions } from './archive.js';
 import { command, findCli, waitForCli } from './clis.js';
 import { withBackup } from './backup.js';
@@ -12,7 +12,7 @@ import { sayHello } from './hello.js';
 import { gitCommit } from './git.js';
 import { initHome } from './home.js';
 import { importFrom } from './import.js';
-import { addHarness, installAdapter, installWarnings, removeHarness, uninstallAdapter } from './install.js';
+import { addHarness, installHarness, installWarnings, removeHarness, uninstallHarness } from './install.js';
 import { mcpWarnings, registerMcp, unregisterMcp } from './mcp-register.js';
 import { cleanForPrompt, curatedPath, dayKey, identityName, teach } from './memory.js';
 import { splitLearned } from './learned.js';
@@ -21,7 +21,7 @@ import { ask, type Choice, confirm, pickMany, pickOne } from './prompts.js';
 import { type JobRunner, runnerCtx } from './runner.js';
 import { applySchedule, scheduleProblem } from './schedule.js';
 import { addToPath, ensureLauncher, otherNote, pathCommand, shellProfile } from './self.js';
-import { adapterSources, isJobRun } from './transcripts.js';
+import { harnessSources, isJobRun } from './transcripts.js';
 import { list, plural, rows, say, size, step, style, title } from './ui.js';
 
 /**
@@ -30,9 +30,9 @@ import { list, plural, rows, say, size, step, style, title } from './ui.js';
  * does, has a default Enter keeps, and names the command that changes it later.
  */
 export interface Choices {
-  tools: AdapterSpec[];
+  tools: HarnessSpec[];
   /** Picked, but not on this computer yet: Friday adds itself once they are. */
-  waiting: AdapterSpec[];
+  waiting: HarnessSpec[];
   /** A harness Friday doesn't know: setup ends with a prompt that adds it. */
   other?: string;
   name: string;
@@ -54,11 +54,11 @@ export const BACKFILL_DAYS = 90;
 /** What setup starts from: the tools found and the safe answers, or how Friday is set up now. */
 export function defaultChoices(ctx: Ctx): Choices {
   const cfg = tryConfig(ctx);
-  const all = loadAdapters(ctx);
+  const all = loadHarnesses(ctx);
   const have = cfg?.harnesses ?? [];
   const job = cfg?.job ?? DEFAULT_CONFIG.job;
   return {
-    tools: all.filter((a) => (have.length ? have.includes(a.id) : detectAdapter(ctx, a).detected)),
+    tools: all.filter((a) => (have.length ? have.includes(a.id) : detectHarness(ctx, a).detected)),
     waiting: all.filter((a) => cfg?.waiting.includes(a.id)),
     name: cfg ? identityName(ctx) : 'Friday',
     about: '',
@@ -72,39 +72,39 @@ export function defaultChoices(ctx: Ctx): Choices {
 
 /** Move the harnesses that turned up since they were picked over to the ones Friday goes into now. */
 function welcome(ctx: Ctx, c: Choices): void {
-  const here = c.waiting.filter((a) => detectAdapter(ctx, a).detected);
+  const here = c.waiting.filter((a) => detectHarness(ctx, a).detected);
   if (!here.length) return;
   c.waiting = c.waiting.filter((a) => !here.includes(a));
-  c.tools = loadAdapters(ctx).flatMap((a) => [...c.tools, ...here].filter((t) => t.id === a.id));
+  c.tools = loadHarnesses(ctx).flatMap((a) => [...c.tools, ...here].filter((t) => t.id === a.id));
 }
 
 /** Harnesses that can work in the background: the ones with a terminal command, installed yet or not. */
-export const backgroundTools = (tools: AdapterSpec[]): AdapterSpec[] => tools.filter((a) => a.headless);
+export const backgroundTools = (tools: HarnessSpec[]): HarnessSpec[] => tools.filter((a) => a.headless);
 
 const TYPE = '\0type';
 const DEFAULT = '\0default';
 
 /** A harness whose command is here, installing it along the way when it isn't; null when the person skips. */
-async function pickTool(ctx: Ctx, tools: AdapterSpec[]): Promise<AdapterSpec | null> {
+async function pickTool(ctx: Ctx, tools: HarnessSpec[]): Promise<HarnessSpec | null> {
   for (;;) {
-    let adapter = tools[0]!;
+    let harness = tools[0]!;
     if (tools.length > 1) {
       const have = tools.map((a) => !!findCli(ctx, a));
       say(ctx, '\n  Which harness should do it?');
-      adapter = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `needs its ${command(a)} command first`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
+      harness = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `needs its ${command(a)} command first`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
     }
-    const next = await waitForCli(ctx, adapter, tools.length > 1);
-    if (next !== 'other') return next === 'ready' ? adapter : null;
+    const next = await waitForCli(ctx, harness, tools.length > 1);
+    if (next !== 'other') return next === 'ready' ? harness : null;
   }
 }
 
-async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<JobRunner | null> {
+async function pickRunner(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): Promise<JobRunner | null> {
   for (;;) {
-    const adapter = await pickTool(ctx, tools);
-    if (!adapter) return null;
+    const harness = await pickTool(ctx, tools);
+    if (!harness) return null;
     for (;;) {
-      const runner = await pickModel(ctx, cfg, adapter);
-      const next = await tryOut(ctx, cfg, adapter, runner, tools.length > 1);
+      const runner = await pickModel(ctx, cfg, harness);
+      const next = await tryOut(ctx, cfg, harness, runner, tools.length > 1);
       if (next === 'keep') return runner;
       if (next === 'harness') break;
       if (next === 'skip') return null;
@@ -113,7 +113,7 @@ async function pickRunner(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<
 }
 
 /** Offer to test what was picked, right there, and on a failure what to do about it. */
-async function tryOut(ctx: Ctx, cfg: Config, a: AdapterSpec, r: JobRunner, others: boolean): Promise<'keep' | 'model' | 'harness' | 'skip'> {
+async function tryOut(ctx: Ctx, cfg: Config, a: HarnessSpec, r: JobRunner, others: boolean): Promise<'keep' | 'model' | 'harness' | 'skip'> {
   say(ctx);
   if (!(await confirm(ctx, 'Test it now? I ask it to say hello, which is one small model call.', true))) return 'keep';
   for (;;) {
@@ -132,36 +132,36 @@ async function tryOut(ctx: Ctx, cfg: Config, a: AdapterSpec, r: JobRunner, other
   }
 }
 
-async function pickModel(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Promise<JobRunner> {
-  const known = adapter.models?.discover || adapter.models?.known ? step(ctx, `Asking ${adapter.name} for its models`, () => modelsFor(runnerCtx(ctx, cfg), cfg, adapter), (m) => (m.length ? `${adapter.name} lists ${plural(m.length, 'model')}` : `${adapter.name} didn't list its models`)) : modelsFor(ctx, cfg, adapter);
-  const rec = adapter.headless!.recommended;
-  say(ctx, `\n  Which model of ${adapter.name}?`);
-  if (!known.length) say(ctx, `  ${adapter.name} doesn't tell me which models you have, so its default is the safe pick. To use another, type its name exactly as ${adapter.name} shows it.`);
-  if (adapter.models?.find) say(ctx, `  To see them yourself: ${adapter.models.find}`);
+async function pickModel(ctx: Ctx, cfg: Config, harness: HarnessSpec): Promise<JobRunner> {
+  const known = harness.models?.discover || harness.models?.known ? step(ctx, `Asking ${harness.name} for its models`, () => modelsFor(runnerCtx(ctx, cfg), cfg, harness), (m) => (m.length ? `${harness.name} lists ${plural(m.length, 'model')}` : `${harness.name} didn't list its models`)) : modelsFor(ctx, cfg, harness);
+  const rec = harness.headless!.recommended;
+  say(ctx, `\n  Which model of ${harness.name}?`);
+  if (!known.length) say(ctx, `  ${harness.name} doesn't tell me which models you have, so its default is the safe pick. To use another, type its name exactly as ${harness.name} shows it.`);
+  if (harness.models?.find) say(ctx, `  To see them yourself: ${harness.models.find}`);
   const hint = (m: ModelInfo) => [m.name && m.name !== m.id ? m.name : '', m.price ? `$${m.price.input} / $${m.price.output} per million tokens` : ''].filter(Boolean).join(', ');
   const choices: Array<Choice<string>> = [
     ...(rec?.model ? [{ label: rec.model, hint: 'suggested: the cheapest that does this well', value: rec.model, on: true }] : []),
     ...known.filter((m) => m.id !== rec?.model).slice(0, 12).map((m) => ({ label: m.id, hint: hint(m), value: m.id })),
-    { label: 'Its default model', hint: `whatever ${adapter.name} uses when you don't pick`, value: DEFAULT, on: !rec?.model },
-    ...(adapter.headless!.model ? [{ label: 'Type a name', value: TYPE }] : []),
+    { label: 'Its default model', hint: `whatever ${harness.name} uses when you don't pick`, value: DEFAULT, on: !rec?.model },
+    ...(harness.headless!.model ? [{ label: 'Type a name', value: TYPE }] : []),
   ];
   let model = await pickOne(ctx, choices);
   if (model === TYPE) {
     model = (await ask(ctx, 'Model name')) || DEFAULT;
-    if (model !== DEFAULT && known.length && !known.some((m) => m.id === model)) say(ctx, `  ! "${model}" isn't on ${adapter.name}'s list. It may still work; the test shows it.`);
+    if (model !== DEFAULT && known.length && !known.some((m) => m.id === model)) say(ctx, `  ! "${model}" isn't on ${harness.name}'s list. It may still work; the test shows it.`);
   }
-  const runner: JobRunner = { tool: adapter.id, ...(model === DEFAULT ? {} : { model }) };
+  const runner: JobRunner = { tool: harness.id, ...(model === DEFAULT ? {} : { model }) };
   const info = known.find((m) => m.id === model);
-  const setting = info?.tiers && adapter.headless!.tier ? 'tier' : info?.efforts?.length && adapter.headless!.effort ? 'effort' : undefined;
+  const setting = info?.tiers && harness.headless!.tier ? 'tier' : info?.efforts?.length && harness.headless!.effort ? 'effort' : undefined;
   if (setting) {
     const suggested = rec?.model === model ? rec?.[setting] : setting === 'effort' ? 'low' : undefined;
     const values = (setting === 'tier' ? info!.tiers! : info!.efforts!);
     say(ctx, setting === 'tier' ? `\n  Which profile? ${model} picks a model for each request itself, so it takes a profile in place of an effort.` : '\n  How much effort? Low is enough for this, and the cheapest.');
     const at = Math.max(0, values.indexOf(suggested ?? values[0]!));
     runner[setting] = await pickOne(ctx, values.map((v, i) => ({ label: v, hint: v === suggested ? 'suggested' : '', value: v, on: i === at })));
-  } else if (adapter.headless!.effort) {
+  } else if (harness.headless!.effort) {
     // It takes an effort but doesn't say which its models accept.
-    say(ctx, `\n  How much effort? ${adapter.name} doesn't say which efforts this model takes, so its own default is the safe pick.`);
+    say(ctx, `\n  How much effort? ${harness.name} doesn't say which efforts this model takes, so its own default is the safe pick.`);
     const effort = await pickOne(ctx, [{ label: 'Its default', value: '', on: true }, ...['low', 'medium', 'high'].map((v) => ({ label: v, value: v }))]);
     if (effort) runner.effort = effort;
   }
@@ -169,7 +169,7 @@ async function pickModel(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Promise<J
 }
 
 /** Ask which harnesses do background work, with which model, and how they share it. None picked: the person skipped. */
-export async function pickRunners(ctx: Ctx, cfg: Config, tools: AdapterSpec[]): Promise<{ runners: JobRunner[]; order: Config['job']['order'] }> {
+export async function pickRunners(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): Promise<{ runners: JobRunner[]; order: Config['job']['order'] }> {
   const runners: JobRunner[] = [];
   const name = (r: JobRunner) => describeRunner(r, tools.find((a) => a.id === r.tool)?.name);
   do {
@@ -230,15 +230,15 @@ const learning = (c: Choices): string => {
 };
 
 /** How many chats a harness has here, and their size on disk. Only looks at the files, so it is quick. */
-function chatsIn(ctx: Ctx, a: AdapterSpec): { chats: number; bytes: number } {
-  const all = adapterSources(ctx, a).filter((s) => !isJobRun(s.cwd()));
+function chatsIn(ctx: Ctx, a: HarnessSpec): { chats: number; bytes: number } {
+  const all = harnessSources(ctx, a).filter((s) => !isJobRun(s.cwd()));
   return { chats: new Set(all.map((s) => s.key)).size, bytes: all.reduce((n, s) => n + s.bytes, 0) };
 }
 
 function steps(ctx: Ctx): Step[] {
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
   const counted = new Map<string, ReturnType<typeof chatsIn>>();
-  const count = (a: AdapterSpec) => counted.get(a.id) ?? counted.set(a.id, chatsIn(ctx, a)).get(a.id)!;
+  const count = (a: HarnessSpec) => counted.get(a.id) ?? counted.set(a.id, chatsIn(ctx, a)).get(a.id)!;
   const chats = (c: Choices) => c.tools.reduce((n, a) => n + count(a).chats, 0);
   const noteFiles = (c: Choices) => [...new Set(c.tools.flatMap((a) => importFrom(quiet(ctx), a).files.map((f) => f.source)))];
   const notes = (c: Choices) => noteFiles(c).length;
@@ -251,15 +251,15 @@ function steps(ctx: Ctx): Step[] {
       ask: async (c) => {
         const all = listed(ctx, cfg);
         for (;;) {
-          const row = (a: AdapterSpec): Choice<AdapterSpec | null> => ({
+          const row = (a: HarnessSpec): Choice<HarnessSpec | null> => ({
             label: a.name,
-            hint: cfg.harnesses.includes(a.id) ? "I'm in it" : detectAdapter(ctx, a).detected ? 'found' : 'not on this computer',
+            hint: cfg.harnesses.includes(a.id) ? "I'm in it" : detectHarness(ctx, a).detected ? 'found' : 'not on this computer',
             value: a,
             on: c.tools.includes(a) || c.waiting.includes(a),
           });
           const answer = await pickMany(ctx, [...all.map(row), { label: "Mine isn't listed", hint: 'I give you a prompt that adds it', value: null, on: !!c.other, apart: true }]);
           const picked = answer.filter((a) => a !== null);
-          const missing = picked.filter((a) => !detectAdapter(ctx, a).detected);
+          const missing = picked.filter((a) => !detectHarness(ctx, a).detected);
           c.tools = picked.filter((a) => !missing.includes(a));
           c.waiting = [];
           if (missing.length) await askMissing(ctx, c, missing, missing.every((a) => cfg.harnesses.includes(a.id)));
@@ -269,7 +269,7 @@ function steps(ctx: Ctx): Step[] {
         }
       },
       answer: (c) => {
-        const out = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
+        const out = loadHarnesses(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
         return [
           c.tools.length ? list(c.tools.map((t) => t.name)) : 'None yet',
           ...(c.waiting.length ? [`${list(c.waiting.map((t) => t.name))} once ${c.waiting.length > 1 ? 'they are' : 'it is'} on this computer`] : []),
@@ -384,7 +384,7 @@ function steps(ctx: Ctx): Step[] {
 }
 
 /** Harnesses that were picked but aren't here: nothing is written for them, unless the person knows better. `kept`: Friday is in them already, so staying is the answer Enter gives. */
-async function askMissing(ctx: Ctx, c: Choices, missing: AdapterSpec[], kept: boolean): Promise<void> {
+async function askMissing(ctx: Ctx, c: Choices, missing: HarnessSpec[], kept: boolean): Promise<void> {
   const one = missing.length === 1;
   say(ctx, `\n  I can't find ${list(missing.map((a) => a.name))} on this computer.`);
   const next = await pickOne<'wait' | 'leave' | 'anyway'>(ctx, [
@@ -393,7 +393,7 @@ async function askMissing(ctx: Ctx, c: Choices, missing: AdapterSpec[], kept: bo
     { label: `${one ? 'It is' : 'They are'} here`, hint: `I missed ${one ? 'it' : 'them'}, so add me anyway`, value: 'anyway', on: kept },
   ]);
   if (next === 'wait') c.waiting = missing;
-  if (next === 'anyway') c.tools = loadAdapters(ctx).flatMap((a) => [...c.tools, ...missing].filter((t) => t.id === a.id));
+  if (next === 'anyway') c.tools = loadHarnesses(ctx).flatMap((a) => [...c.tools, ...missing].filter((t) => t.id === a.id));
 }
 
 /** Walk through setup. Returns the answers once the person confirms them, or null when they stop. */
@@ -444,7 +444,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   ensureLauncher(ctx);
   if (c.path && addToPath(ctx, c.path)) say(ctx, `  ✓ The \`friday\` command: in ${pretty(c.path, ctx)}`);
 
-  const leaving = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
+  const leaving = loadHarnesses(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
   const { backup } = withBackup(ctx, cfg, 'install', [...c.tools, ...leaving], () => {
     for (const a of leaving) {
       const r = takeOut(ctx, cfg, a);
@@ -468,7 +468,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   if (c.learn.runners.length) cfg.job.runners = c.learn.runners;
   if (!ctx.dryRun) {
     saveConfig(ctx, cfg);
-    if (c.oldChats && c.tools.some((a) => adapterSources(ctx, a).length)) step(ctx, 'Past chats: copying what you and the AI wrote', () => archiveSessions(ctx), (r) => `Past chats: ${plural(r.total, 'chat')} searchable${r.bytes ? `, ${size(r.bytes)}` : ''}`);
+    if (c.oldChats && c.tools.some((a) => harnessSources(ctx, a).length)) step(ctx, 'Past chats: copying what you and the AI wrote', () => archiveSessions(ctx), (r) => `Past chats: ${plural(r.total, 'chat')} searchable${r.bytes ? `, ${size(r.bytes)}` : ''}`);
   }
   const s = applySchedule(ctx, cfg, c.learn.on ? (c.oldChats ? c.learn.backfill : 0) : undefined);
   say(ctx, c.learn.on ? `  ✓ Learning: ${learning(c).replace('From', 'from')}` : '  · Learning: not now');
@@ -506,7 +506,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
 }
 
 /** Put Friday into one harness, a line per part as it is added. */
-export function addTool(ctx: Ctx, cfg: Config, a: AdapterSpec, mcp = true): void {
+export function addTool(ctx: Ctx, cfg: Config, a: HarnessSpec, mcp = true): void {
   say(ctx, `\n  ${style(ctx, 'bold', a.name)}`);
   const part = (what: string, where: string) => say(ctx, `    ✓ ${what.padEnd(14)}${where}`);
   // MCP first, so the instructions already point at the MCP tools.
@@ -516,14 +516,14 @@ export function addTool(ctx: Ctx, cfg: Config, a: AdapterSpec, mcp = true): void
     const on = reports.filter((r) => r.status === 'registered' || r.status === 'current');
     return on.length ? `${'MCP server'.padEnd(14)}${list(on.map((r) => r.name))}` : undefined;
   }, 4) : [];
-  const r = installAdapter(ctx, cfg, a, part);
+  const r = installHarness(ctx, cfg, a, part);
   for (const w of [...installWarnings(ctx, r), ...mcpWarnings(servers)]) say(ctx, `    ! ${w}`);
   cfg.waiting = cfg.waiting.filter((id) => id !== a.id);
   if (!ctx.dryRun) addHarness(ctx, cfg, a.id);
 }
 
 /** Add Friday to the harnesses that were picked before they were here and have turned up since. */
-export function addArrived(ctx: Ctx, cfg: Config): AdapterSpec[] {
+export function addArrived(ctx: Ctx, cfg: Config): HarnessSpec[] {
   const here = arrived(ctx, cfg);
   if (!here.length) return [];
   withBackup(ctx, cfg, 'install', here, () => {
@@ -537,11 +537,11 @@ export function addArrived(ctx: Ctx, cfg: Config): AdapterSpec[] {
 }
 
 /** Take Friday out of one harness. Returns the files it was in, and what couldn't be removed. */
-export function takeOut(ctx: Ctx, cfg: Config, a: AdapterSpec): { files: string[]; warnings: string[] } {
+export function takeOut(ctx: Ctx, cfg: Config, a: HarnessSpec): { files: string[]; warnings: string[] } {
   // Out of the list first, so a skills folder is cleaned once its last user goes.
   const before = [...cfg.harnesses];
   cfg.harnesses = cfg.harnesses.filter((h) => h !== a.id);
-  const files = uninstallAdapter(ctx, cfg, a);
+  const files = uninstallHarness(ctx, cfg, a);
   const failed = unregisterMcp(ctx, cfg, a).filter((r) => r.status === 'failed');
   if (ctx.dryRun) cfg.harnesses = before;
   else removeHarness(ctx, cfg, a.id);

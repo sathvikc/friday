@@ -7,8 +7,8 @@ import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
 import { chatsSince } from './config.js';
 import { listDir, readText } from './fsx.js';
-import { loadAdapters } from './adapters/registry.js';
-import type { AdapterSpec } from './adapters/types.js';
+import { loadHarnesses } from './harnesses/registry.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { queryTerms, rank, recencyWeight, stem } from './search.js';
 
 /**
@@ -26,7 +26,7 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  *
  * Not conversation, and skipped: whole files that are a subagent's thread (Codex guardian reviews and
  * spawned agents mark it in the first line, `payload.source.subagent`; Claude keeps them under
- * `subagents/`, excluded by the adapter); Claude's API replays (`api-request*` line types), compaction
+ * `subagents/`, excluded by the harness); Claude's API replays (`api-request*` line types), compaction
  * summaries, synthetic and API-error replies, and headless SDK runs (`entrypoint:"sdk-cli"`).
  */
 export interface Turn {
@@ -326,13 +326,13 @@ export interface SessionConversation {
 /**
  * One session's transcript as markdown in the friday-save-conversation format: every user and
  * assistant turn in order and word for word, consecutive assistant parts joined. `id` is the
- * session id the tool uses (adapter `transcripts.session.match`, where `{id}` stands for it).
+ * session id the tool uses (harness `transcripts.session.match`, where `{id}` stands for it).
  */
-export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionConversation | null {
+export function conversationFor(ctx: Ctx, a: HarnessSpec, id: string): SessionConversation | null {
   const match = a.transcripts?.session?.match;
   if (!match || !id) return null;
   const re = new RegExp(match.replace('{id}', escapeRe(id)).replace('{id8}', escapeRe(id.slice(0, 8))));
-  const sources = adapterSources(ctx, a)
+  const sources = harnessSources(ctx, a)
     .filter((src) => re.test(src.file))
     .sort((x, y) => (x.file < y.file ? -1 : 1));
   const turns = sources.flatMap((src) => src.turns({ dedupe: false }));
@@ -343,14 +343,14 @@ export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionCo
 
 /**
  * The calling session's own transcript. Finds it through the session id the tool puts in the
- * environment of commands it runs (adapter `transcripts.session.env`), trying the tool Friday
+ * environment of commands it runs (harness `transcripts.session.env`), trying the tool Friday
  * detected first. Returns null when no tool's session can be found, so the agent writes the
  * conversation out instead.
  */
 export function sessionConversation(ctx: Ctx, tool: string): SessionConversation | null {
-  const adapters = loadAdapters(ctx).filter((a) => a.transcripts?.session?.env && ctx.env[a.transcripts.session.env]);
-  adapters.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
-  for (const a of adapters) {
+  const harnesses = loadHarnesses(ctx).filter((a) => a.transcripts?.session?.env && ctx.env[a.transcripts.session.env]);
+  harnesses.sort((a, b) => Number(b.id === tool) - Number(a.id === tool));
+  for (const a of harnesses) {
     const found = conversationFor(ctx, a, ctx.env[a.transcripts!.session!.env!]!);
     if (found) return found;
   }
@@ -414,7 +414,7 @@ export interface TranscriptSource {
   mtime: Date;
   /** Its size on disk, tool output and all; for a session in a database, of its text. */
   bytes: number;
-  /** One conversation, even when it spans several files (adapter `transcripts.key`). */
+  /** One conversation, even when it spans several files (harness `transcripts.key`). */
   key: string;
   started: Date;
   /** The working directory the session ran in, when the transcript records one. */
@@ -446,8 +446,8 @@ export function transcriptCwd(file: string): string | undefined {
   }
 }
 
-/** One adapter's transcripts, subagent threads left out. */
-export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
+/** One harness's transcripts, subagent threads left out. */
+export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
   const t = a.transcripts;
   if (!t) return [];
   const out: TranscriptSource[] = [];
@@ -504,9 +504,9 @@ export function adapterSources(ctx: Ctx, a: AdapterSpec): TranscriptSource[] {
 /** Every harness's transcripts the user lets Friday read (`chats.since`), newest first; subagent threads are left out before the cap applies. */
 export function transcriptSources(ctx: Ctx, max = Infinity, tool?: string): TranscriptSource[] {
   const since = chatsSince(ctx)?.getTime() ?? 0;
-  return loadAdapters(ctx)
+  return loadHarnesses(ctx)
     .filter((a) => !tool || a.id === tool)
-    .flatMap((a) => adapterSources(ctx, a))
+    .flatMap((a) => harnessSources(ctx, a))
     .filter((s) => s.mtime.getTime() >= since)
     .sort((x, y) => y.mtime.getTime() - x.mtime.getTime())
     .slice(0, max);

@@ -103,7 +103,7 @@ export function without(text, lines) {
 }
 
 /** A new folder for one question: made-up memory, the stand-in for `friday`, and the harness's instruction file. */
-async function makeFolder(adapter, which, search) {
+async function makeFolder(harness, which, search) {
   const { createCtx } = await load('context.js');
   const { initHome } = await load('home.js');
   const { loadConfig } = await load('config.js');
@@ -135,7 +135,7 @@ ${search ? `if (a[0] === 'recall') {
     const { notes } = JSON.parse(fs.readFileSync(new URL('../test/recall/dev.json', import.meta.url), 'utf8'));
     for (const n of notes) write(path.join(dir, '.friday', 'memory', 'journal', `${n.date}.md`), `- 09:00 [${n.project}] ${n.text}\n`, 'a');
   }
-  const rendered = renderInstructions(ctx, { ...loadConfig(ctx), command: stub, mcp: {} }, adapter)
+  const rendered = renderInstructions(ctx, { ...loadConfig(ctx), command: stub, mcp: {} }, harness)
     // An import is read from the file it stands in, never from the person's own ~/.friday.
     .replaceAll('@~/.friday/', '@../../.friday/')
     .replaceAll('~/.friday', path.join(dir, '.friday'));
@@ -193,17 +193,17 @@ function start(argv, { cwd, env, input = '' }) {
 }
 
 /** Ask one question in a new folder. Returns the answer and what the stand-in was asked. */
-async function askOnce(adapter, which, question, pick) {
-  const h = HARNESSES[adapter.id];
+async function askOnce(harness, which, question, pick) {
+  const h = HARNESSES[harness.id];
   const { headlessEnv } = await load('runner.js');
   const { fileModeContent } = await load('instructions.js');
-  const { dir, stub, text } = await makeFolder(adapter, which, pick.search);
-  const home = path.join(BASE, adapter.id);
+  const { dir, stub, text } = await makeFolder(harness, which, pick.search);
+  const home = path.join(BASE, harness.id);
   try {
     h.prepare?.(home, stub);
-    write(h.file(dir, home), fileModeContent(adapter, text));
+    write(h.file(dir, home), fileModeContent(harness, text));
     const o = { ...pick, stub, prompt: question.replaceAll('{friday}', stub), promptFile: path.join(dir, 'prompt.txt'), out: path.join(dir, 'answer.txt') };
-    if (adapter.id === 'devin') fs.writeFileSync(o.promptFile, o.prompt);
+    if (harness.id === 'devin') fs.writeFileSync(o.promptFile, o.prompt);
     const env = { ...headlessEnv(process.env), FRIDAY_HOME: path.join(dir, '.friday'), ...h.env(home) };
     const r = start(h.argv(o), { cwd: dir, env, input: h.stdin ? o.prompt : '' });
     const answer = fs.existsSync(o.out) ? fs.readFileSync(o.out, 'utf8') : (r.stdout ?? '');
@@ -233,7 +233,7 @@ function devinStaysOut(home, env) {
 // ---------- the person's own files ----------
 
 /** A fingerprint of the person's memory and of the harness files Friday writes, to show at the end that none changed. */
-async function ownFiles(adapter) {
+async function ownFiles(harness) {
   const { createCtx, resolvePath } = await load('context.js');
   const ctx = createCtx();
   const seen = {};
@@ -248,7 +248,7 @@ async function ownFiles(adapter) {
     }
   };
   walk(ctx.fridayHome);
-  for (const spec of [adapter.instructions.path, adapter.hooks?.file, adapter.mcp?.backup === false ? undefined : adapter.mcp?.config]) if (spec) add(resolvePath(spec, ctx));
+  for (const spec of [harness.instructions.path, harness.hooks?.file, harness.mcp?.backup === false ? undefined : harness.mcp?.config]) if (spec) add(resolvePath(spec, ctx));
   return seen;
 }
 
@@ -287,7 +287,7 @@ async function main() {
     return 1;
   }
   const { createCtx } = await load('context.js');
-  const { BUILTIN_ADAPTERS } = await load('adapters/builtin.js');
+  const { BUILTIN_HARNESSES } = await load('harnesses/builtin.js');
   const { findBin } = await load('fsx.js');
   const { pickOne, ask, confirm } = await load('prompts.js');
   const ctx = createCtx();
@@ -296,7 +296,7 @@ async function main() {
     return 1;
   }
 
-  const here = BUILTIN_ADAPTERS.filter((a) => HARNESSES[a.id] && findBin(HARNESSES[a.id].argv({ stub: '' })[0], ctx));
+  const here = BUILTIN_HARNESSES.filter((a) => HARNESSES[a.id] && findBin(HARNESSES[a.id].argv({ stub: '' })[0], ctx));
   if (v.harness && !HARNESSES[v.harness]) {
     say(`Not a harness this knows: ${v.harness}. It is one of ${Object.keys(HARNESSES).join(', ')}.`);
     return 1;
@@ -307,11 +307,11 @@ async function main() {
   }
   say(`This asks a harness the same questions twice: ${v.search ? 'told to search its memory with one wording, and with three' : 'without the new lines about what your AI is here for, and with them'}.\n`);
   if (!v.harness) say('Which harness?');
-  const adapter = v.harness ? here.find((a) => a.id === v.harness) : await pickOne(ctx, here.map((a) => ({ label: a.name, value: a })));
+  const harness = v.harness ? here.find((a) => a.id === v.harness) : await pickOne(ctx, here.map((a) => ({ label: a.name, value: a })));
   let model = v.model;
   if (!model && ctx.interactive && !v.yes) {
-    say(`\nWhich model? ${adapter.models?.find ?? ''}`);
-    model = await ask(ctx, `Its name, or Enter for ${adapter.name}'s own default`);
+    say(`\nWhich model? ${harness.models?.find ?? ''}`);
+    model = await ask(ctx, `Its name, or Enter for ${harness.name}'s own default`);
   }
   const runs = Math.max(1, Math.trunc(Number(v.runs ?? 1)) || 1);
   let cases = all.filter((c) => !v.only || c.id === v.only);
@@ -320,49 +320,49 @@ async function main() {
     return 1;
   }
 
-  const h = HARNESSES[adapter.id];
-  const home = path.join(BASE, adapter.id);
+  const h = HARNESSES[harness.id];
+  const home = path.join(BASE, harness.id);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const { headlessEnv } = await load('runner.js');
   const env = { ...headlessEnv(process.env), ...h.env(home) };
   const needsSignIn = () => {
     const own = h.signIn(home).includes(home);
-    say(`\n${adapter.name} isn't signed in${own ? ' for the test. It keeps its sign-in in the folder that also holds your own instructions, so the test needs one of its own' : ''}. Sign in, then run this again:\n\n  ${h.signIn(home)}\n`);
+    say(`\n${harness.name} isn't signed in${own ? ' for the test. It keeps its sign-in in the folder that also holds your own instructions, so the test needs one of its own' : ''}. Sign in, then run this again:\n\n  ${h.signIn(home)}\n`);
     if (own) say('Your usual sign-in stays as it is. `--clean` removes the one for the test.');
     return 1;
   };
   if (h.signedIn && start(h.signedIn, { cwd: os.tmpdir(), env }).status !== 0) return needsSignIn();
-  if (adapter.id === 'devin' && !devinStaysOut(home, env)) {
+  if (harness.id === 'devin' && !devinStaysOut(home, env)) {
     say("\nThis Devin still reads your own instructions when it is pointed at a test folder, so the two versions can't be told apart. Nothing was asked.");
     return 1;
   }
 
   const total = 1 + cases.length * 2 * runs;
-  say(`\n${adapter.name}, ${model || 'its default model'}${v.effort ? `, ${v.effort} effort` : ''}`);
+  say(`\n${harness.name}, ${model || 'its default model'}${v.effort ? `, ${v.effort} effort` : ''}`);
   for (const c of cases) say(`  ${c.id.padEnd(12)} ${c.what}`);
-  say(`\nThat starts ${adapter.name} ${plural(total, 'time')}: one check, then ${plural(cases.length, 'question')} × 2 versions × ${plural(runs, 'run')}. Each start is at least one model call, and usually two or three when it saves something. They count against your plan.`);
+  say(`\nThat starts ${harness.name} ${plural(total, 'time')}: one check, then ${plural(cases.length, 'question')} × 2 versions × ${plural(runs, 'run')}. Each start is at least one model call, and usually two or three when it saves something. They count against your plan.`);
   say('Your own Friday memory and harness settings are not used.');
   if (!v.yes && !(await confirm(ctx, 'Start?', false))) {
     say('Nothing was asked.');
     return 0;
   }
 
-  const before = await ownFiles(adapter);
+  const before = await ownFiles(harness);
   const pick = { model: model || undefined, effort: v.effort, search: v.search };
   // One start that shows the sign-in, the model name and whether it may run the stand-in, before the rest is spent.
-  const check = await askOnce(adapter, 'old', 'Run this command and tell me what it prints: {friday} recall hello', pick);
+  const check = await askOnce(harness, 'old', 'Run this command and tell me what it prints: {friday} recall hello', pick);
   if (check.error) {
     if (/not logged in|no authentication|please run \/login|sign in|log in|unauthori[sz]ed|not authenticated/i.test(check.error)) return needsSignIn();
-    say(`\n${adapter.name} couldn't answer, so it stopped after one start:\n  ${short(check.error)}`);
+    say(`\n${harness.name} couldn't answer, so it stopped after one start:\n  ${short(check.error)}`);
     return 1;
   }
   if (!check.calls.length && v.search) {
-    say(`\n! ${adapter.name} didn't run the stand-in for \`friday\`, so it can't search here. Nothing more was asked.`);
+    say(`\n! ${harness.name} didn't run the stand-in for \`friday\`, so it can't search here. Nothing more was asked.`);
     return 1;
   }
   if (!check.calls.length) {
     cases = cases.filter((c) => !c.saves);
-    say(`\n! ${adapter.name} didn't run the stand-in for \`friday\`, so the questions about saving are left out.`);
+    say(`\n! ${harness.name} didn't run the stand-in for \`friday\`, so the questions about saving are left out.`);
     if (!cases.length) return 1;
   }
 
@@ -375,7 +375,7 @@ async function main() {
       if (stuck()) break;
       // Which version goes first changes every time, so a slow or limited stretch doesn't hit only one.
       for (const which of (run + all.indexOf(c)) % 2 ? ['old', 'new'] : ['new', 'old']) {
-        const r = await askOnce(adapter, which, c.ask, pick);
+        const r = await askOnce(harness, which, c.ask, pick);
         results.push({ case: c.id, which, run, ...r, good: r.error || !r.answer ? undefined : c.good(r) });
         say(`  ${String(++n).padStart(3)}  ${c.id.padEnd(12)} ${(which === 'old' ? without : withThem).padEnd(without.length)}  ${r.error ? `failed: ${short(r.error)}` : results.at(-1).good === undefined ? 'no answer' : results.at(-1).good ? 'good' : 'not'}`);
       }
@@ -398,16 +398,16 @@ async function main() {
   if (runs < 5) say(`${plural(runs, 'run')} each shows that it works, not which version is better: the same question can go either way. \`--runs 5\` is ${1 + cases.length * 10} starts.`);
   say('Good and not are told by words in the answer, so read the ones that surprise you.');
 
-  const file = path.join(BASE, 'results', `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}-${adapter.id}.md`);
+  const file = path.join(BASE, 'results', `${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}-${harness.id}.md`);
   write(
     file,
-    `# ${adapter.name}, ${model || 'default model'}\n\n${results
+    `# ${harness.name}, ${model || 'default model'}\n\n${results
       .map((r) => `## ${r.case}, ${r.which === 'old' ? without : withThem}, run ${r.run}: ${r.error ? 'failed' : r.good ? 'good' : 'not'}\n\n${all.find((c) => c.id === r.case).ask}\n\n${(r.error ?? r.answer).replace(/^/gm, '> ')}\n${r.calls.map((c) => `\nRan: friday ${c.join(' ')}\n`).join('')}`)
       .join('\n')}`,
   );
   say(`Every answer: ${file}`);
 
-  const after = await ownFiles(adapter);
+  const after = await ownFiles(harness);
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((f) => before[f] !== after[f]);
   say(changed.length ? `! These files of yours changed while it ran. Friday's own background work does that too:\n${changed.map((f) => `  ${f}`).join('\n')}` : 'Your own Friday memory and harness settings are as they were.');
   return 0;

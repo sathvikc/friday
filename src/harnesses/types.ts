@@ -49,12 +49,14 @@ export interface TranscriptInput {
 }
 
 /**
- * An adapter is pure data, so new tools can be added without code: drop a JSON file with this
- * shape into ~/.friday/adapters/. Built-in adapters use exactly the same format.
+ * A harness is pure data, so new ones can be added without code: drop a JSON file with this shape into
+ * ~/.friday/harnesses/. The built-in ones use exactly the same format.
  */
-export interface AdapterSpec {
+export interface HarnessSpec {
   id: string;
   name: string;
+  /** The file it was read from, for one of the user's own. Friday fills it in. */
+  file?: string;
   /** Lower installs first and wins ties. */
   priority?: number;
   /** `env`: a variable the tool sets for the commands it runs, so a note says where it came from. */
@@ -189,7 +191,7 @@ export interface AdapterSpec {
   };
   /** Extra lines appended to this harness's rendered instructions. */
   overlay?: string;
-  /** Where the facts in this spec come from, shown by `friday adapters`. */
+  /** Where the facts in this spec come from, shown by `friday harness --json`. */
   sources?: string[];
   notes?: string[];
 }

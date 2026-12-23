@@ -8,7 +8,7 @@ import { migrateLayout } from './layout.js';
 import { skillsSourceDir } from './memory.js';
 import { describeRunner } from './models.js';
 import { jobState, suggestedRunners } from './runner.js';
-import { getAdapter } from './adapters/registry.js';
+import { harnessName } from './harnesses/registry.js';
 import { SKILLS } from './templates.js';
 
 /**
@@ -48,7 +48,7 @@ function upgradeConfig(ctx: Ctx): string | undefined {
   cfg.version = 2;
   saveConfig(ctx, cfg);
   if (!running || chose || !cfg.job.runners.length) return undefined;
-  const who = cfg.job.runners.map((r) => describeRunner(r, getAdapter(ctx, r.tool).name)).join(', then ');
+  const who = cfg.job.runners.map((r) => describeRunner(r, harnessName(ctx, r.tool))).join(', then ');
   return `Background learning was already on, with ${who}. It stays that way. \`friday agent update learning\` picks other harnesses or models, \`friday agent off learning\` turns it off.`;
 }
 

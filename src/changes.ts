@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { type Ctx, type FileChange, pretty, resolvePath } from './context.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { instructionTarget } from './instructions.js';
 
 /**
@@ -74,12 +74,12 @@ type Kind = 'instructions' | 'skills' | 'hooks' | 'subagents' | 'sandbox' | 'oth
 
 const inside = (file: string, dir: string) => file === dir || file.startsWith(dir + path.sep);
 
-function kindOf(ctx: Ctx, adapter: AdapterSpec, file: string): { kind: Kind; root?: string } {
-  if (file === instructionTarget(ctx, adapter) || file === resolvePath(adapter.instructions.path, ctx)) return { kind: 'instructions' };
-  if (adapter.skills && inside(file, resolvePath(adapter.skills.dir, ctx))) return { kind: 'skills', root: resolvePath(adapter.skills.dir, ctx) };
-  if (adapter.hooks && file === resolvePath(adapter.hooks.file, ctx)) return { kind: 'hooks' };
-  if (adapter.agents && inside(file, resolvePath(adapter.agents.dir, ctx))) return { kind: 'subagents', root: resolvePath(adapter.agents.dir, ctx) };
-  if (adapter.sandbox && file === resolvePath(adapter.sandbox.config, ctx)) return { kind: 'sandbox' };
+function kindOf(ctx: Ctx, harness: HarnessSpec, file: string): { kind: Kind; root?: string } {
+  if (file === instructionTarget(ctx, harness) || file === resolvePath(harness.instructions.path, ctx)) return { kind: 'instructions' };
+  if (harness.skills && inside(file, resolvePath(harness.skills.dir, ctx))) return { kind: 'skills', root: resolvePath(harness.skills.dir, ctx) };
+  if (harness.hooks && file === resolvePath(harness.hooks.file, ctx)) return { kind: 'hooks' };
+  if (harness.agents && inside(file, resolvePath(harness.agents.dir, ctx))) return { kind: 'subagents', root: resolvePath(harness.agents.dir, ctx) };
+  if (harness.sandbox && file === resolvePath(harness.sandbox.config, ctx)) return { kind: 'sandbox' };
   return { kind: 'other' };
 }
 
@@ -95,12 +95,12 @@ const signed = (c: FileChange) => {
  * One tool's changes: a line per kind, files with their line counts, skills and subagents by name and what
  * happened to each; and the changed lines of each file, for whoever asks to see them.
  */
-export function describeChanges(ctx: Ctx, adapter: AdapterSpec, changes: FileChange[]): { summary: string[]; diff: string[] } {
+export function describeChanges(ctx: Ctx, harness: HarnessSpec, changes: FileChange[]): { summary: string[]; diff: string[] } {
   const out: string[] = [];
   const diff: string[] = [];
   const by = new Map<Kind, Array<FileChange & { root?: string }>>();
   for (const c of changes) {
-    const { kind, root } = kindOf(ctx, adapter, c.path);
+    const { kind, root } = kindOf(ctx, harness, c.path);
     if (kind === 'other') continue;
     if (path.basename(c.path) === '.friday-managed') continue; // Friday's own marker, not content
     (by.get(kind) ?? by.set(kind, []).get(kind)!).push({ ...c, root });

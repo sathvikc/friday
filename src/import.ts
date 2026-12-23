@@ -5,7 +5,7 @@ import { extractBlock, removeBlock } from './block.js';
 import { readText, removePath, writeText } from './fsx.js';
 import { journalAppend } from './memory.js';
 import { importsDir } from './layout.js';
-import type { AdapterSpec } from './adapters/types.js';
+import type { HarnessSpec } from './harnesses/types.js';
 
 /**
  * `friday harness import`: copy what a tool already knows about the user into ~/.friday/memory/imports/<harness>/.
@@ -94,11 +94,11 @@ export interface ImportReport {
   removed: string[];
 }
 
-export function importFrom(ctx: Ctx, adapter: AdapterSpec): ImportReport {
-  const report: ImportReport = { tool: adapter.id, files: [], removed: [] };
-  const dir = path.join(importsDir(ctx), adapter.id);
+export function importFrom(ctx: Ctx, harness: HarnessSpec): ImportReport {
+  const report: ImportReport = { tool: harness.id, files: [], removed: [] };
+  const dir = path.join(importsDir(ctx), harness.id);
   const keep = new Set<string>();
-  for (const spec of adapter.import?.files ?? []) {
+  for (const spec of harness.import?.files ?? []) {
     for (const source of expandGlob(resolvePath(spec, ctx))) {
       // Friday's own files (friday.md, friday.instructions.md) are what it renders, not what the user knows.
       if (/^friday[.-]/i.test(path.basename(source))) continue;
@@ -120,7 +120,7 @@ export function importFrom(ctx: Ctx, adapter: AdapterSpec): ImportReport {
   }
   const n = report.files.filter((f) => f.status !== 'same').length;
   if ((n || report.removed.length) && !ctx.dryRun) {
-    journalAppend(ctx, `[friday] imported ${report.files.length} file(s) from ${adapter.name} into imports/${adapter.id}/`);
+    journalAppend(ctx, `[friday] imported ${report.files.length} file(s) from ${harness.name} into imports/${harness.id}/`);
   }
   return report;
 }

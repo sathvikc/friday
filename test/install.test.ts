@@ -229,11 +229,11 @@ test('dry-run writes nothing', async () => {
   assert.deepEqual(JSON.parse(read('.friday/friday.json')!).harnesses, []);
 });
 
-test('custom adapters from ~/.friday/adapters/*.json', async () => {
+test('custom harnesses from ~/.friday/harnesses/*.json', async () => {
   const { ctx, read, home } = sandbox();
   await cli(ctx, 'init');
   put(
-    path.join(home, '.friday/adapters/acme.json'),
+    path.join(home, '.friday/harnesses/acme.json'),
     JSON.stringify({
       id: 'acme',
       name: 'Acme Internal Agent',
@@ -248,17 +248,66 @@ test('custom adapters from ~/.friday/adapters/*.json', async () => {
   assert.ok(text.includes(' remember "'));
   assert.ok(text.includes('## In Acme Internal Agent'));
   assert.ok(!text.includes('friday-remember'), 'skills line hidden when the tool has no skills');
-  const invalid = JSON.parse(read('.friday/adapters/acme.json')!);
-  invalid.transcripts = { dir: '~/.acme/sessions', match: '\\.jsonl$', keyNamespace: 42 };
-  put(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(invalid));
-  await assert.rejects(cli(ctx, 'adapters'), /keyNamespace must be a non-empty string/);
+  // Its own row, and not a second time among the ones Friday knows but doesn't list.
+  assert.equal((await runOut(ctx, 'harness')).join('\n').split('Acme Internal Agent').length, 2);
+
+  // The folder before 0.10.0 still counts, and isn't moved: an older Friday looks only there. The new one wins.
+  const older = (name: string) => put(path.join(home, '.friday/adapters/acme.json'), read('.friday/harnesses/acme.json')!.replace('Acme Internal Agent', name));
+  older('Acme Old');
+  assert.match((await runOut(ctx, 'harness')).join('\n'), /Acme Internal Agent/);
+  fs.rmSync(path.join(home, '.friday/harnesses/acme.json'));
+  await cli(ctx, 'sync');
+  assert.match((await runOut(ctx, 'harness')).join('\n'), /Acme Old/);
+  assert.ok(read('.acme/RULES.md')!.includes('## In Acme Old') && read('.friday/adapters/acme.json'));
+  await assert.rejects(cli(ctx, 'harness', 'new', 'acme'), /adapters\/acme\.json already exists|adapters\\acme\.json already exists/);
 });
 
-test('adapter new and check: a tool Friday does not ship, started from a built-in, checked before install', async () => {
+test('a harness file with a mistake is left out, and every command goes on and names the file and the mistake', async () => {
+  const { ctx, home, read } = sandbox();
+  const mine = path.join(home, '.friday/harnesses/acme.json');
+  const spec = { id: 'acme', name: 'Acme', detect: { paths: ['~/.acme'] }, instructions: { mode: 'block', path: '~/.acme/RULES.md' }, capabilities: { mcp: false, hooks: false, skills: false, headless: false, transcripts: false } };
+  put(mine, JSON.stringify(spec));
+  await cli(ctx, 'install', 'acme', 'codex', '--anyway', '--no-mcp');
+  const before = read('.acme/RULES.md');
+  const mistakes: Array<[string, RegExp]> = [
+    ['{ "id": "acme", ', /it isn't valid JSON/],
+    ['[]', /one \{ … \} object/],
+    [JSON.stringify({ ...spec, hooks: { format: 'yaml', file: '~/.acme/h.yaml', events: {} } }), /hooks\.format must be/],
+    [JSON.stringify({ ...spec, transcripts: { dir: '~/.acme/s', match: '\\.jsonl$', keyNamespace: 42 } }), /keyNamespace must be a non-empty string/],
+    [JSON.stringify({ ...spec, detect: { paths: '~/.acme' } }), /detect\.paths must be a list of paths/],
+    [JSON.stringify({ ...spec, mcp: { add: 'acme mcp add' } }), /mcp\.add must be a list of words; mcp\.remove must be a list of words; mcp\.config must be a path/],
+  ];
+  for (const [text, says] of mistakes) {
+    put(mine, text);
+    for (const command of ['status', 'doctor', 'sync', 'harness', 'diff']) {
+      const out = (await runOut(ctx, command)).join('\n');
+      if (command !== 'diff') assert.match(out, new RegExp(`acme\\.json can't be used, so acme is left out: .*${says.source}`), command);
+      assert.match(out, /Codex|up to date/, command);
+    }
+    await cli(ctx, 'remember', 'The till closes at six');
+    assert.equal(runHook(ctx, loadConfig(ctx), 'start', 'acme', { session_id: 'x', cwd: home }), '');
+    await assert.rejects(cli(ctx, 'harness', 'show', 'acme'), says);
+    await assert.rejects(cli(ctx, 'harness', 'add', 'acme'), says);
+    assert.equal(read('.acme/RULES.md'), before, 'what was written there stays until the file is right');
+  }
+  assert.ok(read('.codex/AGENTS.md')!.includes('The till closes at six'));
+
+  // One that stands in for a built-in takes that one out too: the built-in's own paths could be the wrong place.
+  put(path.join(home, '.friday/harnesses/codex.json'), '{');
+  const codex = read('.codex/AGENTS.md');
+  await cli(ctx, 'remember', 'Closed on Sundays');
+  assert.equal(read('.codex/AGENTS.md'), codex);
+  fs.rmSync(path.join(home, '.friday/harnesses/codex.json'));
+  put(mine, JSON.stringify(spec));
+  await cli(ctx, 'sync');
+  assert.ok(read('.acme/RULES.md')!.includes('Closed on Sundays') && read('.codex/AGENTS.md')!.includes('Closed on Sundays'));
+});
+
+test('harness new and check: a tool Friday does not ship, started from a built-in, checked before install', async () => {
   const { ctx, read, home } = sandbox();
   await cli(ctx, 'init');
-  await cli(ctx, 'adapter', 'new', 'acme', '--like', 'codex', '--name', 'Acme Agent');
-  const spec = JSON.parse(read('.friday/adapters/acme.json')!);
+  await cli(ctx, 'harness', 'new', 'acme', '--like', 'codex', '--name', 'Acme Agent');
+  const spec = JSON.parse(read('.friday/harnesses/acme.json')!);
   assert.equal(spec.name, 'Acme Agent');
   assert.equal(spec.instructions.path, '~/.acme/AGENTS.md', "every path moves off Codex's own files");
   assert.deepEqual([spec.agents.dir, spec.hooks.file, spec.mcp.config, spec.transcripts.dir], ['~/.acme/agents', '~/.acme/hooks.json', '~/.acme/config.toml', '~/.acme/sessions']);
@@ -266,15 +315,15 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   assert.deepEqual([spec.mcp.add[0], spec.headless.argv[0]], ['acme', 'acme']);
   assert.equal(spec.sandbox, undefined, "Codex's sandbox setting isn't copied");
 
-  await cli(ctx, 'adapter', 'new', 'acme-copilot', '--like', 'copilot');
-  const copilotSpec = JSON.parse(read('.friday/adapters/acme-copilot.json')!);
+  await cli(ctx, 'harness', 'new', 'acme-copilot', '--like', 'copilot');
+  const copilotSpec = JSON.parse(read('.friday/harnesses/acme-copilot.json')!);
   assert.equal(copilotSpec.transcripts.sources, undefined, 'VS Code-specific transcript roots are not copied to unrelated tools');
   assert.ok(spec._todo.length);
-  await assert.rejects(cli(ctx, 'adapter', 'new', 'acme'), /already exists/);
-  await assert.rejects(cli(ctx, 'adapter', 'new', 'Acme!'), /lowercase/);
+  await assert.rejects(cli(ctx, 'harness', 'new', 'acme'), /already exists/);
+  await assert.rejects(cli(ctx, 'harness', 'new', 'Acme!'), /lowercase/);
 
   const lines: string[] = [];
-  const check = (id: string) => (lines.length = 0, run(['adapter', 'check', id], { ...ctx, out: (l) => lines.push(l) }));
+  const check = (id: string) => (lines.length = 0, run(['harness', 'check', id], { ...ctx, out: (l) => lines.push(l) }));
   assert.equal(await check('acme'), 0);
   const text = lines.join('\n');
   assert.match(text, /! _todo is still in the file/);
@@ -288,7 +337,7 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   spec.mcp.add = ['acme', 'mcp', 'add', 'friday'];
   delete spec.agents;
   delete spec.skills;
-  put(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(spec));
+  put(path.join(home, '.friday/harnesses/acme.json'), JSON.stringify(spec));
   assert.equal(await check('acme'), 1);
   const bad = lines.join('\n');
   assert.match(bad, /✗ instructions +~\/\.codex\/AGENTS\.md is Codex's file/);
@@ -297,7 +346,7 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   assert.match(bad, /✗ skills +capabilities\.skills is true but there is no skills\.dir/);
   assert.match(bad, /4 things to fix before it can be installed/);
   spec.hooks.format = 'gemini';
-  put(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(spec));
+  put(path.join(home, '.friday/harnesses/acme.json'), JSON.stringify(spec));
   assert.equal(await check('acme'), 1);
   assert.match(lines.join('\n'), /✗ hooks\.format must be "claude" or "copilot"/, 'reported, not thrown');
 
@@ -306,7 +355,7 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   fs.writeFileSync(path.join(home, '.acme/sessions/rollout-1.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: 'hi' } }) + '\n');
   const done = { ...spec, hooks: { ...spec.hooks, format: 'claude', file: '~/.acme/hooks.json' }, instructions: { mode: 'block', path: '~/.acme/AGENTS.md' }, mcp: undefined, capabilities: { ...spec.capabilities, mcp: false, skills: false }, sources: ['acme --help (1.2.0)'] };
   delete done._todo;
-  put(path.join(home, '.friday/adapters/acme.json'), JSON.stringify(done));
+  put(path.join(home, '.friday/harnesses/acme.json'), JSON.stringify(done));
   assert.equal(await check('acme'), 0);
   const good = lines.join('\n');
   assert.ok(!good.includes('✗'), good);
@@ -321,7 +370,7 @@ test('adapter new and check: a tool Friday does not ship, started from a built-i
   assert.match(lines[0]!, /^claude +Claude Code +\(built-in\)/);
 });
 
-test('friday-add-harness: the skill walks an agent from docs to a checked, installed adapter', async () => {
+test('friday-add-harness: the skill walks an agent from docs to a checked, installed harness', async () => {
   const { ctx, read } = sandbox();
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', '--no-mcp');

@@ -1,9 +1,9 @@
 import { goneFromFriday } from './gone.js';
 import { type Ctx, pretty } from './context.js';
 import { type Config, configPath, configProblems, editedByHand } from './config.js';
-import { loadAdapters } from './adapters/registry.js';
-import { arrived, detectAdapter } from './presence.js';
-import type { AdapterSpec } from './adapters/types.js';
+import { brokenHarnesses, loadHarnesses } from './harnesses/registry.js';
+import { arrived, detectHarness } from './presence.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { findCli, howToInstall } from './clis.js';
 import { extractBlock, wrapBlock } from './block.js';
 import { findBin, readText } from './fsx.js';
@@ -52,7 +52,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   for (const g of goneFromFriday(ctx, cfg)) bad(g.text);
   if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday agent update learning`');
 
-  for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));
+  for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.harness, true)) bad(howToInstall(ctx, r.harness));
   if (needsSchedule(ctx, cfg)) {
     const active = scheduleActive(ctx);
     if (active === false) bad(`${SCHEDULER_OFF}: \`friday sync\``);
@@ -70,15 +70,16 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   else if (isRepo(ctx)) good('Every change is kept: `friday undo --list`');
 
   section('Harnesses');
-  const all = loadAdapters(ctx);
+  const all = loadHarnesses(ctx);
+  for (const l of brokenHarnesses(ctx)) bad(l);
   for (const a of all.filter((x) => cfg.harnesses.includes(x.id))) checkTool(ctx, cfg, a, good, bad);
   if (!cfg.harnesses.length && !cfg.waiting.length) bad("Friday isn't in any harness yet: `friday install`");
-  const gone = all.filter((a) => cfg.harnesses.includes(a.id) && !detectAdapter(ctx, a).detected);
+  const gone = all.filter((a) => cfg.harnesses.includes(a.id) && !detectHarness(ctx, a).detected);
   if (gone.length) lines.push(`  · ${list(gone.map((a) => a.name))}: has Friday's files, but isn't on this computer that Friday can see. To take them out: \`friday harness remove ${gone.map((a) => a.id).join(' ')}\``);
   const here = arrived(ctx, cfg);
   for (const a of here) bad(`${a.name} is on this computer now: \`friday sync\` adds Friday to it`);
   for (const a of all.filter((x) => cfg.waiting.includes(x.id) && !here.includes(x))) lines.push(`  · ${a.name}: not on this computer yet, and nothing was written for it`);
-  const others = all.filter((a) => !cfg.harnesses.includes(a.id) && !cfg.waiting.includes(a.id) && detectAdapter(ctx, a).detected);
+  const others = all.filter((a) => !cfg.harnesses.includes(a.id) && !cfg.waiting.includes(a.id) && detectHarness(ctx, a).detected);
   if (others.length) lines.push(`  · Also on this computer: ${list(others.map((a) => a.name))}. Add one: \`friday harness add ${others[0]!.id}\``);
   if (cfg.harnesses.includes('copilot') && cfg.harnesses.includes('claude')) {
     lines.push("  · VS Code can also read Claude Code's rules. If Copilot shows Friday twice there, keep it in one of the two: `friday harness remove claude`");
@@ -87,7 +88,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   return { lines, problems };
 }
 
-function checkTool(ctx: Ctx, cfg: Config, a: AdapterSpec, good: (s: string) => void, bad: (s: string) => void): void {
+function checkTool(ctx: Ctx, cfg: Config, a: HarnessSpec, good: (s: string) => void, bad: (s: string) => void): void {
   const command = a.mcp?.add[0];
   const target = instructionTarget(ctx, a);
   const text = readText(target);

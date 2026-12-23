@@ -5,8 +5,8 @@ import { exists, isDir, isWriteDenied, listDir, readText, removePath, writeText 
 import { hasBlock, removeBlock, upsertBlock } from './block.js';
 import { fileModeContent, instructionTarget, renderInstructions, renderSkill } from './instructions.js';
 import { skillsSourceDir } from './memory.js';
-import { getAdapter, loadAdapters } from './adapters/registry.js';
-import type { AdapterSpec } from './adapters/types.js';
+import { brokenHarness, getHarness, loadHarnesses } from './harnesses/registry.js';
+import type { HarnessSpec } from './harnesses/types.js';
 import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-sandbox.js';
 import { scheduleFiles } from './schedule.js';
 import { isOurLauncher, launcherPath, pathFiles } from './self.js';
@@ -45,9 +45,9 @@ export function sourceSkills(ctx: Ctx): string[] {
   return listDir(dir).filter((n) => exists(path.join(dir, n, 'SKILL.md')));
 }
 
-function installSkills(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Pick<InstallReport, 'skillsDir' | 'skills' | 'skippedSkills'> {
-  if (!adapter.skills || !adapter.capabilities.skills) return { skills: [], skippedSkills: [] };
-  const dir = resolvePath(adapter.skills.dir, ctx);
+function installSkills(ctx: Ctx, cfg: Config, harness: HarnessSpec): Pick<InstallReport, 'skillsDir' | 'skills' | 'skippedSkills'> {
+  if (!harness.skills || !harness.capabilities.skills) return { skills: [], skippedSkills: [] };
+  const dir = resolvePath(harness.skills.dir, ctx);
   const names = sourceSkills(ctx);
   const skills: string[] = [];
   const skippedSkills: string[] = [];
@@ -73,29 +73,29 @@ function installSkills(ctx: Ctx, cfg: Config, adapter: AdapterSpec): Pick<Instal
 }
 
 /** Write everything a harness gets. `tell` hears of each part as it is in place: what it is, and how much of it where. */
-export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tell: (part: string, where: string) => void = () => {}): InstallReport {
-  const target = instructionTarget(ctx, adapter);
-  const body = renderInstructions(ctx, cfg, adapter);
+export function installHarness(ctx: Ctx, cfg: Config, harness: HarnessSpec, tell: (part: string, where: string) => void = () => {}): InstallReport {
+  const target = instructionTarget(ctx, harness);
+  const body = renderInstructions(ctx, cfg, harness);
   const existing = readText(target);
-  const next = adapter.instructions.mode === 'file' ? fileModeContent(adapter, body) : upsertBlock(existing, body);
+  const next = harness.instructions.mode === 'file' ? fileModeContent(harness, body) : upsertBlock(existing, body);
   // Before it is written over: lines someone added to Friday's part, there.
-  const pulled = pullBack(ctx, adapter, existing, next);
+  const pulled = pullBack(ctx, harness, existing, next);
   const changed = writeText(ctx, target, next);
   tell('Instructions', pretty(target, ctx));
-  const skills = installSkills(ctx, cfg, adapter);
+  const skills = installSkills(ctx, cfg, harness);
   if (skills.skills.length) tell('Skills', `${skills.skills.length} in ${pretty(skills.skillsDir!, ctx)}`);
-  const sandbox = allowSandboxWrites(ctx, adapter);
-  const hooks = installHooks(ctx, cfg, adapter);
+  const sandbox = allowSandboxWrites(ctx, harness);
+  const hooks = installHooks(ctx, cfg, harness);
   if (hooks && (hooks.events.length || hooks.user.length)) tell('Hooks', `${hooks.events.length + hooks.user.length} in ${pretty(hooks.file, ctx)}`);
-  const agents = installSubagents(ctx, adapter);
-  if (agents?.written.length) tell('Subagents', `${agents.written.length} in ${pretty(resolvePath(adapter.agents!.dir, ctx), ctx)}`);
-  return { id: adapter.id, target, changed, pulled, ...skills, sandbox, hooks, agents };
+  const agents = installSubagents(ctx, harness);
+  if (agents?.written.length) tell('Subagents', `${agents.written.length} in ${pretty(resolvePath(harness.agents!.dir, ctx), ctx)}`);
+  return { id: harness.id, target, changed, pulled, ...skills, sandbox, hooks, agents };
 }
 
 /** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
-function allowSandboxWrites(ctx: Ctx, adapter: AdapterSpec): InstallReport['sandbox'] {
-  if (adapter.sandbox?.format !== 'codex-toml') return undefined;
-  const file = resolvePath(adapter.sandbox.config, ctx);
+function allowSandboxWrites(ctx: Ctx, harness: HarnessSpec): InstallReport['sandbox'] {
+  if (harness.sandbox?.format !== 'codex-toml') return undefined;
+  const file = resolvePath(harness.sandbox.config, ctx);
   const existing = readText(file);
   const edit = ensureWritableRoot(existing ?? '', ctx.fridayHome);
   if (edit.status === 'added') writeText(ctx, file, edit.text);
@@ -108,13 +108,13 @@ function allowSandboxWrites(ctx: Ctx, adapter: AdapterSpec): InstallReport['sand
   return { file, status: edit.status, snippet };
 }
 
-export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): string[] {
+export function uninstallHarness(ctx: Ctx, cfg: Config, harness: HarnessSpec): string[] {
   const touched: string[] = [];
-  const candidates = [resolvePath(adapter.instructions.path, ctx), ...(adapter.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
+  const candidates = [resolvePath(harness.instructions.path, ctx), ...(harness.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
   for (const file of candidates) {
     const text = readText(file);
     if (!hasBlock(text)) continue;
-    if (adapter.instructions.mode === 'file') {
+    if (harness.instructions.mode === 'file') {
       removePath(ctx, file);
     } else {
       const rest = removeBlock(text!);
@@ -124,8 +124,8 @@ export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): s
     touched.push(file);
   }
 
-  if (adapter.sandbox?.format === 'codex-toml') {
-    const file = resolvePath(adapter.sandbox.config, ctx);
+  if (harness.sandbox?.format === 'codex-toml') {
+    const file = resolvePath(harness.sandbox.config, ctx);
     const text = readText(file);
     if (text !== null) {
       const rest = removeWritableRoot(text, ctx.fridayHome);
@@ -137,15 +137,15 @@ export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): s
     }
   }
 
-  if (uninstallHooks(ctx, adapter)) touched.push(resolvePath(adapter.hooks!.file, ctx));
-  touched.push(...removeSubagents(ctx, adapter));
+  if (uninstallHooks(ctx, harness)) touched.push(resolvePath(harness.hooks!.file, ctx));
+  touched.push(...removeSubagents(ctx, harness));
 
-  if (adapter.skills) {
-    const dir = resolvePath(adapter.skills.dir, ctx);
+  if (harness.skills) {
+    const dir = resolvePath(harness.skills.dir, ctx);
     const sharedWith = cfg.harnesses
-      .filter((id) => id !== adapter.id)
-      .map((id) => loadAdapters(ctx).find((a) => a.id === id))
-      .filter((a): a is AdapterSpec => !!a?.skills && resolvePath(a.skills.dir, ctx) === dir);
+      .filter((id) => id !== harness.id)
+      .map((id) => loadHarnesses(ctx).find((a) => a.id === id))
+      .filter((a): a is HarnessSpec => !!a?.skills && resolvePath(a.skills.dir, ctx) === dir);
     if (!sharedWith.length) {
       for (const name of listDir(dir)) {
         if (exists(path.join(dir, name, MANAGED_MARKER)) && removePath(ctx, path.join(dir, name))) touched.push(path.join(dir, name));
@@ -158,7 +158,7 @@ export function uninstallAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec): s
 export function addHarness(ctx: Ctx, cfg: Config, id: string): void {
   if (cfg.harnesses.includes(id)) return;
   cfg.harnesses.push(id);
-  const order = loadAdapters(ctx).map((a) => a.id);
+  const order = loadHarnesses(ctx).map((a) => a.id);
   cfg.harnesses.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   saveConfig(ctx, cfg);
 }
@@ -181,21 +181,21 @@ export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean 
   const reports: InstallReport[] = [];
   const denied: string[] = [];
   for (const id of cfg.harnesses) {
-    let adapter: AdapterSpec;
+    let harness: HarnessSpec;
     try {
-      adapter = getAdapter(ctx, id);
+      harness = getHarness(ctx, id);
     } catch (e) {
       if (e instanceof FridayError) {
-        ctx.out(`  ! ${id} was skipped: Friday doesn't know this harness. Its file in ~/.friday/adapters may be gone.`);
+        ctx.out(`  ! ${brokenHarness(ctx, id) ?? `${id} was skipped: Friday doesn't know this harness. Its file in ~/.friday/harnesses may be gone.`}`);
         continue;
       }
       throw e;
     }
     try {
-      reports.push(installAdapter(ctx, cfg, adapter));
+      reports.push(installHarness(ctx, cfg, harness));
     } catch (e) {
       if (!opts.tolerateDenied || !isWriteDenied(e)) throw e;
-      denied.push(adapter.id);
+      denied.push(harness.id);
     }
   }
   const marker = path.join(ctx.fridayHome, PENDING_SYNC);
@@ -215,7 +215,7 @@ export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
     ...r.skippedSkills.map((s) => `Skill ${s} was left alone: you have one with that name that isn't Friday's.`),
     ...(r.agents?.skipped ?? []).map((a) => `Subagent ${a} was left alone: you have one with that name that isn't Friday's.`),
   ];
-  if (r.pulled?.length) out.push(`${pulledWords(r.pulled.length, getAdapter(ctx, r.id).name)}.`);
+  if (r.pulled?.length) out.push(`${pulledWords(r.pulled.length, getHarness(ctx, r.id).name)}.`);
   if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${pretty(r.hooks.file, ctx)} isn't valid JSON. Fix it, then run \`friday sync\`.`);
   if (r.hooks?.notice) out.push(r.hooks.notice);
   if (r.sandbox?.snippet) out.push(`To let this harness save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
@@ -244,8 +244,8 @@ export function footprint(ctx: Ctx, cfg: Config): FootprintEntry[] {
     out.push(e);
   };
   // Tools that have Friday first: a skills folder can be shared with one that doesn't.
-  const inUse = (a: AdapterSpec) => cfg.harnesses.includes(a.id);
-  for (const a of loadAdapters(ctx).sort((x, y) => Number(inUse(y)) - Number(inUse(x)))) {
+  const inUse = (a: HarnessSpec) => cfg.harnesses.includes(a.id);
+  for (const a of loadHarnesses(ctx).sort((x, y) => Number(inUse(y)) - Number(inUse(x)))) {
     for (const file of [resolvePath(a.instructions.path, ctx), ...(a.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))]) {
       if (hasBlock(readText(file))) add({ tool: a.id, kind: a.instructions.mode === 'file' ? 'instructions' : 'managed block', path: file });
     }

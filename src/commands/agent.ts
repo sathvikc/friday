@@ -48,7 +48,7 @@ function listAgents(c: Call, cfg: Config): void {
   const runners = jobRunners(ctx, cfg);
   c.say();
   for (const l of rows(ctx, [
-    ['Done by', runners.length ? `${runners.map((r) => describeRunner(r, r.adapter.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today` : 'no harness picked yet: `friday agent update learning`'],
+    ['Done by', runners.length ? `${runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today` : 'no harness picked yet: `friday agent update learning`'],
     ...(open.length ? [['Found', `${plural(open.length, 'thing')} for you: \`friday review\``] as [string, string]] : []),
   ])) c.say(l);
   c.say(own.length ? '\nMore about one: `friday agent show <name>`' : '\nMake your own: `friday agent add "every weekday at 8, remind me to plan the day"`');

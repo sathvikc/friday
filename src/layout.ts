@@ -13,7 +13,7 @@
  *     imports/<harness>/                    what each harness knew before Friday
  *   inbox/                               what waits on the user or the next session (prep/ holds plans)
  *   skills/ tools/ agents/ hooks/ programs/   what the user or their agents built
- *   instructions/ adapters/              only when the user customises them
+ *   instructions/ harnesses/             only when the user customises them
  *
  * Old homes are moved on the next run (`migrateLayout`), once, without losing a line.
  */

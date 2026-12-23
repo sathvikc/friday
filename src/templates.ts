@@ -380,9 +380,9 @@ description: Add an AI harness Friday doesn't support yet (a new AI app, command
 ---
 # Add a harness to Friday
 
-Friday reaches a harness (an AI app or agent) through an adapter: one JSON file in \`~/.friday/adapters/<id>.json\` that says where the harness reads its global instructions, skills, subagents, hooks, MCP servers and sessions. No code. A wrong path writes into the wrong place, so every value comes from its own docs or CLI, never a guess.
+Friday knows a harness (an AI app or agent) from one JSON file, \`~/.friday/harnesses/<id>.json\` that says where it reads its global instructions, skills, subagents, hooks, MCP servers and sessions. No code. A wrong path writes into the wrong place, so every value comes from its own docs or CLI, never a guess.
 
-1. **Is it already there?** \`{{cmd}} harness\`. If it is listed but a path moved, copy its entry from \`{{cmd}} harness --json\` into \`~/.friday/adapters/<id>.json\` with the same id and fix that path.
+1. **Is it already there?** \`{{cmd}} harness\`. If it is listed but a path moved, copy its entry from \`{{cmd}} harness --json\` into \`~/.friday/harnesses/<id>.json\` with the same id and fix that path.
 2. **Start the file.** \`{{cmd}} harness new <id> --like <closest>\` copies the shape of the built-in it most resembles (\`claude\` for Claude-style settings hooks, \`copilot\` for a hook file of its own, \`codex\` for TOML agents and AGENTS.md, \`devin\` for a config.json); without \`--like\` you get a bare skeleton. Paths start under \`~/.<id>\`.
 3. **Find each part**, user-level (global) only, never a project file such as a repo's AGENTS.md. Use, in this order: its help (\`<harness> --help\`, \`<harness> help config\`, \`<harness> mcp --help\`), its official docs, its changelog. If you are running inside that harness, also look at what it gave you: the instruction files named in your context and \`env\` (session id variables).
    - **instructions:** the one global file it always loads. \`"mode": "file"\` when it loads every .md in a folder (Friday owns its own file there), \`"block"\` when there is one file the user also writes in. \`imports\` only if it documents \`@file\` style imports.
@@ -396,7 +396,7 @@ Friday reaches a harness (an AI app or agent) through an adapter: one JSON file 
 4. **Check it.** \`{{cmd}} harness check <id>\` until it reports no problems. It refuses a path another harness owns, and says which folders don't exist, which programs aren't on PATH and how many sessions it can read.
 5. **Install.** \`{{cmd}} install <id> --dry-run\` to show the user the files it will write, then on their yes \`{{cmd}} install <id>\`. If it says the harness isn't on this computer though it is, \`detect\` in the file is wrong; fix that.
 6. **Prove it loaded.** In the new harness, start a session and ask what it knows about the user, or use its own listing (\`instruction list\`, \`rules list\`, \`skills list\` or the like). If Friday's rules don't show, the instructions path is wrong; fix it, \`{{cmd}} sync\`.
-7. **Tell the user** what works now (memory, skills, hooks, MCP, sessions), what you left out and why, and that the adapter is theirs to share: the JSON file is all another person needs.
+7. **Tell the user** what works now (memory, skills, hooks, MCP, sessions), what you left out and why, and that the file is theirs to share: it is all another person needs.
 `,
 
   'friday-save-conversation': `---

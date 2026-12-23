@@ -8,12 +8,12 @@ import { appendText, cacheFile, ensureDir, exists, findBin, isDir, listDir, read
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir, notesForMessage, withoutAlso } from './memory.js';
 import { detectSource, formatSource, projectInfo, projectNames, type ProjectInfo } from './source.js';
-import { adapterSources, conversationFor, isJobRun } from './transcripts.js';
+import { harnessSources, conversationFor, isJobRun } from './transcripts.js';
 import { archiveSessions } from './archive.js';
 import { modelInstructions } from './instructions.js';
 import { adoptLegacyFacts, factsForSession } from './facts.js';
-import { loadAdapters } from './adapters/registry.js';
-import type { AdapterSpec, HookEvent, UserHookEvent } from './adapters/types.js';
+import { loadHarnesses } from './harnesses/registry.js';
+import type { HarnessSpec, HookEvent, UserHookEvent } from './harnesses/types.js';
 import { gitCommit } from './git.js';
 import { openItems } from './job.js';
 import { digestForSession } from './programs.js';
@@ -123,11 +123,11 @@ export function loadUserHooks(ctx: Ctx, onError?: (msg: string) => void): UserHo
 }
 
 /** The user's hooks this harness gets: enabled, meant for it, on an event it has. */
-export function userHooksFor(ctx: Ctx, adapter: AdapterSpec): Array<UserHook & { event: string; matcher?: string }> {
-  const names = adapter.hooks?.names ?? {};
+export function userHooksFor(ctx: Ctx, harness: HarnessSpec): Array<UserHook & { event: string; matcher?: string }> {
+  const names = harness.hooks?.names ?? {};
   return loadUserHooks(ctx)
-    .filter((h) => h.enabled && (!h.only || h.only.includes(adapter.id)) && names[h.on])
-    .map((h) => ({ ...h, event: names[h.on]!, matcher: h.on === 'pre-tool' || h.on === 'post-tool' ? (h.matchFor[adapter.id] ?? h.match) : undefined }));
+    .filter((h) => h.enabled && (!h.only || h.only.includes(harness.id)) && names[h.on])
+    .map((h) => ({ ...h, event: names[h.on]!, matcher: h.on === 'pre-tool' || h.on === 'post-tool' ? (h.matchFor[harness.id] ?? h.match) : undefined }));
 }
 
 export function userHookArgv(ctx: Ctx, name: string, tool: string): string[] {
@@ -229,31 +229,31 @@ export interface HookReport {
 }
 
 /** The events Friday installs for this harness: `start` and `prompt` always, capture events unless capture is off. */
-function wantedEvents(cfg: Config, adapter: AdapterSpec): Array<[HookEvent, string]> {
+function wantedEvents(cfg: Config, harness: HarnessSpec): Array<[HookEvent, string]> {
   if (!cfg.hooks) return [];
-  return (Object.entries(adapter.hooks!.events) as Array<[HookEvent, string]>).filter(([e]) => e === 'start' || e === 'prompt' || cfg.capture !== 'off');
+  return (Object.entries(harness.hooks!.events) as Array<[HookEvent, string]>).filter(([e]) => e === 'start' || e === 'prompt' || cfg.capture !== 'off');
 }
 
 /**
  * The hook file's content with exactly `events` as Friday's handlers ('' when nothing is left).
  * Null means leave the file alone: it isn't JSON Friday understands, so it is never overwritten.
  */
-function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events: Array<[HookEvent, string]>, user: ReturnType<typeof userHooksFor> = []): string | null {
-  const spec = adapter.hooks!;
+function render(ctx: Ctx, harness: HarnessSpec, existing: string | null, events: Array<[HookEvent, string]>, user: ReturnType<typeof userHooksFor> = []): string | null {
+  const spec = harness.hooks!;
   if (spec.format === 'copilot') {
     if (!events.length && !user.length) return '';
     const hooks: Record<string, Handler[]> = {};
     for (const [event, name] of events) {
-      const argv = hookArgv(ctx, event, adapter.id);
+      const argv = hookArgv(ctx, event, harness.id);
       // `command` is the cross-platform fallback; VS Code's Local harness reads only `command` (and per-OS overrides).
       hooks[name] = [{ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.[event] ?? 30 }];
     }
     if (spec.alsoStart && events.some(([e]) => e === 'start')) {
-      const argv = hookArgv(ctx, 'start', adapter.id, spec.alsoStart.event);
+      const argv = hookArgv(ctx, 'start', harness.id, spec.alsoStart.event);
       (hooks[spec.alsoStart.event] ??= []).push({ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: spec.timeouts?.start ?? 30 });
     }
     for (const h of user) {
-      const argv = userHookArgv(ctx, h.name, adapter.id);
+      const argv = userHookArgv(ctx, h.name, harness.id);
       (hooks[h.event] ??= []).push({ type: 'command', command: bashCommand(argv), bash: bashCommand(argv), powershell: powershellCommand(argv), timeoutSec: h.timeout, ...(h.matcher ? { matcher: h.matcher } : {}) });
     }
     return `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`;
@@ -264,12 +264,12 @@ function render(ctx: Ctx, adapter: AdapterSpec, existing: string | null, events:
   const hooks = withoutOurs(current);
   const time = (s: number) => (spec.unit === 'ms' ? s * 1000 : s);
   for (const [event, name] of events) {
-    const handler: Handler = { type: 'command', command: bashCommand(hookArgv(ctx, event, adapter.id)) };
+    const handler: Handler = { type: 'command', command: bashCommand(hookArgv(ctx, event, harness.id)) };
     if (spec.timeouts?.[event]) handler.timeout = time(spec.timeouts[event]);
     hooks[name] = [...(hooks[name] ?? []), { hooks: [handler] }];
   }
   for (const h of user) {
-    const handler: Handler = { type: 'command', command: bashCommand(userHookArgv(ctx, h.name, adapter.id)), timeout: time(h.timeout) };
+    const handler: Handler = { type: 'command', command: bashCommand(userHookArgv(ctx, h.name, harness.id)), timeout: time(h.timeout) };
     hooks[h.event] = [...(hooks[h.event] ?? []), { ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [handler] }];
   }
   const next = { ...json };
@@ -284,21 +284,21 @@ function apply(ctx: Ctx, file: string, existing: string | null, next: string): b
   return writeText(ctx, file, next);
 }
 
-export function installHooks(ctx: Ctx, cfg: Config, adapter: AdapterSpec): HookReport | undefined {
-  if (!adapter.hooks || !adapter.capabilities.hooks) return undefined;
-  const events = wantedEvents(cfg, adapter);
-  const user = userHooksFor(ctx, adapter);
+export function installHooks(ctx: Ctx, cfg: Config, harness: HarnessSpec): HookReport | undefined {
+  if (!harness.hooks || !harness.capabilities.hooks) return undefined;
+  const events = wantedEvents(cfg, harness);
+  const user = userHooksFor(ctx, harness);
   if (!events.length && !user.length) {
-    uninstallHooks(ctx, adapter);
+    uninstallHooks(ctx, harness);
     return undefined;
   }
-  const file = resolvePath(adapter.hooks.file, ctx);
+  const file = resolvePath(harness.hooks.file, ctx);
   const existing = readText(file);
-  const next = render(ctx, adapter, existing, events, user);
+  const next = render(ctx, harness, existing, events, user);
   if (next === null) return { file, events: [], user: [], status: 'unreadable' };
   const changed = apply(ctx, file, existing, next);
-  if (changed || !readJson<HookTimes>(hookTimes(ctx), {})[adapter.id]?.added) noteHooks(ctx, adapter.id, 'added');
-  return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? adapter.hooks.notice : undefined };
+  if (changed || !readJson<HookTimes>(hookTimes(ctx), {})[harness.id]?.added) noteHooks(ctx, harness.id, 'added');
+  return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? harness.hooks.notice : undefined };
 }
 
 type HookTimes = Record<string, { added?: string; ran?: string }>;
@@ -314,28 +314,28 @@ function noteHooks(ctx: Ctx, id: string, what: 'added' | 'ran'): void {
  * Chats a harness had since it got the hooks, when none of them ran one: Codex waits until the user trusts a new hook,
  * and a company can turn hooks off. 0 when they run, or when it's too early to say.
  */
-export function hooksIdle(ctx: Ctx, a: AdapterSpec): number {
+export function hooksIdle(ctx: Ctx, a: HarnessSpec): number {
   const t = readJson<HookTimes>(hookTimes(ctx), {})[a.id];
   if (!t?.added || (t.ran && t.ran > t.added)) return 0;
   // A chat that was open already when the hooks came may not have them.
   const from = Date.parse(t.added) + 15 * 60_000;
-  const chats = new Set(adapterSources(ctx, a).filter((s) => s.started.getTime() > from && !isJobRun(s.cwd())).map((s) => s.key)).size;
+  const chats = new Set(harnessSources(ctx, a).filter((s) => s.started.getTime() > from && !isJobRun(s.cwd())).map((s) => s.key)).size;
   return chats >= 2 ? chats : 0;
 }
 
 /** Take Friday's handlers out. True when a file changed. */
-export function uninstallHooks(ctx: Ctx, adapter: AdapterSpec): boolean {
-  if (!adapter.hooks) return false;
-  const file = resolvePath(adapter.hooks.file, ctx);
+export function uninstallHooks(ctx: Ctx, harness: HarnessSpec): boolean {
+  if (!harness.hooks) return false;
+  const file = resolvePath(harness.hooks.file, ctx);
   const existing = readText(file);
   if (!hasOurHooks(existing)) return false;
-  const next = render(ctx, adapter, existing, []);
+  const next = render(ctx, harness, existing, []);
   return next !== null && apply(ctx, file, existing, next);
 }
 
 /** Whether nothing would be left of a hooks file without Friday's hooks. */
-export function onlyOurHooks(ctx: Ctx, adapter: AdapterSpec, text: string): boolean {
-  return hasOurHooks(text) && render(ctx, adapter, text, []) === '';
+export function onlyOurHooks(ctx: Ctx, harness: HarnessSpec, text: string): boolean {
+  return hasOurHooks(text) && render(ctx, harness, text, []) === '';
 }
 
 export function hasOurHooks(text: string | null): boolean {
@@ -461,10 +461,10 @@ function title(text: string): string {
 }
 
 /** Keep the session as `capture` says. Returns a short description of what was done, for the log and tests. */
-export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: string, sessionId: string, event: HookEvent): string {
+export function capture(ctx: Ctx, cfg: Config, harness: HarnessSpec, tool: string, sessionId: string, event: HookEvent): string {
   if (cfg.capture === 'off') return 'off';
   if (cfg.capture === 'pointer' && event !== 'end') return 'skipped';
-  const conv = conversationFor(ctx, adapter, sessionId);
+  const conv = conversationFor(ctx, harness, sessionId);
   if (!conv || !conv.firstPrompt.trim()) return 'no transcript';
   const src = formatSource(detectSource(ctx, tool));
   const name = title(conv.firstPrompt);
@@ -478,7 +478,7 @@ export function capture(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tool: strin
   // full: bring this harness's sessions into the archive (sessions/, scrubbed, in git). The tool's own
   // transcript is the source, so Friday writes no second copy; tools whose sessions can't be read
   // (Devin Desktop, cloud sessions) are saved by the agent with save-conversation instead.
-  const r = archiveSessions(ctx, { tool: adapter.id });
+  const r = archiveSessions(ctx, { tool: harness.id });
   return r.created || r.updated ? 'full' : 'unchanged';
 }
 
@@ -493,8 +493,8 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
   const actual = tool === 'claude' && ctx.env.DEVIN_PROJECT_DIR ? 'devin' : tool;
   const hctx: Ctx = { ...ctx, cwd, env: { ...ctx.env, FRIDAY_SOURCE: actual } };
-  const adapter = loadAdapters(ctx).find((a) => a.id === actual);
-  if (!adapter) return '';
+  const harness = loadHarnesses(ctx).find((a) => a.id === actual);
+  if (!harness) return '';
   // What the tool sent and which tool-set variables exist, by name only, so a trace shows which harness ran the hook.
   const shape = `keys=${Object.keys(input).sort().join(',') || '-'} env=${Object.keys(ctx.env).filter((k) => /^(VSCODE|COPILOT|DEVIN|CLAUDE|CODEX|TERM_PROGRAM)/.test(k)).sort().join(',') || '-'}`;
 
@@ -507,11 +507,11 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     const via = on ? `-${on}` : '';
     // A session whose start hook never ran (seen in Devin: a new window's session began with no SessionStart) gets
     // the start context with its first prompt instead. The once-mark is shared, so a start that did run isn't repeated.
-    const missedStart = event === 'prompt' && !!sessionId && !!adapter.hooks?.events.start && once(hctx, `start-${actual}-${sessionId}`);
+    const missedStart = event === 'prompt' && !!sessionId && !!harness.hooks?.events.start && once(hctx, `start-${actual}-${sessionId}`);
     if (missedStart || (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}${via}`)))) {
       // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
       const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
-      const label = m.key ? `${m.key} in ${adapter.name}` : adapter.name;
+      const label = m.key ? `${m.key} in ${harness.name}` : harness.name;
       parts.push(startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text }, firstTime));
     }
     // Copilot's start event is its prompt event, so it brings in topics too.
@@ -519,7 +519,7 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     parts.push(promptContext(hctx, message, firstTime));
     // The first message says what the chat is about: notes that clearly match it come in once, and only then.
     if (message && cfg.context.firstMessage && sessionId && once(hctx, `first-${actual}-${sessionId}${epoch}`)) {
-      const always = readText(resolvePath(adapter.instructions.path, hctx)) ?? '';
+      const always = readText(resolvePath(harness.instructions.path, hctx)) ?? '';
       // What the start of the chat brought in is in it already, by a hook run of its own.
       const here = projectNames(projectInfo(cwd, ctx.home));
       const notes = notesForMessage(hctx, message, [always, ...parts, ...(here.length ? projectNotes(hctx, cfg, here) : [])].join('\n'));
@@ -529,15 +529,15 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     if (event === 'start' || missedStart) roundFromChat(ctx, cfg);
     traceHook(hctx, `${actual} ${event}${on ? ` (${on})` : ''} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
     if (!context) return '';
-    const named = on && adapter.hooks?.alsoStart?.event === on ? adapter.hooks.alsoStart.hookEventName : adapter.hooks?.events[event];
+    const named = on && harness.hooks?.alsoStart?.event === on ? harness.hooks.alsoStart.hookEventName : harness.hooks?.events[event];
     const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: named ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
-    if (adapter.hooks?.format === 'copilot') out.additionalContext = context;
+    if (harness.hooks?.format === 'copilot') out.additionalContext = context;
     return JSON.stringify(out);
   }
   traceHook(hctx, `${actual} ${event} ${sessionId ? 'session' : 'no-session'} ${cwd} ${shape}`);
   if (!sessionId) return '';
-  const done = capture(hctx, cfg, adapter, actual, sessionId, event);
+  const done = capture(hctx, cfg, harness, actual, sessionId, event);
   if ((done === 'pointer' || done === 'full') && cfg.git) gitCommit(hctx, `friday: capture ${actual} session`);
   return '';
 }

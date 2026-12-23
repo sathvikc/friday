@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import { goneFromFriday } from './gone.js';
-import { loadAdapters } from './adapters/registry.js';
+import { brokenHarnesses, loadHarnesses } from './harnesses/registry.js';
 import { activitySources, activityState } from './activity.js';
 import { listFacts } from './facts.js';
 import { listDir } from './fsx.js';
@@ -55,12 +55,13 @@ export function statusLines(ctx: Ctx, cfg: Config): string[] {
   if (!cfg.harnesses.length && !cfg.waiting.length) return [...out, "  Friday isn't in any harness yet. Start with `friday install`."];
 
   const here = arrived(ctx, cfg);
-  const names = (pick: (id: string) => boolean) => list(loadAdapters(ctx).filter((a) => pick(a.id)).map((a) => a.name));
+  const names = (pick: (id: string) => boolean) => list(loadHarnesses(ctx).filter((a) => pick(a.id)).map((a) => a.name));
   out.push(...rows(ctx, [
     ['Harnesses', names((id) => cfg.harnesses.includes(id)) || 'none yet'],
     ...(here.length ? [['New here', `${list(here.map((a) => a.name))}: \`friday sync\` adds Friday`] as Row] : []),
     ...(cfg.waiting.length > here.length ? [['Not here', `${names((id) => cfg.waiting.includes(id) && !here.some((a) => a.id === id))}, picked for when you install it`] as Row] : []),
   ], { width: 10 }));
+  out.push(...brokenHarnesses(ctx).map((l) => `  ! ${l}`));
   section('In the background', background(ctx, cfg));
   const waiting = forUser(ctx);
   section('Waiting for you', waiting.length ? waiting : ['  Nothing']);
@@ -81,7 +82,7 @@ function background(ctx: Ctx, cfg: Config): Row[] {
     const running = fs.existsSync(path.join(ctx.fridayHome, '.cache', 'job.lock'));
     const queue = safe(() => plan(ctx, cfg).queue.length, s.pending);
     items.push(['Learning', `${running ? 'running now' : s.lastRun ? `on, last run ${ago(ctx, s.lastRun)}` : 'on, starts with the next background run'}, ${queue ? `${plural(queue, 'chat')} to read` : 'nothing left to read'}`]);
-    items.push(['Done by', `${runners.map((r) => describeRunner(r, r.adapter.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today`]);
+    items.push(['Done by', `${runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today`]);
     if (s.lastError) items.push(['Problem', s.lastError]);
   }
   const { programs, broken } = safe(() => readPrograms(ctx), { programs: [], broken: [] });

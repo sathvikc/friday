@@ -32,7 +32,7 @@ export function protectHome(ctx: Ctx): void {
 }
 
 /** What Friday makes or keeps in its folder. One of these in it means it is Friday's, or being set up by hand for it. */
-const ours = () => new Set(['friday.json', ...Object.values(CURATED), 'memory', 'inbox', 'programs', 'adapters', 'instructions', '.env']);
+const ours = () => new Set(['friday.json', ...Object.values(CURATED), 'memory', 'inbox', 'programs', 'harnesses', 'adapters', 'instructions', '.env']);
 
 /** What is in ~/.friday when it is there, not empty, and not Friday's: another program uses the same folder. */
 export function foreignHome(ctx: Ctx): string | undefined {
