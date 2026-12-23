@@ -166,7 +166,7 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
  * Search the archive with the same BM25 ranking as memory and the raw transcripts: one doc per turn,
  * weighted by the session's recency; newer sessions win ties.
  */
-export function searchArchive(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
+export function searchArchive(ctx: Ctx, query: string | string[], limit = 10): TranscriptHit[] {
   const root = sessionsDir(ctx);
   const files: Array<{ tool: string; file: string; mtime: Date }> = [];
   for (const tool of listDir(root)) {

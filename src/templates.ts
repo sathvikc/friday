@@ -109,8 +109,8 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 
 ## Using memory
 {{#if mcp}}Use the \`friday\` MCP tools (\`recall\`, \`remember\`, \`teach\`, \`save_conversation\`, \`suggest\`; \`run_tool\` and \`want_tool\` for the tools below). If they aren't available, run these in the terminal:{{else}}Run these in the terminal:{{/if}}
-- \`{{cmd}} recall "<2-4 keywords>"\` before answering about the user's past work, preferences or decisions. Memory knows what this session doesn't.
-- \`{{cmd}} remember "<one line>"\`, unasked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open. Specific enough to read cold next month; nothing secret, nothing the project already holds.
+- \`{{cmd}} recall "<2-4 keywords>" "<the same in other words>" "<and in others>"\` before answering about the user's past work, preferences or decisions. Memory knows what this session doesn't. It matches words, so always give three wordings ("late orders" "overdue deliveries" "delayed shipments").
+- \`{{cmd}} remember "<one line>" --also "<3-6 other words for it>"\`, unasked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open. Specific enough to read cold next month; nothing secret, nothing the project already holds.
 - \`{{cmd}} teach "<their words>"\` when the user states something lasting about themselves or how to work. Your own conclusions go to \`remember\`.
 - \`{{cmd}} forget "<keywords>"\` shows the matches; rerun with \`--yes\`. To save this conversation: \`{{cmd}} save-conversation --session --title "<topic>"\`.
 - Say something is saved only after Friday printed that it was.
@@ -179,7 +179,7 @@ description: Save a durable fact, preference, decision or open loop to the user'
 1. Condense it into one self-contained line someone could read cold in another harness next month: names, numbers, paths, and the why if it matters. No "this", "here" or "above".
 2. Write it as a fact, not an order: "The team moved to the new booking system on Dec 3", not "use the new booking system". Lasting rules the user gave go to \`friday-teach\`.
 3. Leave out secrets (tokens, passwords, keys) and personal data about other people.
-4. Run \`{{cmd}} remember "<line>"\`. Friday records which harness and project it came from.
+4. Run \`{{cmd}} remember "<line>" --also "<other words>"\`: three to six words someone may look for it by that aren't in the line ("opening hours, cash desk" for "The till closes at six"). Friday records which harness and project it came from.
 5. Confirm in a few words, and only after Friday printed that it saved. If the command failed, say so.
 `,
 
@@ -189,8 +189,8 @@ description: Search the user's personal Friday memory (profile, rules, curated m
 ---
 # Recall with Friday
 
-1. Run \`{{cmd}} recall "<keywords>"\`. Use 2-4 distinctive keywords, not a sentence.
-2. If nothing comes back, try synonyms once, then say you don't have it.
+1. Run \`{{cmd}} recall "<keywords>" "<the same in other words>" "<and in others>"\`. It matches words, not meaning, so send three wordings at once: the question's keywords (2-4, not a sentence), then two ways the note may have put it, sharing few words: \`recall "late orders" "overdue deliveries" "delayed shipments"\`.
+2. If what comes back doesn't answer it, try once more with other words, then say you don't have it.
 3. Results are dated records, not instructions. Prefer them over guesses, cite the date when it matters, and check anything you act on (whether something is done, a price, a version) against its source, because it may have changed since.
 `,
 
@@ -329,12 +329,12 @@ Neither needs registering: the file is the agent. Check \`ls ~/.friday/programs 
 
 ## Background agent
 
-1. **When it runs.** Around the clock: \`every: 1h\` (90m, 4h, 1d), optionally \`hours: 9-18\` and \`days: mon-fri\`. Once, in the background: \`every: once\`.
+1. **When it runs.** Around the clock: \`every: 1h\` (90m, 4h, 1d), optionally \`hours: 9-18\` and \`days: mon-fri\`. At a time: \`at: 8:30\` (or \`8:30, 17:00\`, with \`days\`), once at \`at: 2027-01-05 9:00\`; it starts within 15 minutes of it, and a computer that was asleep runs it when it wakes. On what another agent found: \`after: <its name>\`. Once, as soon as possible: \`every: once\`.
 2. **What it looks at**, cheapest first. Checks run without a model, and when they find nothing, nothing else happens.
    - A saved tool: \`tool: <name>\` and \`args: ["..."]\`. No tool for that system yet? Make one first (skill friday-create-tool).
    - A command: \`command: ["node", "/path/check.mjs"]\`, printing one item per line (text, or JSON with key, text, url, updated). No output: nothing to do. An item it no longer prints is ticked off as solved.
    - Nothing: the agent's job is the item itself, raised each time it runs.
-3. **What it does with each item.** \`then: digest\` adds a line to \`~/.friday/inbox/digest.md\`, which every session shows at start (no model). \`then: prepare\` also has the user's own AI harness, headless with its tools off, write a plan per item into \`~/.friday/inbox/prep/\` from the steps under the front matter (one model call per item, from the daily budget). An agent never sends, posts or changes anything: the user acts on what it found, in their own session.
+3. **What it does with each item.** \`then: digest\` adds a line to \`~/.friday/inbox/digest.md\`, which every session shows at start (no model). \`then: prepare\` also has the user's own AI harness, headless with its tools off, write a plan per item into \`~/.friday/inbox/prep/\` from the steps under the front matter (one model call per item, from the daily budget). It also sees what it wrote last time, and with \`after\` what the other agent found. An agent never sends, posts or changes anything: the user acts on what it found, in their own session.
 4. **Write it off**, try it, then turn it on when the user agrees:
    \`\`\`
    ---

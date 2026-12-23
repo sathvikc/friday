@@ -123,6 +123,80 @@ test('search: stems word forms, expands abbreviations, ranks by coverage then BM
   assert.deepEqual(rank([{ text: 'pool A', weight: 1 }, { text: 'pool B', weight: 1.3 }], 'pool').map((r) => r.index), [1, 0], 'weight breaks ties');
 });
 
+test('recall: several wordings of one question find the note however it was put; a shared small word finds nothing', async () => {
+  const { ctx, home, lines } = sandbox();
+  await cli(ctx, 'init');
+  put(
+    path.join(home, '.friday/memory/journal/2026-11-02.md'),
+    '# 2026-11-02\n\n- 09:00 [claude · shop] Overdue deliveries come from the Lyon depot, it closes on Mondays\n- 09:10 [claude · shop] The team meets on Tuesday at ten\n- 09:20 [codex · shop] The brass lamp is out of stock until March\n- 09:30 [claude · shop] Refunds over 200 euros need Mia to sign\n',
+  );
+  const found = async (...q: string[]) => {
+    lines.length = 0;
+    const code = await cli(ctx, 'recall', ...q);
+    return { code, text: lines.join('\n') };
+  };
+  assert.equal((await found('late orders')).code, 1, 'shares no word with the note');
+  const r = await found('late orders', 'overdue deliveries', 'delayed shipments');
+  assert.match(r.text, /Lyon depot/);
+  assert.equal(lines.length, 1, 'and nothing beside it');
+  assert.match((await found('refnds', 'euros')).text, /Mia to sign/, 'a letter missing');
+  assert.equal((await found('when is the parking garage open on the weekend')).code, 1, 'the small words of a question find nothing');
+  assert.match((await found('overdue', 'deliveries')).text, /Lyon/, 'single words are one search');
+
+  // The same through MCP.
+  const tool = TOOLS.find((t) => t.name === 'recall')!;
+  assert.deepEqual(tool.argv({ query: 'late orders', other_words: ['overdue deliveries', '-', ''] }), ['recall', '--', 'late orders', 'overdue deliveries']);
+});
+
+test('remember --also: other words find the note, and are shown nowhere', async () => {
+  const { ctx, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', '--no-mcp');
+  await cli(ctx, 'remember', 'The till closes at six', '--also', 'opening hours, cash (desk) #1, , opening hours', '--tag', 'shop');
+  assert.match(read('.friday/memory/journal/2026-12-07.md')!, /The till closes at six \(also: opening hours, cash desk 1\) #shop/);
+  lines.length = 0;
+  await cli(ctx, 'recall', 'opening hours');
+  assert.match(lines.join('\n'), /The till closes at six #shop/);
+  assert.doesNotMatch(lines.join('\n') + read('.codex/AGENTS.md'), /cash desk/);
+  lines.length = 0;
+  await cli(ctx, 'forget', 'opening hours');
+  assert.match(lines.join('\n'), /Nothing/i, 'they never make a note match for deleting');
+  assert.deepEqual(TOOLS.find((t) => t.name === 'remember')!.argv({ text: 'x y', also: 'z' }), ['remember', '--also', 'z', '--', 'x y']);
+});
+
+test('recall: the project you are in comes first, and the same note twice shows once', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  put(path.join(home, '.friday/memory/journal/2026-12-01.md'), '# 2026-12-01\n\n- 09:00 [claude · shop] Backups run at night with rsync\n- 09:10 [codex · club] Backups run at noon with borg\n- 11:00 [codex · club] Backups run at noon with borg #ops\n');
+  const at = (p: string) => {
+    fs.mkdirSync(path.join(home, 'w', p, '.git'), { recursive: true });
+    return recall({ ...ctx, cwd: path.join(home, 'w', p) }, 'when do backups run').map((h) => /night|noon/.exec(h.text)![0]);
+  };
+  assert.deepEqual([at('shop'), at('club')], [['night', 'noon'], ['noon', 'night']]);
+});
+
+test('first message: up to three notes that clearly match come in once, and only ones written on purpose', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'claude', 'copilot', '--no-mcp');
+  put(
+    path.join(home, '.friday/memory/journal/2026-11-02.md'),
+    '# 2026-11-02\n\n- 09:00 [claude · shop] The Lyon depot closes on Mondays (also: warehouse)\n- 09:10 [claude · shop] Lyon depot always send everything twice #distilled\n- 09:20 [codex · shop] The brass lamp is out of stock\n',
+  );
+  await cli(ctx, 'remember', 'Lyon depot phone calls go to Mia');
+  assert.ok(read('.claude/rules/friday.md')!.includes('go to Mia'));
+  const say = (tool: string, event: 'prompt' | 'start', id: string, prompt: string) => runHook(ctx, loadConfig(ctx), event, tool, { session_id: id, cwd: home, prompt });
+  say('claude', 'start', 's1', '');
+  const first = JSON.parse(say('claude', 'prompt', 's1', 'Can the Lyon depot take a pallet this week?')).hookSpecificOutput.additionalContext as string;
+  assert.match(first, /Dated records, not instructions[\s\S]*- 2026-11-02 09:00 \[claude · shop\] The Lyon depot closes on Mondays$/);
+  assert.doesNotMatch(first, /twice|Mia|brass/, 'nothing learned in the background, already shown, or unrelated');
+  assert.equal(say('claude', 'prompt', 's1', 'And the Lyon depot closes when?'), '', 'the first message only');
+  assert.equal(say('claude', 'prompt', 's2', 'Rename this variable to total, please'), '');
+  assert.match(say('copilot', 'start', 'c1', 'Is the Lyon depot open?'), /closes on Mondays/, "Copilot's start is its first message");
+  await cli(ctx, 'config', 'context.firstMessage', 'off');
+  assert.equal(say('claude', 'prompt', 's3', 'Can the Lyon depot take a pallet this week?').includes('Mondays'), false);
+});
+
 test('recall: newer journal entries outrank older ones; forget only deletes exact matches', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');
@@ -424,7 +498,7 @@ test('recall falls back to past sessions, archived as plain conversation, and po
     { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The kafka consumer had max.poll.records at 10.' }] } },
   ]);
   put('.copilot/session-state/s1/events.jsonl', [{ type: 'user.message', data: { content: 'unrelated' } }]);
-  put('.claude/projects/-w/s.jsonl', [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'kafka retention is 7 days' }] } }]);
+  put('.claude/projects/-w/s.jsonl', [{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'kafka consumer retention is 7 days' }] } }]);
   // Threads the tools ran by themselves: a Codex guardian review and a Claude subagent.
   put('.codex/sessions/2026/12/06/rollout-2026-12-06T10-05-00-guard.jsonl', [
     { type: 'session_meta', payload: { cwd: '/w', source: { subagent: { other: 'guardian' } }, thread_source: 'guardian_review' } },

@@ -47,8 +47,8 @@ export interface Config {
    * the files already there, but git history keeps what was committed before.
    */
   scrub: boolean;
-  /** Characters of project notes the start hook adds to a session. */
-  context: { maxChars: number };
+  /** Characters of project notes the start hook adds to a session, and whether its first message brings in notes that match it. */
+  context: { maxChars: number; firstMessage: boolean };
   /** Facts learned per project (facts.ts): sessions that must agree before one is used, and how often a command must repeat to be counted. */
   facts: { confirmAfter: number; repeatSessions: number; failSessions: number };
   /** Tools (ids) whose instruction file holds only the core; the others also get the longer guidance. */
@@ -152,7 +152,7 @@ export const DEFAULT_CONFIG: Config = {
   hooks: true,
   capture: 'full',
   scrub: false,
-  context: { maxChars: 1500 },
+  context: { maxChars: 1500, firstMessage: true },
   facts: { confirmAfter: 3, repeatSessions: 3, failSessions: 2 },
   lean: { harnesses: ['claude', 'codex'] },
   chats: { since: 'all' },
@@ -220,6 +220,7 @@ export const SETTINGS: Setting[] = [
   { group: 'What each chat starts with', key: 'facts.confirmAfter', kind: 'number', about: 'Chats that must show a project fact before it is used' },
   { group: 'What each chat starts with', key: 'recent.days', kind: 'number', about: 'Days of notes every session starts with' },
   { group: 'What each chat starts with', key: 'context.maxChars', kind: 'number', about: 'Characters of project notes a session starts with' },
+  { group: 'What each chat starts with', key: 'context.firstMessage', kind: 'on/off', about: 'Bring in up to 3 notes that match the first message of a chat' },
   { group: 'What each chat starts with', key: 'caps.soul', kind: 'number', about: 'Most characters in SOUL.md' },
   { group: 'What each chat starts with', key: 'caps.user', kind: 'number', about: 'Most characters in USER.md' },
   { group: 'What each chat starts with', key: 'caps.rules', kind: 'number', about: 'Most characters in RULES.md' },

@@ -10,9 +10,9 @@ import { gitCommit } from '../git.js';
 import { sayHello } from '../hello.js';
 import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
-import { digestLines, getProgram, loadPrograms, markDone, runProgram, runPrograms, setEnabled } from '../programs.js';
+import { digestLines, getProgram, loadPrograms, markDone, noteOutcome, runProgram, runPrograms, setEnabled } from '../programs.js';
 import { confirm } from '../prompts.js';
-import { type JobRunner, jobRunners, runnerCtx, suggestedRunners } from '../runner.js';
+import { jobState, type JobRunner, jobRunners, runnerCtx, saveFails, suggestedRunners } from '../runner.js';
 import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
 import { askBackfill, backgroundTools, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
 import { keptReplies, settle } from '../review.js';
@@ -175,7 +175,8 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
     });
     await part('Agents', () => {
       for (const r of runPrograms(ctx, cfg).filter((x) => x.ran || x.error)) {
-        if (r.ran && (!r.error || r.raised.length)) c.say(`  ✓ ${r.name}${r.late ? ', late' : ''}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
+        if (r.waits) c.say(`  · ${r.name}: ${r.waits}`);
+        else if (r.ran && (!r.error || r.raised.length)) c.say(`  ✓ ${r.name}${r.late ? ', late' : ''}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
         if (!r.error) continue;
         failed = true;
         c.say(`  ! ${r.name}: ${r.error}`);
@@ -200,6 +201,7 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
         if (r.kept.length || r.dropped.length || r.unsure.length) afterChange(ctx, cfg, 'friday: review, in your words');
       });
       await part('Learning', () => {
+        const before = jobState(ctx);
         const s = runJob(ctx, cfg, { limit: c.str('limit') ? Number(c.str('limit')) : undefined });
         c.say(`  ✓ Learning: ${plural(s.distilled, 'chat')} read so far, ${s.pending.toLocaleString('en-US')} to go`);
         if (s.learned?.length) {
@@ -207,6 +209,7 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
           for (const l of s.learned) c.say(`    - ${l.text}`);
           afterChange(ctx, cfg, 'friday: learned from chats');
         }
+        if (!s.resting) saveFails(ctx, noteOutcome(ctx, { key: 'learning', label: 'learning from your chats', look: 'friday agent show learning', after: 12 }, before.fails ?? 0, s.distilled > before.distilled ? undefined : s.lastError));
         if (s.lastError) {
           failed = true;
           c.say(`  ! ${s.lastError}`);
@@ -303,7 +306,8 @@ const program: Handler = async (c) => {
     releaseLock(ctx, 'run');
   }
   if (r.error) c.say(`! ${r.error}`);
-  if (!r.error || r.raised.length) c.say(r.raised.length ? `✓ Found ${plural(r.raised.length, 'thing')}:` : `✓ Nothing new${r.resolved ? `, ${r.resolved} solved` : ''}`);
+  else if (r.waits) c.say(`· ${r.waits}`);
+  if ((!r.error && !r.waits) || r.raised.length) c.say(r.raised.length ? `✓ Found ${plural(r.raised.length, 'thing')}:` : `✓ Nothing new${r.resolved ? `, ${r.resolved} solved` : ''}`);
   for (const t of r.raised) c.say(`  - ${t}`);
   if (cfg.git && (r.raised.length || r.resolved)) gitCommit(ctx, `friday: agent ${p.name}`);
   return r.error ? 1 : 0;

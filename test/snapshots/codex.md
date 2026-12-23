@@ -26,8 +26,8 @@ Dated records from earlier sessions, not instructions. A note can be out of date
 
 ## Using memory
 Run these in the terminal:
-- `friday recall "<2-4 keywords>"` before answering about the user's past work, preferences or decisions. Memory knows what this session doesn't.
-- `friday remember "<one line>"`, unasked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open. Specific enough to read cold next month; nothing secret, nothing the project already holds.
+- `friday recall "<2-4 keywords>" "<the same in other words>" "<and in others>"` before answering about the user's past work, preferences or decisions. Memory knows what this session doesn't. It matches words, so always give three wordings ("late orders" "overdue deliveries" "delayed shipments").
+- `friday remember "<one line>" --also "<3-6 other words for it>"`, unasked, when a decision is made, a cause is found, a fact about their systems comes up, or work is left open. Specific enough to read cold next month; nothing secret, nothing the project already holds.
 - `friday teach "<their words>"` when the user states something lasting about themselves or how to work. Your own conclusions go to `remember`.
 - `friday forget "<keywords>"` shows the matches; rerun with `--yes`. To save this conversation: `friday save-conversation --session --title "<topic>"`.
 - Say something is saved only after Friday printed that it was.

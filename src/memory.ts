@@ -3,7 +3,7 @@ import { scrub } from './scrub.js';
 import { type Ctx, FridayError } from './context.js';
 import { type Config, tryConfig } from './config.js';
 import { appendText, listDir, readText, writeText } from './fsx.js';
-import { detectSource, formatSource } from './source.js';
+import { detectSource, formatSource, projectInfo, projectNames } from './source.js';
 import { queryTerms, rank, recencyWeight, type Scored } from './search.js';
 import { noteUse } from './usage.js';
 import { fitLearned, joinLearned, splitLearned } from './learned.js';
@@ -67,8 +67,20 @@ export function journalAppend(ctx: Ctx, entry: string): string {
   return file;
 }
 
-export function remember(ctx: Ctx, text: string, opts: { from?: string; tags?: string[] } = {}): string {
-  const line = guard(text);
+/**
+ * Other words a note can be found by, kept at its end: `- 09:30 [claude · shop] The till closes at six (also: opening
+ * hours, cash desk)`. The AI writing the note knows them, and a search sees only words. They are for searching: left
+ * out wherever a note is shown.
+ */
+const ALSO_RE = / \(also: ([^()]*)\)(?=$| #)/;
+export const withoutAlso = (line: string): string => line.replace(ALSO_RE, '');
+export function alsoWords(words: string | undefined): string {
+  const list = [...new Set(oneLine((words ?? '').replace(/[()#]/g, ' ')).split(/\s*[,;]\s*/).filter(Boolean))].slice(0, 8).join(', ').slice(0, 160);
+  return list ? ` (also: ${list})` : '';
+}
+
+export function remember(ctx: Ctx, text: string, opts: { from?: string; tags?: string[]; also?: string } = {}): string {
+  const line = `${guard(text)}${alsoWords(opts.also)}`;
   const tags = (opts.tags ?? []).map((t) => ` #${t.replace(/^#/, '')}`).join('');
   return journalAppend(ctx, `${formatSource(detectSource(ctx, opts.from))} ${line}${tags}`);
 }
@@ -94,7 +106,7 @@ export function recentNotes(ctx: Ctx, cfg: Config): string {
       .filter((l) => l.startsWith('- ') && !/^- \d\d:\d\d \[[^\]]*\] (taught|session|imported) /.test(l) && !/\s#distilled\b/.test(l))
       .reverse();
     for (const l of lines) {
-      const entry = `- ${day} ${l.slice(2)}`;
+      const entry = `- ${day} ${withoutAlso(l.slice(2))}`;
       if (used + entry.length + 1 > cfg.recent.maxChars) break outer;
       picked.push(entry);
       used += entry.length + 1;
@@ -239,8 +251,8 @@ export interface Hit {
 }
 
 /** Distinct search terms in a query (stemmed, stop words removed). */
-export function terms(query: string): string[] {
-  return queryTerms(query);
+export function terms(query: string | string[], exact = false): string[] {
+  return queryTerms(query, exact);
 }
 
 /** Everything searchable. SOUL.md is excluded from forget (hand-written) but included in recall. */
@@ -275,6 +287,8 @@ interface LineDoc {
   file: string;
   line: number;
   text: string;
+  /** Its other words, the topic or project whose file it is in, and the heading above it. */
+  about: string;
   weight: number;
 }
 
@@ -296,12 +310,63 @@ function lineDocs(ctx: Ctx, includeSoul: boolean): LineDoc[] {
     const weight = fileWeight(ctx, file);
     const lines = raw.split('\n');
     const noComments = raw.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' ')).split('\n');
+    const named = /^\d{4}-/.test(path.basename(file)) || path.dirname(file) === ctx.fridayHome ? '' : path.basename(file, '.md');
+    let heading = '';
     noComments.forEach((text, i) => {
+      if (/^\s*#/.test(text)) heading = /^## (Summary|Preferences|Learned|Counted|User|Assistant)\b/.test(text) || /^# /.test(text) ? '' : text.replace(/^\s*#+\s*/, '');
       if (!text.trim() || /^\s*#/.test(text)) return;
-      docs.push({ file, line: i + 1, text: lines[i]!.trim(), weight });
+      const line = lines[i]!.trim();
+      docs.push({ file, line: i + 1, text: withoutAlso(line), about: [ALSO_RE.exec(line)?.[1], named, heading].filter(Boolean).join(' '), weight });
     });
   }
   return docs;
+}
+
+/** What a journal line says, without its time, source and tags, so the same note from two days counts once. */
+export const said = (line: string): string => line.replace(/^- (?:\d{4}-\d{2}-\d{2} )?(?:\d\d:\d\d )?(?:\[[^\]]*\] )?/, '').replace(/( #[\w-]+)+$/, '').trim();
+
+function distinct(found: Array<Scored<LineDoc>>): Array<Scored<LineDoc>> {
+  const seen = new Set<string>();
+  return found.filter((s) => {
+    const key = said(s.doc.text).toLowerCase();
+    return !seen.has(key) && !!seen.add(key);
+  });
+}
+
+/** Notes from the project someone is in come a little ahead of the same words from elsewhere. */
+function preferHere(ctx: Ctx, docs: LineDoc[]): LineDoc[] {
+  const here = projectInfo(ctx.cwd, ctx.home);
+  if (!here) return docs;
+  const names = projectNames(here);
+  const file = path.join(projectsDir(ctx), `${names[0]}.md`);
+  return docs.map((d) => (d.file === file || names.some((n) => d.text.includes(` · ${n}] `)) ? { ...d, weight: d.weight * HERE } : d));
+}
+const HERE = 1.2;
+
+/** Fewest words of a chat's first message a note has to share, and least of the note they have to be. */
+const FIRST = { matched: 2, about: 0.17, notes: 3, chars: 600 };
+
+/**
+ * Notes that clearly match what someone just asked, for the first message of a chat: few, short, and only notes an AI
+ * or the user wrote on purpose. What the background job learned waits until chats agree on it (facts.ts), so it isn't
+ * brought in unasked. `shown` is text the chat already has.
+ */
+export function notesForMessage(ctx: Ctx, message: string, shown: string): string[] {
+  if (terms(message).length < FIRST.matched) return [];
+  const dirs = [journalDir(ctx), topicsDir(ctx)];
+  const docs = lineDocs(ctx, false).filter((d) => dirs.includes(path.dirname(d.file)) && d.text.startsWith('- ') && !/\] (taught|session|imported) |\s#distilled\b/.test(d.text) && !shown.includes(said(d.text)));
+  const out: string[] = [];
+  let used = 0;
+  for (const s of distinct(rank(preferHere(ctx, docs), message))) {
+    if (s.matched < FIRST.matched || s.about < FIRST.about) continue;
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(path.basename(s.doc.file))?.[0];
+    const line = `- ${day ? `${day} ` : ''}${s.doc.text.slice(2)}`;
+    if (used + line.length > FIRST.chars) continue;
+    out.push(line);
+    used += line.length;
+    if (out.length === FIRST.notes) break;
+  }
+  return out;
 }
 
 function toHit(s: Scored<LineDoc>): Hit {
@@ -309,9 +374,9 @@ function toHit(s: Scored<LineDoc>): Hit {
 }
 
 /** BM25-ranked search over every line Friday keeps (see search.ts). */
-export function recall(ctx: Ctx, query: string, limit = 20): Hit[] {
+export function recall(ctx: Ctx, query: string | string[], limit = 20): Hit[] {
   if (!terms(query).length) throw new FridayError('Give at least one keyword.');
-  const hits = rank(lineDocs(ctx, true), query, { limit }).map(toHit);
+  const hits = distinct(rank(preferHere(ctx, lineDocs(ctx, true)), query)).slice(0, limit).map(toHit);
   // A topic that answers a recall is in use, so the curator leaves it alone (see curator.ts).
   const topics = new Set(hits.filter((h) => path.basename(path.dirname(h.file)) === 'topics').map((h) => path.basename(h.file, '.md')));
   noteUse(ctx, [...topics].map((name) => ({ kind: 'topic' as const, name })));
@@ -320,7 +385,7 @@ export function recall(ctx: Ctx, query: string, limit = 20): Hit[] {
 
 export function forget(ctx: Ctx, query: string, yes: boolean): Hit[] {
   // Every term must match, so a vague query can't wipe unrelated lines.
-  if (!terms(query).length) throw new FridayError('Give at least one keyword.');
+  if (!terms(query, true).length) throw new FridayError('Give at least one keyword.');
   const hits = rank(lineDocs(ctx, false), query, { exact: true })
     .filter((h) => h.matched === h.total)
     .map(toHit);

@@ -691,7 +691,7 @@ test('purpose: every harness is told what `remember` in it means, by command and
       const byCommand = renderInstructions(ctx, { ...cfg, mcp: {} }, getAdapter(ctx, id));
       const byMcp = renderInstructions(ctx, { ...cfg, mcp: { [id]: ['friday', 'mcp'] } }, getAdapter(ctx, id));
       const soul = (t: string) => t.indexOf(id === 'claude' ? '@~/.friday/SOUL.md' : PURPOSE);
-      assert.ok(soul(byCommand) > 0 && byCommand.indexOf('- `friday remember "<one line>"`') > soul(byCommand), id);
+      assert.ok(soul(byCommand) > 0 && byCommand.indexOf('- `friday remember "<one line>"') > soul(byCommand), id);
       assert.ok(soul(byMcp) > 0 && byMcp.indexOf('Use the `friday` MCP tools (`recall`, `remember`') > soul(byMcp), id);
     }
   }

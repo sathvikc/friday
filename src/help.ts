@@ -109,19 +109,28 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         name: 'remember',
         about: 'Add a note to today\'s journal',
         usage: ['remember "<note>"', 'remember -'],
-        options: [['--tag <tag>', 'Tag the note; repeat it for more']],
-        examples: [['remember "Prices go up in March"', '']],
+        options: [
+          ['--also "<words>"', 'Other words someone may look for it by, with commas'],
+          ['--tag <tag>', 'Tag the note; repeat it for more'],
+        ],
+        examples: [
+          ['remember "Prices go up in March"', ''],
+          ['remember "The till closes at six" --also "opening hours, cash desk"', 'Found by those words too'],
+        ],
         see: ['teach', 'recall'],
       },
       {
         name: 'recall',
         about: 'Search everything Friday knows, past chats included',
-        usage: ['recall "<keywords>"'],
+        usage: ['recall "<words>"', 'recall "<words>" "<the same in other words>" ...'],
         options: [
           ['--deep', 'Search past chats even when memory has an answer'],
           ['--limit <n>', 'Most results to show (20)'],
         ],
-        examples: [['recall "march prices"', 'Two to four keywords work best']],
+        examples: [
+          ['recall "march prices"', ''],
+          ['recall "late orders" "overdue deliveries" "delayed shipments"', 'Finds a note however it was put'],
+        ],
         see: ['remember', 'forget'],
       },
       {

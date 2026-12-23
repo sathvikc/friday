@@ -527,7 +527,7 @@ export function isJobRun(cwd: string | undefined): boolean {
 }
 
 /** BM25-ranked search over the user and assistant turns of every harness's local transcripts (the newest 300). */
-export function searchTranscripts(ctx: Ctx, query: string, limit = 10): TranscriptHit[] {
+export function searchTranscripts(ctx: Ctx, query: string | string[], limit = 10): TranscriptHit[] {
   const docs: Array<{ text: string; weight: number; tool: string; file: string; line: number; role: Turn['role']; mtime: Date }> = [];
   for (const { tool, file, mtime, turns, cwd } of transcriptSources(ctx, 300)) {
     if (isJobRun(cwd())) continue;

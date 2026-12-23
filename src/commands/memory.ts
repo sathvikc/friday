@@ -24,7 +24,7 @@ const RECALL_LINE_MAX = 400;
 const rememberNote: Handler = (c) => {
   const cfg = loadConfig(c.ctx);
   if (!c.pos.length) return c.usage('Say what to remember.');
-  const file = remember(c.ctx, c.text(), { from: c.str('from'), tags: c.args.multi.tag });
+  const file = remember(c.ctx, c.text(), { from: c.str('from'), tags: c.args.multi.tag, also: c.str('also') });
   afterChange(c.ctx, cfg, 'friday: remember');
   c.say(`✓ Added to today's journal, ${pretty(file, c.ctx)}`);
   return 0;
@@ -35,7 +35,8 @@ const recallNotes: Handler = (c) => {
   loadConfig(ctx);
   if (!c.pos.length) return c.usage('Say what to look for.');
   const limit = Number(c.str('limit') ?? 20);
-  const query = c.text();
+  // Quoted groups of words are separate wordings of one question; single words are one search.
+  const query = c.pos.some((p) => /\s/.test(p.trim())) ? c.pos : [c.text()];
   const hits = recall(ctx, query, limit);
   const clip = (line: string) => {
     const t = line.replace(/\s#distilled$/, '');

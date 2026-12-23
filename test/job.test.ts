@@ -292,7 +292,7 @@ test('job plan: live projects first, busiest next, each project oldest first, ba
     return prompt.includes('5 conversations') ? '{"notes":[{"session":1,"text":"billing retries were dropped by a 5s timeout"}],"open":[],"closed":[],"user":[],"rules":[]}' : '{"notes":[],"open":[],"closed":[],"user":[],"rules":[]}';
   };
   const s = runJob(ctx, cfg, { runner });
-  assert.deepEqual(calls, ['claude/haiku', 'codex/gpt-5-mini', 'claude/haiku', 'codex/gpt-5-mini'], 'falls back to the next runner');
+  assert.deepEqual(calls, ['claude/haiku', 'codex/gpt-5-mini', 'codex/gpt-5-mini'], 'falls back to the next runner, and leaves the one out of quota alone for a while');
   assert.equal(s.distilled, 6);
   assert.equal(s.pending, 1);
   assert.equal(s.calls, 2);
@@ -717,6 +717,50 @@ test('copilot: the first prompt of a session carries the start context, once', a
   assert.ok(first.additionalContext.includes('ledger pool raised to 50'), 'top-level field for Copilot');
   assert.equal(first.hookSpecificOutput.hookEventName, 'userPromptSubmitted');
   assert.equal(runHook(ctx, cfg, 'start', 'copilot', { sessionId: 'p1', cwd: repo, prompt: 'next' }), '', 'later prompts add nothing');
+});
+
+test('corrections: once waits, a second chat makes it a rule to review with both quotes, and a rule said again in three chats suggests a check', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await learnWith(ctx, 'claude');
+  await cli(ctx, 'teach', '--as', 'rule', 'Write dates like 7 December');
+  const cfg = { ...loadConfig(ctx), git: false };
+  cfg.job.minUserTurns = 1;
+  cfg.job.minUserChars = 0;
+  let n = 0;
+  const prompts: string[] = [];
+  /** One finished chat in which the user typed `said`, and what the model makes of it. */
+  const chat = (said: string, answer: object) => {
+    const f = path.join(home, `.claude/projects/-w-shop/s${++n}.jsonl`);
+    put(f, `${JSON.stringify({ type: 'user', cwd: path.join(home, 'w/shop'), message: { role: 'user', content: said } })}\n`);
+    const when = new Date(2026, 11, n, 10);
+    fs.utimesSync(f, when, when);
+    const s = runJob(ctx, cfg, { runner: (_c: unknown, _a: unknown, prompt: string) => (prompts.push(prompt), JSON.stringify(answer)) });
+    assert.equal(s.lastError, undefined);
+  };
+  const inbox = () => read('.friday/inbox/user.md') ?? '';
+  const tax = { text: 'Give prices with tax', evidence: 'with tax, please' };
+  chat('with tax, please', { corrections: [tax, { text: 'Be brief', evidence: 'never typed this' }], ideas: [{ kind: 'skill', name: 'price-list', why: 'makes the weekly price list by hand' }] });
+  assert.match(read('.friday/memory/corrections.md')!, /## Give prices with tax\n- 2026-12-01 \(claude\) "with tax, please"\n$/);
+  assert.doesNotMatch(inbox(), /tax/, 'once can be about that one task');
+  assert.equal(read('.friday/inbox/ideas.md')?.includes('price-list') ?? false, false, 'done once is not yet work that repeats');
+
+  chat('you left the tax out again', { corrections: [{ text: 'Always include tax', evidence: 'you left the tax out again', same: 'c1' }], ideas: [{ kind: 'skill', name: 'price-list', why: 'makes the weekly price list by hand' }] });
+  assert.match(prompts[1]!, /Corrected before:\n- c1\. Give prices with tax[\s\S]*Ideas seen once:\n- skill price-list: makes/);
+  assert.match(inbox(), /- \[ \] rule: Give prices with tax · said: "with tax, please \.\.\. and again: you left the tax out again" \(from claude, 2026-12-02\)/);
+  assert.doesNotMatch(read('.friday/RULES.md')!, /tax/, 'it waits for a yes');
+  assert.match(read('.friday/inbox/ideas.md')!, /skill price-list/);
+
+  // Dropped in review: it never comes back, however often it is seen.
+  await cli(ctx, 'review', '--reject', '1');
+  chat('tax! please', { corrections: [{ text: 'x', evidence: 'tax! please', same: 'c1' }] });
+  assert.doesNotMatch(inbox(), /- \[ \] rule: Give prices/);
+
+  for (const [i, said] of ['write 7 December', 'not 12/7, please', 'dates in words!'].entries()) {
+    chat(said, { corrections: [{ text: 'dates', evidence: said, same: 'r1' }] });
+    assert.equal(/hook check-write-dates-like-7-december: You had to say this rule again in 3 chats/.test(read('.friday/inbox/ideas.md')!), i === 2);
+  }
+  assert.match(prompts.at(-1)!, /- r1\. Write dates like 7 December/);
 });
 
 test('distill: ideas from repeated work become suggestions; distilled notes wait for confirmation before reaching the project at start', async () => {
