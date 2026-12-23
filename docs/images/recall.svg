@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="964" height="96" viewBox="0 0 964 96" role="img"><title>Friday finds two notes about the price change, each with its day and the harness it came from</title><style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;fill:#d1d7e0;white-space:pre}.b{fill:#ffffff}.d{fill:#8b949e}.r{fill:#ff7b72}.g{fill:#56d364}.y{fill:#e3b341}.c{fill:#76e3ea}.b{font-weight:600}</style>
+<rect x=".5" y=".5" width="963" height="95" rx="10" fill="#0d1117" stroke="#3d444d"/>
+<defs><text id="l0" y="31"><tspan x="20.0" class="g">$</tspan><tspan x="36.8" textLength="462.0" class="b">friday recall "price increase" "new rates" "march list"</tspan></text>
+<text id="l1" y="31"><tspan x="20.0" textLength="252.0" class="d">memory/journal/2026-12-09.md:3</tspan><tspan x="288.8" textLength="134.4">- 10:05 [copilot</tspan><tspan x="431.6">·</tspan><tspan x="448.4" textLength="462.0">price-list] Prices go up 4% on March 1, agreed with Sam</tspan></text>
+<text id="l2" y="31"><tspan x="20.0" textLength="252.0" class="d">memory/journal/2026-12-14.md:3</tspan><tspan x="288.8" textLength="126.0">- 10:05 [claude</tspan><tspan x="423.2">·</tspan><tspan x="440.0" textLength="487.2">price-list] Sam needs the new list by January 20, to print</tspan></text></defs>
+<g class="f" id="f0"><use href="#l0" y="0"/><use href="#l1" y="20"/><use href="#l2" y="40"/></g>
+</svg>
