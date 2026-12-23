@@ -1,10 +1,21 @@
 # Friday
 
-One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux. Antigravity, Gemini CLI and opencode work too, opencode with [fewer parts](docs/contributing/how-it-works.md), and [any other can be added](docs/contributing/how-it-works.md#adding-a-harness) with one file.
+Tell one AI app something once, and the others know it too.
 
-A harness is the app an AI works in. Each one starts every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. Teach something in one and the others know it. Everything is plain text files in `~/.friday`, on your computer. There is no new app, no API key and no dependency to review.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/idea-dark.svg">
+  <img src="docs/images/idea-light.svg" width="880" alt="On Monday you tell Copilot that the report goes to Sam on Thursdays now. Friday saves it in a text file on your computer. On Wednesday you ask Claude Code when the report is due, and it knows.">
+</picture>
 
-It works for any role. It starts with nothing about you, and learns from what you tell it and, if you turn that on, from your chats.
+Copilot, Codex, Claude Code and Devin start every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
+
+There is no new app to open and no API key. Friday works inside the AI apps you already have. It calls them harnesses, and it knows these:
+
+- Devin, GitHub Copilot (VS Code, terminal and desktop app), Codex and Claude Code
+- Antigravity, Gemini CLI and opencode, with [some parts missing](docs/harnesses.md)
+- any other, [with one file](docs/harnesses.md#add-one-friday-doesnt-know)
+
+It runs on macOS, Windows and Linux.
 
 ## Install
 
@@ -20,83 +31,47 @@ curl -fsSL https://raw.githubusercontent.com/sathvikc/friday/main/install.sh | b
 irm https://raw.githubusercontent.com/sathvikc/friday/main/install.ps1 | iex
 ```
 
-These two work only while this repository is public. With a private one, or to read the code first, clone it yourself:
+A few questions follow. Enter takes the suggested answer, and nothing changes until you confirm at the end.
+
+<img src="docs/images/setup.svg" width="780" alt="Setup in a terminal, played as a short film: six questions, a summary to confirm, then what was added to each harness.">
+
+Now start a new chat in any of your harnesses and ask: "What do you know about me?"
+
+## Use it
+
+Mostly you just talk. Say "remember that Sam needs the list by January 20" or "from now on, keep answers short" in one harness, and new chats in the others have it. Ask "what did we decide about the prices?" and your AI looks it up.
+
+The same works from a terminal:
 
 ```sh
-git clone https://github.com/sathvikc/friday ~/.local/share/friday
-cd ~/.local/share/friday && ./install.sh      # Windows: .\install.ps1
+friday remember "prices go up in March"      # a note, with today's date
+friday teach "keep answers short"            # a rule for every chat
+friday recall "price increase" "new rates"   # search notes and past chats
+friday status                                # what's going on, and what waits for you
+friday undo                                  # take back the last change
 ```
 
-Setup asks a few questions, one at a time. Each has a suggested answer and says how to change it later, and nothing is changed until you confirm at the end:
+<img src="docs/images/recall.svg" width="780" alt="friday recall finds two notes about the price change. Each shows its day, the harness it came from and the project.">
 
-1. **Which harnesses should I work in?** One you don't have yet is added once it's there, and one that isn't on the list gets a prompt that adds it.
-2. **What would you like to call me?** And a line about you.
-3. **Can I copy the instructions you already gave them?**
-4. **Can I search your past chats?** Only what you and the AI wrote; the copy stays on your computer.
-5. **Can I learn from your chats?** Off unless you say yes. You pick the harness, model and effort, and can test them there.
-6. **Can I add the `friday` command to your terminal?**
+`friday --help` lists the rest.
 
-Then start a new chat in any of your harnesses and ask: "What do you know about me?" Run `friday install` again any time: it starts from your current answers.
+## What else it can do
 
-## Everyday use
+**Learn from your chats.** Turn it on, and Friday reads your finished chats and keeps what matters. What it learns about you goes straight in. A new rule waits until you say yes. [Background work](docs/background.md)
 
-Mostly you just talk to your harnesses. They save and look up memory themselves. When you want to do it by hand:
+**Work while you're away.** `friday agent add "every Thursday at 4, remind me to write the report"` makes an agent. Agents report and prepare. They never send or change anything. [Agents of your own](docs/background.md#agents-of-your-own)
 
-```sh
-friday status                              # what's running, what waits for you, where work stands
-friday recall "flour order" "bread delivery"   # search memory and past chats; other wordings find more
-friday teach "keep answers short"          # something that should always hold
-friday remember "prices go up in March"    # a note, dated today
-friday review                              # say yes, no or later to what Friday picked up
-friday undo                                # take back the last change to your memory
-```
+**Keep your skills and scripts in one place.** Write down once how you close the month, and every harness can follow it. [Skills, tools and the rest](docs/skills-and-tools.md)
 
-`friday --help` lists every command, and `friday <command> --help` explains one. Any command takes `--dry-run`.
+## Before you install
 
-## Add, change and remove
+- Friday is young. The tests pass on all three systems and the harnesses' own commands were run, but [much of it still waits for a try](docs/contributing/testing.md) with somebody signed in.
+- Learning is off unless you turn it on. Then the text of your chats goes to the model you pick, in a harness you already use, and counts toward that harness's quota.
+- Your memory stays on your computer, as readable text. Passwords and keys that appear in a chat are copied along with it, unless you [turn on scrubbing](docs/privacy.md#keys-and-passwords).
+- If you only use one AI app and its own memory is enough for you, you don't need this.
 
-Everything you can add takes the same words: `list`, `show`, `add`, `update` and `remove`.
+`friday uninstall` takes Friday out of your harnesses and leaves your own files as they were.
 
-```sh
-friday harness add codex                   # put Friday in another harness
-friday agent add "every Friday at 4, remind me to write my report"   # needs the harness from step 5
-friday agent                               # what works in the background, and when it last ran
-friday agent update learning               # who does background work: harness, model, effort
-friday skill remove month-end              # kept aside, and `friday undo` brings it back
-```
+## Read more
 
-The same goes for `tool`, `server`, `topic`, `project` and `backup`.
-
-## Settings
-
-Everything is in one file, `~/.friday/friday.json`. Change it either way:
-
-```sh
-friday config                              # every setting, its value and what it does
-friday config job.callsPerDay 20           # change one
-friday config edit                         # open the file; it is checked and applied when you close it
-```
-
-Who you are, your rules and your AI's personality are text files too: `friday edit user`, `friday edit rules`, `friday edit soul`. What you write there always comes before what Friday learned.
-
-## Updates
-
-```sh
-friday update                              # the newest version
-friday update --branch                     # pick a branch to try, from a list
-friday update --default                    # back to the main version
-friday --version                           # what you're running
-```
-
-Friday looks for a new version once a day and tells you in the terminal. An update that fails leaves the version you had.
-
-## Taking it out
-
-`friday uninstall` removes Friday from your harnesses and gives their files back as they were. Your memory stays in `~/.friday`; `friday uninstall --purge` sets that aside too. `friday doctor --files` lists everything Friday wrote outside its own folder.
-
-## More
-
-- [How it works](docs/contributing/how-it-works.md): files, what each harness gets, hooks, background work, your own tools and agents, adding a harness Friday doesn't know.
-- [Which fact goes in which file](docs/memory.md), [roadmap](docs/contributing/roadmap.md), [decisions](docs/contributing/decisions.md), [what was checked about each harness](docs/harnesses.md).
-
-To work on Friday itself: `npm install`, `npm test`, and read [AGENTS.md](AGENTS.md) first.
+[Getting started](docs/getting-started.md) is the place to begin, and [the docs page](docs/README.md) lists the rest. To work on Friday itself, read [AGENTS.md](AGENTS.md).
