@@ -1,6 +1,6 @@
 # Friday
 
-One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux. Gemini CLI and opencode work too, opencode with [fewer parts](docs/how-it-works.md), and [any other can be added](docs/how-it-works.md#adding-a-harness) with one file.
+One personal AI across the AI harnesses you already use: **Devin, GitHub Copilot (VS Code, CLI and app), Codex and Claude Code**, on macOS, Windows and Linux. Antigravity, Gemini CLI and opencode work too, opencode with [fewer parts](docs/how-it-works.md), and [any other can be added](docs/how-it-works.md#adding-a-harness) with one file.
 
 A harness is the app an AI works in. Each one starts every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. Teach something in one and the others know it. Everything is plain text files in `~/.friday`, on your computer. There is no new app, no API key and no dependency to review.
 

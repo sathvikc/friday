@@ -1,6 +1,6 @@
 # How Friday words instructions per tool
 
-The same model behaves differently in different tools because each one wraps it in its own system prompt, and loads user instructions in a different place and role. Friday renders one base template, then adjusts per tool through the adapter's `overlay` and `imports`. This is the reasoning; the code is in `src/templates.ts` and `src/adapters/builtin.ts`.
+The same model behaves differently in different tools because each one wraps it in its own system prompt, and loads user instructions in a different place and role. Friday renders one base template, then adjusts per tool through the harness's `overlay` and `imports`. This is the reasoning; the code is in `src/templates.ts` and `src/harnesses/builtin.ts`.
 
 ## Rules for every tool
 
@@ -55,7 +55,7 @@ Sources: platform.claude.com `prompting-claude-*` pages; developers.openai.com `
 - Preview what a tool gets with `friday harness show <tool> --instructions`; check the cost with `friday doctor`.
 - Per-tool tweaks for one machine: `~/.friday/instructions/harness/<tool>.md`.
 - Owning the whole template: `friday template --eject` (you then stop getting built-in upgrades).
-- Changing the built-in wording: edit `BASE_TEMPLATE` or an adapter's `overlay`, update this file, and keep the tests' wording assertions in step.
+- Changing the built-in wording: edit `BASE_TEMPLATE` or a harness's `overlay`, update this file, and keep the tests' wording assertions in step.
 
 ## Sources
 - Devin rules: https://docs.devin.ai/cli/extensibility/rules.md

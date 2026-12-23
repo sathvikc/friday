@@ -22,7 +22,7 @@ To see exactly what a hook receives, add a throwaway hook next to Friday's that 
 | 1.2 | Codex start context | Same, in `codex` after trusting hooks | Same | |
 | 1.3 | Copilot CLI first-prompt context | Start `copilot`, first prompt: "what did Friday tell you about this repo?" | Project notes arrive with the **first** prompt only; a second prompt adds nothing | |
 | 1.4 | Copilot output shape | Check 1.3 with `~/.friday/.cache/hooks.log` and the session's `events.jsonl` | Copilot accepts the top-level `additionalContext` (or `hookSpecificOutput`). Note which one works | |
-| 1.5 | Copilot `sessionStart` | Temporarily change `userPromptSubmitted` to `sessionStart` in `~/.copilot/hooks/friday.json`, repeat 1.3 | If context arrives, switch the adapter's start event to `sessionStart` (cheaper: once per session) | |
+| 1.5 | Copilot `sessionStart` | Temporarily change `userPromptSubmitted` to `sessionStart` in `~/.copilot/hooks/friday.json`, repeat 1.3 | If context arrives, switch its start event in `src/harnesses/builtin.ts` to `sessionStart` (cheaper: once per session) | |
 | 1.6 | Devin CLI start context | Start `devin` in the repo | Notes arrive once per session, even though the Claude-format hook also fires | |
 | 1.7 | Devin Desktop hooks | Same in Devin Desktop | Hooks fire; note if not | |
 | 1.8 | No hook errors | After 1.1 to 1.7: `cat ~/.friday/.cache/hooks.log` | Empty, or only expected entries | |
@@ -235,7 +235,7 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 | 15.13 | A chat starts a round | Switch the entry off (macOS: System Settings, Login Items), start a chat in each harness, `friday status` | It says the scheduler is off; `~/.friday/.cache/job.log` has a round from when the chat started | |
 | 15.15 | An agent from a sentence | With a signed-in harness picked, `friday agent add "every weekday at 8, remind me to plan the day"`, then `friday agent on <name>` | It shows what it made and stays off until then; at 8 the next chat or `friday review` has the reminder | |
 | 15.16 | Older names on your computer | After the update, wait for a scheduled round, and run `friday job` | The round still runs; `friday job` answers and names `friday agent show learning` | |
-| 15.10 | One that isn't listed | `friday harness prompt "Qwen Code"`, paste it into Qwen Code | It follows the guide, writes the adapter and asks before installing | |
+| 15.10 | One that isn't listed | `friday harness prompt "Qwen Code"`, paste it into Qwen Code | It follows the guide, writes the file for it and asks before installing | |
 
 ## 16. Finding notes, corrections and more harnesses (0.10.0)
 
@@ -244,4 +244,5 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 - [ ] Correct the same thing in two chats. After the next round, `friday review` proposes it as a rule with both dates.
 - [ ] `friday agent add "every weekday at 8:30, remind me to plan my day"`, turn it on, and see it within 15 minutes of the time.
 - [ ] Codex: before you approve the hooks in `/hooks`, have two chats. `friday doctor` says the hooks haven't run. Approve them, chat once, and the line is gone.
+- [ ] Antigravity: `friday harness add antigravity`, a new chat in `agy`, "What do you know about me?"; then the checks at the end of its part of harnesses.md
 - [ ] Gemini CLI or opencode, if you have one: `friday harness add <id>`, then ask it "What do you know about me?"

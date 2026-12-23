@@ -31,7 +31,7 @@ The details behind the [README](../README.md): what is where, what each harness 
   programs/*.md               agents you asked for, run by the background job on a schedule or once (`friday agent`)
   archived/                   what you removed, and what the weekly tidy set aside for disuse
   instructions/               your own template or per-harness and per-model additions, when you write them
-  adapters/*.json             plug in more harnesses without code
+  harnesses/*.json            plug in more harnesses, one file each
 ```
 
 `friday init` creates only the four files, `friday.json`, `.env` and `inbox/`; the rest appears when something is written there. A home made before December 2026 is moved into this layout on the next command, without losing a line.
@@ -48,10 +48,11 @@ Friday renders one instruction file per harness from `base.md` plus your memory,
 | GitHub Copilot (VS Code, CLI, app) | `~/.copilot/instructions/friday.instructions.md` | own file, content inlined | `~/.agents/skills` |
 | Codex | `~/.codex/AGENTS.md` (or `AGENTS.override.md` if you use one) | managed block, content inlined | `~/.agents/skills` |
 | Claude Code | `~/.claude/rules/friday.md` | own file, `@~/.friday/*.md` imported live | `~/.claude/skills` |
-| Gemini CLI | `~/.gemini/GEMINI.md` | managed block, content inlined | `~/.agents/skills` |
+| Antigravity | `~/.gemini/GEMINI.md` | managed block, content inlined | `~/.agents/skills` |
+| Gemini CLI | `~/.gemini/GEMINI.md`, one part for both | managed block, content inlined | `~/.agents/skills` |
 | opencode | `~/.config/opencode/AGENTS.md` | managed block, content inlined | `~/.agents/skills` |
 
-Setup lists Gemini CLI and opencode only when they are on your computer. Gemini CLI gets everything the first four get. Since June 18, 2026 it needs a Gemini Code Assist Standard or Enterprise license or a paid API key: Google moved free, Google AI Pro and Ultra accounts to Antigravity CLI. opencode gets instructions and skills: Friday can't read its chats or add notes to them, so its instructions ask the AI to search and save by itself. Any other harness is [one file](#adding-a-harness).
+Setup lists Antigravity, Gemini CLI and opencode only when they are on your computer. Antigravity (its app, its editor and the command `agy`) and Gemini CLI read the same instruction file, so Friday keeps one part in it that names both, and removing one leaves it for the other. Antigravity gets instructions, skills, subagents, MCP, hooks and saved chats; it does no background work, and its support is written from Google's docs and not yet run. Gemini CLI gets everything the first four get. Since June 18, 2026 it needs a Gemini Code Assist Standard or Enterprise license or a paid API key: Google moved free, Google AI Pro and Ultra accounts to Antigravity CLI. opencode gets instructions and skills: Friday can't read its chats or add notes to them, so its instructions ask the AI to search and save by itself. Any other harness is [one file](#adding-a-harness).
 
 **Content is put into each harness, not referenced.** Agents skip "go read this file" instructions, so Devin, Copilot and Codex get your soul, profile, rules and memory rendered in, and Friday re-renders them after every change. Claude Code is the exception: it resolves `@imports` itself, so it reads `~/.friday` live. Each harness also gets wording tuned to how its own system prompt works (see [prompting.md](prompting.md)).
 
@@ -155,15 +156,15 @@ Pick one that isn't on this computer and Friday only notes it, under `waiting` i
 
 ### Adding a harness
 
-Setup's last choice, "Mine isn't listed", and `friday harness prompt` give you a prompt to paste into the new harness, or into any AI that can run commands. It points to `friday harness guide`, which holds every step, so it works where Friday's skills aren't installed yet. If none of your AIs can run commands, follow that guide yourself. Or ask one that Friday is in already ("add Acme to Friday"): skill `friday-add-harness` has it read the new harness's help and docs, write the adapter, check it and install it. By hand:
+Setup's last choice, "Mine isn't listed", and `friday harness prompt` give you a prompt to paste into the new harness, or into any AI that can run commands. It points to `friday harness guide`, which holds every step, so it works where Friday's skills aren't installed yet. If none of your AIs can run commands, follow that guide yourself. Or ask one that Friday is in already ("add Acme to Friday"): skill `friday-add-harness` has it read the new harness's help and docs, write the file for it, check it and install it. By hand:
 
 ```
 friday harness new acme --like claude   # start from the built-in it most resembles; paths move under ~/.acme
-friday harness check acme               # what each part would do here; refuses another harness's files
+friday harness check acme               # what each part would do here; refuses another harness's hooks file
 friday install acme --dry-run
 ```
 
-Adapters are plain data. Drop `~/.friday/adapters/<id>.json` with the same shape as the built-ins (`friday harness --json`), and `friday harness add <id>` works. A custom adapter with a built-in id replaces the built-in. That's the escape hatch when a tool moves its config before Friday catches up.
+A harness is one file. Drop `~/.friday/harnesses/<id>.json` with the same shape as the built-ins (`friday harness --json`), and `friday harness add <id>` works; nothing in Friday has to change, and the file is all another person needs. One with a built-in id replaces the built-in, for when a harness moves its config before Friday catches up. A file with a mistake is skipped, and `friday status`, `sync` and `doctor` name the file and what's wrong; everything else goes on. Files in `~/.friday/adapters`, the older folder, still work.
 
 ```json
 {
@@ -176,5 +177,25 @@ Adapters are plain data. Drop `~/.friday/adapters/<id>.json` with the same shape
   "overlay": "Anything only this harness should hear."
 }
 ```
+
+**When the file can't describe it.** Friday reads chats that are a JSON object per line, and writes hooks in the shapes of Claude Code, Copilot and Antigravity. For any other, add a small script beside the file, in whatever language you have:
+
+```json
+"script": ["node", "./acme.mjs"],
+"transcripts": { "format": "script" },
+"hooks": { "format": "script", "file": "~/.acme/hooks.conf", "events": { "start": "session_begin" } }
+```
+
+Friday runs it with one word, and it prints the answer. It never writes: Friday does, so backups, dry runs and uninstall work as always. Leave out the words you don't need.
+
+| Word | It gets | It prints |
+|---|---|---|
+| `chats` | | a JSON line per chat: `id`, `updated`, and `started` and `folder` if known |
+| `chat <id>` | | a JSON line per message: `role` (`user` or `assistant`), `text` |
+| `hooks` | `text` (the hooks file) and `hooks` (each `event`, `command`, `timeout`, `match`) | the whole file with exactly those of Friday's in it |
+| `event` | what the harness gave the hook | `session`, `folder`, `prompt`, `model`; nothing if it uses those names already |
+| `answer` | `event` and `context` | what the harness wants back; nothing if plain text will do |
+
+It has 20 seconds for chats, 5 for `hooks` and 3 for the last two, which run while a chat waits. When it fails, the chat goes on without Friday's notes, the hooks file stays as it was, chats already saved stay saved, and `friday doctor` says what went wrong. `friday harness check <id>` tries it first, writing nothing.
 
 The template engine is deliberately tiny: `{{var}}`, `{{#if x}}…{{else}}…{{/if}}`, `{{#unless x}}`. Instructions adapt to what each harness can do (`caps.skills`, `caps.hooks`, …), not only to its name.
