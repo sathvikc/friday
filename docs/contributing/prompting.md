@@ -1,66 +1,67 @@
-# How Friday words instructions per tool
+# Wording
 
-The same model behaves differently in different tools because each one wraps it in its own system prompt, and loads user instructions in a different place and role. Friday renders one base template, then adjusts per tool through the harness's `overlay` and `imports`. This is the reasoning; the code is in `src/templates.ts` and `src/harnesses/builtin.ts`.
+The same model behaves differently in each harness, because each wraps it in its own prompt and loads the user's instructions in its own place. Friday has one template and adds a few lines per harness (`overlay`). The texts are in `src/templates.ts` and `src/harnesses/builtin.ts`.
 
-## Rules for every tool
+## Rules
 
-1. **Don't fight the tool's identity.** Each system prompt opens by saying who the model is. Devin's shipped prompt (3000.16.16) starts "You are Devin, a powerful agentic AI coding assistant created by Cognition"; Copilot, Codex and Claude Code do the same. A user file saying "You are Jarvis" conflicts with it, so Friday layers the persona on top: *"The user calls you **Jarvis**: their personal AI, which they reach through several tools. Devin is one of them. Keep Devin's own abilities and rules, and take on Jarvis's personality…"*
-2. **Inline the content.** Pointing a tool at a file ("read ~/.friday/SOUL.md") gets skipped: the model has to choose to spend a tool call on it, and some tools ask permission to read outside the workspace. Only Claude Code resolves imports in instruction files, so it gets `@~/.friday/SOUL.md` lines; every other tool gets the content rendered in.
-3. **Short and specific.** Devin: "Rules and AGENTS should be kept as small as possible." Codex: "A short, accurate AGENTS.md is more useful than a long file full of vague rules." Copilot: keep each instruction a single, simple statement. Claude Code: target under 200 lines. Friday caps the always-loaded files (`caps` in `friday.json`) and `doctor` reports token cost per tool.
-4. **Concrete triggers, not vague duties.** "When a durable fact, decision or open loop comes up: `friday remember …`" works; "maintain memory" doesn't.
-5. **No instructions about plans, preambles or progress updates.** OpenAI's Codex prompting guide says to remove them because they "can cause the model to stop abruptly before the rollout is complete". None of the tools needs them.
-6. **Project instructions win on code conventions; Friday wins on how to work with the user.** Said once in the base template, so the tools don't have to guess.
-7. **Don't repeat what the tool already does** (security, permissions, generic coding advice). It costs tokens and adds conflicts.
+1. **Never "You are X".** Each harness's prompt already says who the model is ("You are Devin, a powerful agentic AI coding assistant"). A second identity fights it, so Friday lays the person's AI on top: "The user calls you Jarvis: their personal AI, which they reach through several harnesses. Devin is one of them. Keep Devin's own abilities and rules."
+2. **Put the content in.** A pointer to a file gets skipped, and some harnesses ask before reading outside the project. Only Claude Code resolves imports.
+3. **Short and specific.** Every vendor says so: Devin "as small as possible", Codex "a short, accurate AGENTS.md", Copilot one simple statement each, Claude Code under 200 lines.
+4. **Say when, not only what.** "When a decision is made: `friday remember …`" works. "Maintain memory" doesn't.
+5. **Nothing about plans, preambles or progress reports.** OpenAI's guide says such lines can make Codex stop early. No harness needs them.
+6. **The project's rules win for the work in it; the user's fill the gaps.** Said once, so nothing has to guess.
+7. **Don't repeat what the harness does:** security, permissions, general coding advice.
 
-## Per tool
+## Per harness
 
-| Tool | Where Friday's text lands | Base prompt | What Friday adds |
-|---|---|---|---|
-| **Devin** | `~/.config/devin/AGENTS.md`, loaded as an always-on rule (`devin rules list`) | Short and action-biased ("bias to action… persist until the task is fully handled"); no cross-session memory | Explicit triggers: recall at the start of work that touches the past, remember before finishing; apply Soul to every reply, not only code; prefer skills (Devin's docs push skills over long rules). |
-| **GitHub Copilot** (VS Code, CLI, Copilot app) | `~/.copilot/instructions/friday.instructions.md`, "Personal instructions" (`copilot instruction list`) | Large; has its own memory feature | One line on the overlap: Copilot's memory stays in Copilot, so also `remember` what other tools need. Skip memory commands silently in cloud or remote sessions. `applyTo: "**"` so VS Code always attaches it. |
-| **Codex** | `~/.codex/AGENTS.md` (or `AGENTS.override.md`), injected as a user-role message `# AGENTS.md instructions for …` before the prompt | Lean ("less is more"); has its own personality setting | Say the Soul is what it's here for and how it comes across, and that Codex keeps its own way of running tasks. Nothing about plans or updates. Watch the 32 KiB cap shared with project files. |
-| **Claude Code** | `~/.claude/rules/friday.md` with `@~/.friday/*.md` imports | Large; per-project auto memory | Live imports, so hand edits apply without sync. One line on the overlap with auto memory. |
+| Harness | How the text arrives | What Friday adds |
+|---|---|---|
+| Devin | an always-on rule; its own prompt is short and eager to act | when to search and when to save, spelled out; the soul applies to every reply, not only code; prefer skills |
+| Copilot | personal instructions; it has a memory of its own | that memory stays in Copilot, so also `remember` what others need; skip memory commands silently in cloud chats; `applyTo: "**"`, so VS Code always attaches it |
+| Codex | a user message before the prompt; it has a personality setting | the soul is what the AI is for and how it comes across, and Codex keeps its own way of running tasks. All instructions together stop at 32 KB |
+| Claude Code | a rules file with imports; it has memory per project | one line on how the two memories overlap |
 
-## What the AI is here for (0.9.0)
+## What the AI is here for
 
-The end of a new SOUL.md, in Sathvik's approved words (`PURPOSE` in `src/templates.ts`):
+The last lines of a new SOUL.md, approved by Sathvik (`PURPOSE` in `src/templates.ts`):
 
 > You're here to help the user with their work, and to understand that work better over time:
 > - Let what you know about them shape every answer, without being asked.
 > - Go by what they're trying to get done. If what they ask for won't get them there, say so.
 > - When they say why they want something, or what they're working toward, `remember` it.
 
-"You're here to" says what it does, not who it is, so rule 1 holds. `remember` is plain text here; "Using memory", further down in every harness's file, says what it is there: an MCP tool, or a command with its path.
+"You're here to" says what it does, not who it is, so rule 1 holds.
 
-Checked 2026-12-23 against each vendor's published guidance. None was run against a signed-in model.
+Checked against each vendor's published advice on December 23, 2026. Nothing was run with a signed-in model.
 
-| Models | What their guides say that matters here | Fits? |
+| Models | What their guides say | Does it fit? |
 |---|---|---|
-| Claude (Opus 5 to 5.6, Sonnet 5 to 5.6, Haiku 5.5, Fable 5) | Give the intent, not only the request (Fable 5). If a better approach exists, "say so in a sentence and continue" (Opus 5). Sonnet 5 "interprets prompts literally". Haiku 5.5: blanket instructions overtrigger | Yes. "every answer" can be taken literally |
-| GPT (5.5, 5.6, 6 family, in Codex and Copilot) | Leaner prompts; "Avoid unnecessary absolute rules"; say exactly when something applies; persist, and stop to ask only when the scope changes | Yes: nothing here asks it to stop or ask. "every answer" is an absolute rule |
-| Gemini 3 (in Copilot) | State the goal clearly and concisely; role and essential behaviour at the start | Yes |
-| SWE-1.7 (Devin; trained from Kimi K2.7) | No prompting guide. Devin's docs: rules "as small as possible" and concrete. It explores more than a task needs | Probably. Nothing published on how it follows rules |
+| Claude | Give the intent, not only the request (Fable 5). Say so when there's a better way (Opus 5). Sonnet 5 takes prompts literally; Haiku 5.5 overdoes blanket instructions | Yes, but "every answer" may be taken literally |
+| GPT | Leaner prompts, no needless absolute rules, stop to ask only when the scope changes | Yes, though "every answer" is an absolute rule |
+| Gemini 3 | State the goal clearly; role and behavior first | Yes |
+| SWE-1.7, in Devin | No guide. Devin asks for small, concrete rules | Probably |
 
-Two risks, for the test to show:
-- **It may bring up what it knows where it doesn't belong.** Benchmarks of assistants with memory find this in every model tried (OP-Bench, 2026: 26% to 61% worse than without memory), and "every answer" pushes that way. The opposite wording has a cost too: telling a model to use preferences only when relevant made it miss ones it needed by 13 to 21 points (MemSyco-Bench, 2026).
-- **It may save a private or passing reason.** "I need Friday off for a hospital visit" is a why. The rule under "Using memory" says "nothing secret"; "personal data" is named only in the longer guidance, which Claude Code and Codex don't get (`lean.harnesses`). What an agent saves is in every harness's instructions for 3 days (`recent`).
+Two risks to watch for:
 
-It also meets a neighbour: "what they're working on" goes to `teach --as user`, "what they're working toward" to `remember`. A model may save the same sentence twice.
+- **It brings up what it knows where it doesn't belong.** Every model with a memory did in OP-Bench (2026), 26% to 61% worse than without. The careful wording costs too: told to use preferences only when relevant, models missed ones they needed by 13 to 21 points (MemSyco-Bench, 2026).
+- **It saves a private reason.** "I need Friday off for a hospital visit" is a why. "Nothing secret" is in every harness's text, "personal data" only in the longer one.
 
-`node scripts/try-wording.mjs` compares a harness without and with these lines, on a signed-in Mac or Linux machine. It keeps to a folder of its own: Claude Code reads only project settings there, Codex and Copilot get another settings folder (`CODEX_HOME`, `COPILOT_HOME`), Devin `XDG_CONFIG_HOME`, checked before anything is asked. Checked with claude 2.1.357, codex 0.180.0 and copilot 1.0.129 against a fake model server: the person's own instructions were in no request. Devin wasn't run. With `--search` it compares being told to search with one wording and with three, over a hundred made-up notes. What it can't show: the MCP way of saving (it uses the terminal one), long chats, VS Code and the desktop apps, and real work, since the questions and the memory are made up.
+Also, "what they're working on" goes to `teach` and "what they're working toward" to `remember`, so a model may save one sentence twice.
 
-Sources: platform.claude.com `prompting-claude-*` pages; developers.openai.com `prompt-guidance`, `prompt-guidance-gpt-5p6`, `latest-model` and the blog post on GPT-6 Astra prompts; ai.google.dev prompting strategies; docs.devin.ai rules; cognition.com/blog/swe-1-7; arxiv.org 2601.13722 (OP-Bench), 2607.01071 (MemSyco-Bench). Most were read through a page reader that returns extracts.
+`node scripts/try-wording.mjs` compares a signed-in harness with and without these lines, on Mac or Linux, in a folder of its own. With `--search` it compares searching with one wording and with three. It can't show saving through MCP, long chats, VS Code, the desktop apps, or real work, since its questions are made up.
 
-## Changing the wording
-- Preview what a tool gets with `friday harness show <tool> --instructions`; check the cost with `friday doctor`.
-- Per-tool tweaks for one machine: `~/.friday/instructions/harness/<tool>.md`.
-- Owning the whole template: `friday template --eject` (you then stop getting built-in upgrades).
-- Changing the built-in wording: edit `BASE_TEMPLATE` or a harness's `overlay`, update this file, and keep the tests' wording assertions in step.
+## Changing it
+
+- See what a harness gets: `friday harness show <name> --instructions`. What it costs: `friday doctor`.
+- For one computer: `~/.friday/instructions/harness/<name>.md`, or the whole template with `friday edit template`.
+- For everyone: edit `BASE_TEMPLATE` or an `overlay`, then this page, and the tests that check the wording.
 
 ## Sources
+
 - Devin rules: https://docs.devin.ai/cli/extensibility/rules.md
 - Codex AGENTS.md: https://learn.chatgpt.com/docs/agent-configuration/agents-md.md
 - Codex best practices: https://learn.chatgpt.com/docs/learn/best-practices.md
 - Codex prompting guide: https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide.md
-- Copilot custom instructions tips: https://github.blog/ai-and-ml/5-tips-for-writing-better-custom-instructions-for-copilot/
+- Copilot instructions: https://github.blog/ai-and-ml/5-tips-for-writing-better-custom-instructions-for-copilot/
 - Claude Code memory: https://code.claude.com/docs/en/memory
+- For the purpose lines: the `prompting-claude-*` pages on platform.claude.com; `prompt-guidance`, `prompt-guidance-gpt-5p6` and `latest-model` on developers.openai.com and its post on GPT-6 Astra prompts; Gemini's prompting strategies on ai.google.dev; docs.devin.ai on rules; cognition.com/blog/swe-1-7; arXiv 2601.13722 (OP-Bench) and 2607.01071 (MemSyco-Bench). Most were read as extracts.

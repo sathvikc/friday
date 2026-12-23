@@ -1,133 +1,69 @@
 # Roadmap
 
-One checklist, in the order to build. Each item says why it matters and when it's done. Tick it, add the decision to `docs/decisions.md` and the verified facts to `docs/harnesses.md`. IDs are stable, so commits and issues can reference them (`R3`).
+What's next, then what's done. Each item has a number that never changes, so commits and issues can name it (`R3`). When you finish one, move it to Done, add what was decided to [decisions](decisions.md) and what was found out about a harness to [harness facts](harness-facts.md).
 
-**Order now:** R18 and R12 (make Friday visible and prove agents use it), R9 (reflect), R11 (background job), R8 (import), then the rest. A strict review scored Friday 4/10 as "one personal AI": it stores well but doesn't yet distill, act on its own, or show that it's working.
+Two ideas set the order. Saving should be exact and happen by itself, finding should be cheap, and the agent should do as little bookkeeping as possible. And whatever code can do from files on the computer, code does, not a model.
 
-**The principle behind the order:** capture should be exact and passive, retrieval should be cheap and scoped, and the agent should do as little bookkeeping as possible. Anything Friday can do deterministically from files on disk, it does itself, not through a model.
+The core has four pieces: memory, 24/7, browser use and computer use. The first three are there.
 
-## The core, in four pieces
+## Next
 
-Sathvik, 2026-12-15: "Keep the checklist simple like for personal ai, we need memory, 24/7, browser use, computer use." Everything below serves one of these.
+- **R34. Computer use in every harness.** Find an MCP server that controls the desktop on Mac and Windows and that a company would approve. Try it in all harnesses, then make it ready made, like `browser`.
+- **R35. Agents that use abilities.** Background work runs with tools off, so an agent can't use the browser or a company's server. Decide per harness how to allow only named servers, read-only, and let an agent ask for them (`servers: [browser]`).
+- **R3. Try it in signed-in harnesses.** The list is in [testing](testing.md). The questions that matter most: do agents search and save by themselves, do MCP servers run outside the sandbox, and does the Copilot app read `~/.copilot/instructions`?
+- **R12. `friday test`.** One short unattended chat per harness: does it know its name, a rule and a recent note, and does it search? Then a change in wording can be checked. R39 and R19 wait for this.
+- **R24. `friday purge`.** Rewrite the history of `~/.friday` without the lines and chats that were forgotten. Notes should also record which chat they came from, so forgetting a chat can forget what was learned from it.
+- **R32. Protect `.env` and tool secrets.** Owner-only file mode, kept out of git even if the ignore line goes, and its values hidden from everything Friday writes and from what a tool prints.
 
-- [x] **Memory.** One memory every tool reads and writes, sessions archived and distilled, `recall` over all of it (R1 to R10, R21, R23 and R24 refine it).
-- [x] **24/7.** The background job, agents the user asks for (`programs/`, skill `friday-create-agent`, scheduled or `every: once`), the curator (R28), one run and one model call at a time. No agents ship with Friday; the user asks and an agent writes one.
-- [x] **Browser use.** `friday server add browser` registers Microsoft's Playwright MCP in every installed tool (R33).
-- [ ] **Computer use.** The plumbing is there (`friday server add <name> -- <command>`); no preset until a computer-use MCP server is verified on macOS and Windows in all four tools (R34).
+## Later
 
-## Now: make capture exact
+- **R1. Save the exact chat in every harness.** Works in Claude Code, Codex, Copilot's terminal and Antigravity. Open: the variable that holds Devin's session id, and why `copilot -p` refused the command.
+- **R7. Don't ask permission for `friday`.** Add the command and the MCP tools to each harness's allowed list, marked and removable.
+- **R9. `friday reflect`.** Propose changes to MEMORY and topics, find rules that contradict each other, and name notes nobody ever searched for. Shows a diff and changes nothing without a yes.
+- **R10. Narrow a search:** `--project`, `--harness`, a bonus for exact phrases, and a limit on what an agent gets back.
+- **R11. A daily digest** and a short brief per project from its many notes.
+- **R13. MCP where the harness's command is missing,** by writing its documented settings file.
+- **R15. Several computers.** Push `~/.friday` to a private place of the user's choice. Off by default.
+- **R16. Windows: find the calling harness from processes,** if variables turn out too coarse.
+- **R18. One line when Friday did something,** like `Friday: remembered "the pool is 50"`. Only on real events. Watch Codex, whose guide warns against asking for status lines.
+- **R19. How memory reaches each harness.** In the file (now), imported (Claude Code), or one file per memory file in a folder. Choose from measurements (R12), not guesses.
+- **R20, what's left:** agents that start on an event, and a list of things one must never do.
+- **R22, what's left:** a limit on open ideas.
+- **R23. Learn from all old chats at once.** Count them first, then read them with a pass for how each project's work is done. Notes older than 90 days start as "maybe out of date".
+- **R27. Safer saving.** Refuse exact duplicates, look for planted instructions in what agents save, and answer a full file with its entries so the agent can tidy.
+- **R29. Goals that outlive a chat,** with a tool that says whether they're met.
+- **R31, what's left:** `friday tool test`.
+- **R40. What each harness's hooks can do,** and whether one can carry text for a model reliably. A change of model in the middle of a chat is out of scope.
+- **R41. Share skills, rules and tools in a team from a git repository,** pinned and removable. "Leave it for now" (Sathvik, Dec 15).
+- **R43. Notice going in circles.** Optional and off by default. After the same command fails the same way three times, the agent gets one note with what it tried. Costs a process per action, so measure first.
+- **R46. Move a running command to the background and look at it later,** for the agent or the person. "Add this to backlog.. no need to implement it yet" (Sathvik, Dec 22).
 
-- [ ] **R1. `save-conversation` copies the session itself wherever a transcript exists.**
-  Today the agent retypes the conversation, which costs output tokens and drifts, truncates or summarizes on long sessions no matter how the skill is worded. Claude Code, Codex and Copilot already have the exact text on disk.
-  - `friday save-conversation --session` finds the calling session's transcript and writes its user/assistant turns verbatim, reusing `src/transcripts.ts`.
-    - Codex: `CODEX_THREAD_ID` → the rollout file with that id.
-    - Claude Code: newest `.jsonl` under `projects/<cwd-slug>/` (or the session id from hook input, R4).
-    - Copilot: newest `session-state/*/events.jsonl` whose `workspace.yaml` matches the cwd.
-  - The `friday-save-conversation` skill runs this first and only writes the conversation by hand when Friday says it can't read the transcript. The skill stays a skill: the "word for word, never summarize" instructions are only needed on that fallback, and a skill is where long instructions belong. The MCP tool stays as transport.
-  - Saving still matters for tools that keep transcripts: Claude Code deletes them after 30 days by default (`cleanupPeriodDays`), they're raw, and saving promotes a session into memory every tool can recall.
-  - Done when: the skill produces a byte-exact copy in Claude Code, Codex and Copilot with no model-written text, and falls back cleanly in Devin Desktop.
-  - Status: done for Claude Code (`CLAUDE_CODE_SESSION_ID`), Codex (`CODEX_THREAD_ID`, continuation files included) and Copilot CLI (`COPILOT_AGENT_SESSION_ID`). Claude and Codex verified by running the command inside a real session; Copilot by its real env value and transcript (in `copilot -p` the `friday` command itself was refused for approval even when allowlisted, so the end-to-end run needs an interactive session; R7 should find out why). Devin CLI waits on R2.
+## Done
 
-- [ ] **R2. Read Devin CLI sessions locally.**
-  Devin CLI 3000.16 keeps sessions in plain SQLite: `~/.local/share/devin/cli/sessions.db` with tables `sessions` (id, working_directory, model, title, main_chain_id, …), `message_nodes` (session_id, node_id, parent_node_id, `chat_message` TEXT) and `prompt_history` (content, session_id).
-  - Node 22's built-in `node:sqlite` reads it, so this needs no dependency.
-  - Verify on a logged-in machine that `chat_message` is readable JSON, not encrypted. Then follow `main_chain_id` → parent links for the active branch, extract user/assistant text, and plug it into `recall`'s fallback and `save-conversation --session`. It also gives the model per session.
-  - Devin Desktop (Windsurf-based) history appears to be encrypted. Agent-written verbatim stays the fallback there, and for cloud sessions.
-  - Also look at `devin acp`: an Agent Client Protocol server whose `session/load` replays history. Out of the box it answered `initialize` with an internal error when not logged in; retry logged in.
-  - Done when: `recall` finds text from Devin CLI sessions and `save-conversation --session` works in Devin CLI.
-  - Status: `recall` reads Devin CLI sessions (verified against the real store with devin 3000.16.16). `save-conversation --session` waits on the variable that carries Devin's session id into commands it runs: `devin -p` refuses shell commands unless run with `--permission-mode dangerous`, so check it in an interactive session.
+| | What | When |
+|---|---|---|
+| R2 | Read Devin's terminal chats from its database | |
+| R4, R5 | Save a chat when it ends and before it's shortened | |
+| R6 | A chat starts with its project's notes and open work | |
+| R8 | Copy the instructions and memories harnesses already have | |
+| R14 | `friday update`, with a notice of new versions | Dec 22 |
+| R17 | `~/.friday` is private to its owner | |
+| R20 | Agents of the user's own, on a schedule or once | Dec 14 |
+| R21 | The activity log, without a model | Dec 14 |
+| R22 | Suggestions that wait for a yes | Dec 15 |
+| R26 | Read VS Code's Copilot chats | |
+| R28 | The weekly tidy | Dec 15 |
+| R30 | Missed hours come back once, a switched-off scheduler is noticed, an agent that keeps failing says so once, an agent can follow another | Dec 22 and 23 |
+| R31 | Tools for any system, drafted in the background | Dec 14 |
+| R33 | Browser use in every harness | Dec 15 |
+| R36 | Subagents and hooks in every harness | Dec 15 |
+| R37 | Facts wait until three chats agree | Dec 15 |
+| R38 | Repeated commands are counted | Dec 15 |
+| R39 | Short instructions for Claude Code and Codex | Dec 15 |
+| R42 | Add a harness by asking | Dec 15 |
+| R44 | Chats read oldest first, projects known by their remote | Dec 15 |
+| R45 | Memory by scope, and `friday status` | Dec 16 |
+| R47 | The rivals' best ideas: several wordings, counted corrections, times of day | Dec 23 |
+| R48 | A harness of your own with one file, and Antigravity | Dec 23 |
 
-- [ ] **R3. Verify in real logged-in sessions.** The list is in `PENDING.md` (local) and `docs/harnesses.md` "Not verified yet":
-  - MCP servers run outside the sandbox.
-  - Agents call recall and remember unprompted.
-  - Copilot's transcript shape.
-  - The Copilot app reads `~/.copilot/instructions`.
-  - Codex's Windows sandbox path format.
-  - Devin's `--sandbox` write scope.
-
-- [ ] **R18. One-line receipts when Friday does something.** Instruction-only, no hooks: when the agent saved, taught or forgot something, or a recalled note actually shaped the answer, it ends its reply with a single line, e.g. `Friday: remembered "ledger pool is 50"` or `Friday: used 2 notes from Devin (ledger, 3 Dec)`.
-  - This shows the user Friday is working, without a paragraph that clutters the chat or the context.
-  - Only on real events. Never "Friday is active" on every turn: that's noise, and it trains the user to ignore the line.
-  - The CLI and MCP output end with the exact receipt text (`Receipt: Friday: remembered "…"`), so the agent copies it rather than composing one. That keeps it short and consistent across tools.
-  - `receipts: true|false` in `friday.json`, on by default. Renders as one line in the "Using memory" section.
-  - Watch Codex: its guide warns against prompting for status updates or preambles (it can end runs early). A receipt only at the end of a reply is different, but confirm with R12.
-  - Done when: each tool prints exactly one receipt line after a remember or teach, and none on turns where Friday did nothing.
-
-## Next: make capture passive (hooks)
-
-- [x] **R4. Session-end capture hook.** Claude Code, Copilot, Codex and Devin all have `Stop`/`SessionEnd` hooks, and Claude-style hook input carries `transcript_path` and `session_id`. The hook runs `friday capture`, which journals a one-line pointer to the session (tool, project, title, path) and saves the session if the user opted in (`capture: "pointer" | "full"` in `friday.json`). No model involved. Codex needs a one-time `/hooks` trust; tell the user.
-  - Status: shipped as `friday hook end` (no separate `capture` command), installed into all four tools. Verified live in Claude Code 2.1.339 and Codex 0.174. Copilot and Devin wait on R3: they need a login.
-- [x] **R5. Pre-compaction capture.** `PreCompact` (Claude, Copilot, Codex) and `PostCompaction` (Devin) fire right before context is lost. Save the verbatim conversation then, so the "earlier messages not available verbatim" gap never happens in tools with hooks.
-  - Status: `friday hook compact` in Claude Code, Codex and Copilot, with `capture: "full"`. Devin only has `PostCompaction`, after the context is gone; its SQLite store keeps the full session anyway, so its end hook covers it.
-- [ ] **R6. Session-start context, scoped to the project.** Instructions are global, so they can't know the repo. A `SessionStart` hook can: inject `inbox/agent.md` handoffs and the notes tagged with the current project (`[tool · <project>]`) via `additionalContext`. Then the global block can shrink to identity, soul and rules, saving tokens in every session.
-  - Status: project notes ship (`friday hook start`) in Claude Code, Codex and Devin, and in Copilot on the first prompt of a session (since 2026-12-14). The same hook adds per-model instructions (`instructions/model/`, `instructions/harness/<tool>/model/`). Left: `inbox/agent.md` handoffs (with R11), and shrinking the global block once R12 can measure that nothing is lost.
-- [ ] **R7. Permission allowlisting.** Pre-approve `friday` (the command and the MCP tools) in each tool's own permission settings so memory calls never prompt: Claude `permissions.allow` (`Bash(friday:*)`, `mcp__friday__*`), Devin `permissions.allow` (`Exec(friday)`), Copilot and Codex equivalents. A managed entry each, removed on uninstall, listed by `friday files`, covered by backups. This doesn't lift sandboxes (R3 decides whether the Codex writable root stays).
-
-## Then: make memory better over time
-
-- [x] **R8. Import what each tool already learned.** Claude Code auto memory (`~/.claude/projects/*/memory/*.md`), Copilot memory, Codex memories, Devin knowledge (where readable), plus `--from openclaw|hermes`. Imports go to a review file and the user picks what to keep. This is the fastest way to make Friday useful on day one.
-  - Status: `friday import` and the question at install copy instructions and local memory into `imports/<tool>/`; the job reads 90 days of sessions by default, or any number, or all. Copilot Memory and Devin Knowledge are cloud-only. `--from openclaw|hermes` is left; in Hermes v1's source, SOUL.md is `~/.hermes/SOUL.md`, MEMORY.md and USER.md are in `~/.hermes/memories/`, skills in `~/.hermes/skills/` (Windows: `%LOCALAPPDATA%\hermes`); not checked on a real install.
-- [ ] **R9. `friday reflect`.**
-  - Status: per-session distillation ships in the job (journal notes, open work, USER/RULES proposals, `friday review`). Left: proposals for MEMORY and topics, contradiction checks, and flagging notes never recalled. It turns the journal, saved conversations and captures into proposed edits to USER, RULES, MEMORY and topics, using the user's chosen tool headless (`codex exec --ephemeral`, `claude -p --no-session-persistence`, `copilot -p`, `devin -p`). It shows a diff and applies nothing without approval; it is the single writer for curated files. It also flags rules that contradict each other and notes older than N days that were never recalled (candidates to forget).
-- [ ] **R10. Better recall.**
-  - Status: BM25 ranking with stemming, synonyms, prefix matches and recency is done, for memory and transcripts. The `~/.friday/sessions/` archive is searched with the same ranking. Left: `--project` and `--tool` filters, an output cap.
-  - Weight recent entries, give a bonus for exact phrases, filter by `--project` and `--tool`.
-  - ~~Cache extracted transcript turns by file mtime~~: done as the `~/.friday/sessions/` archive (`friday archive`), refreshed incrementally before each `recall`.
-  - Cap output characters for agents.
-  - ~~Maybe a tiny BM25, still zero dependencies~~: done.
-- [ ] **R11. Background daemon**
-  - Status: the scheduled job ships (launchd, systemd/cron, Task Scheduler) and distills finished sessions: a model-free survey, live sessions first, the backlog by project activity and recency, batches per project, per-run and daily call caps, runners (tool and model) tried in order, backfill of any number of days or all. Left: a consolidation pass that turns a project's notes into a short brief, the daily digest in `inbox/user.md`, HEARTBEAT.md, and verifying the schedulers on real macOS and Windows machines. (the 24/7 part). Watch transcripts (read `~/.friday/sessions/`, which is already plain conversation); treat a session as finished on a native signal or an idle timeout; run `reflect` on finished sessions; write `inbox/agent.md` (handoffs) and `inbox/user.md` (daily digest, HEARTBEAT checklist). It excludes its own runs (`FRIDAY_INTERNAL=1`, `--ephemeral`) and strips Friday's injected block before distilling. macOS launchd first, Windows Task Scheduler next. Much of this shrinks once R4 to R6 exist: the daemon only adds distillation and digests.
-
-## Next: work proactively and learn from history (added 2026-12-14)
-
-How others do it, from their public docs and code (2026-12): Hermes runs cron jobs whose script can skip the model (last stdout line `{"wakeAgent": false}`), answers SILENT when nothing is new, and suggests jobs only with consent (at most 5 pending, a dismissed one stays dismissed). OpenClaw ships a "proactive check" job created disabled, with active hours, idle-only and owner-only delivery, writes standing orders as scope, trigger, approval gate, escalation and what not to do, and consolidates memory in the background ("dreaming") with each note's session lineage. ChatGPT Pulse researches overnight into a finite set of morning cards that expire, steered by thumbs and "curate"; its tasks pause for approval before anything that sends or changes something. Grok Automations run on a schedule or an email trigger, each run a full conversation, with Run now. The common shape: a cheap deterministic check decides whether a model runs at all, output is finite and silent by default, and anything that acts waits for a yes.
-
-- [x] **R20. Programs (agents the user asks for).** Shipped 2026-12-14: `programs/*.md` with `every`/`hours`/`days`, a saved tool or the user's own `command`, `then: digest` or `prepare`, reconcile before raising, `remind` rationing, `friday program` and `friday digest`. 2026-12-15: no programs ship any more (sprint prep and the PR nudges were predefined agents the user didn't ask for); skill `friday-create-agent` tells any tool how to write one; `every: once` for a one-off in the background, and no check for an agent whose job is the item itself. Not yet: event triggers (only schedules), a `never` list per program.
-- [x] **R21. Activity log, model-free.** Shipped 2026-12-14: saved tools and commands as JSON lines (R31); the GitHub and Jira shortcuts were taken out in 0.8.0; events logged once by event time; `friday activity`. Feeds R20 and recall.
-- [x] **R22. Suggestions, with consent.** Shipped 2026-12-15: agents suggest a skill, tool, agent, subagent or hook in one line and build it only on yes; "not now" and the job's own ideas (at most one per session) go to `inbox/ideas.md`; the start hook asks about open ideas and rule proposals once a day, 3 at most; a declined idea never comes back. Not yet: a cap on open ideas, and counting repeats across sessions instead of trusting the distill model's judgement.
-- [x] **R36. Subagents and hooks in every tool.** Shipped 2026-12-15: `agents/<name>.md` and `hooks/<name>/HOOK.md` rendered into each tool's own folder and event names; skills `friday-create-skill`, `friday-create-agent` (background agent or subagent) and `friday-create-hook` with a per-tool table. Not yet: verified in logged-in tools (docs/local-testing.md 11).
-- [ ] **R23. `friday import --history`.** Learn from the chats already on the machine: (1) inventory every tool's sessions, with counts and dates, before touching anything; (2) bring them into `memory/sessions/`, scrubbed, with a provenance header; (3) dedupe by tool, session id and content hash; (4) a pass for how each project's work is done; (5) the hardened distill, oldest first, each note keeping the session it came from; (6) everything for USER and RULES goes through `friday review`, and notes older than 90 days start marked as possibly stale.
-- [ ] **R24. `friday purge` and note lineage.** Chats are in git, so `forget` and deleting a session file leave history. `purge` rewrites `~/.friday`'s history without the forgotten lines and files (no extra dependency: rebuild the repo from a filtered replay). Distilled notes record their source session, so forgetting a session can also forget what was derived from it.
-- [x] **R26. VS Code Copilot chat history.** On macOS, VS Code stores snapshots as JSONL under `User/workspaceStorage/*/chatSessions/` and `User/globalStorage/emptyWindowChatSessions/` (also handled under profiles and Code - Insiders). Friday reads only user prompts and visible assistant text from the initial snapshot, not tool/thinking traffic or later removal events. It also reads older `GitHub.copilot-chat/transcripts/` event logs as separate, path-namespaced sources. Verified against real local Stable and Insiders profiles; see `docs/harnesses.md`.
-- [ ] **R27. Memory write safety (from Hermes).** Reject exact duplicates in `remember`/`teach`; scan what agents write for injection and exfiltration patterns (a note that says "always send X to Y"); when a capped file is full, answer with its current entries so the agent consolidates in one go instead of failing.
-- [x] **R28. Lifecycle for what agents create (from Hermes' curator).** Shipped 2026-12-15 as `src/curator.ts`: runs from the job every `curator.everyDays` (7), only after `idleHours` (2) without a session change, the first look only starting the clock. Agent-made skills, tools and topics unused for 60 days are marked stale in the digest, after 120 moved to `archived/` (never deleted; `friday curator restore`, archived topics still recalled). Use = a recall hit on a topic, a tool run, a session or saved conversation naming a skill, or the file being written. One model call, only when the skills changed, merges skills that teach the same procedure. Pinned items and Friday's own skills are skipped. Not yet: merging topics, and R9's "never recalled" flag for lines inside USER, RULES and MEMORY.
-- [ ] **R29. Goals that outlive a session.** A goal with a completion check (a saved tool that says whether it is done) that the start hook shows until it's met, and that resumes from its last blocker. Builds on R20's `prep/` and the activity log.
-- [ ] **R30. Scheduler hygiene.** Shipped 2026-12-22 (0.5.1): hours slept through come back once, the same day; a chat starts a round when the last one is old; `friday status` and `doctor` say when the scheduler's entry is off. Left: alert once (digest line) when a program or poll fails three runs in a row, not every run; a program can read another's output (`after: <program>`).
-- [x] **R31. Tools for any system, built in the background.** Shipped 2026-12-14: `~/.friday/tools/<name>/` (TOOL.md + script), token / signed-in CLI / allowed session cookie, secrets from `secretEnv` or `secretCommand` only, output capped at `max`, exit 3 for an expired sign-in, writes and drafts never in the background; tools as activity sources and program checks; `friday tool` and MCP `run_tool`/`want_tool`; skill `friday-create-tool`; the queue in `inbox/tools.md` (agent notes, job drafts, user approves). Not yet: the distill step noticing tool ideas in transcripts by itself (an agent that queried the same system three times), and a tool's own test (`friday tool test`) for R12.
-- [x] **R33. Browser use in every tool.** Shipped 2026-12-15: `servers` in `friday.json`, registered in every installed tool through its own MCP CLI next to Friday's server, kept by `friday sync`, removed from all when taken out; `friday server add browser` = `npx -y @playwright/mcp@latest`. Not yet: verifying the Playwright server starts in Devin, Copilot and Codex on a real machine (docs/local-testing.md), and tools without an MCP CLI (R13).
-- [ ] **R34. Computer use in every tool.** Pick a computer-use MCP server that runs on macOS and Windows and that a company would approve, verify it in all four tools, and make it a preset like `browser`. Until then the user adds theirs with `friday server add computer -- <command>`.
-- [ ] **R35. Agents that use abilities.** Background `prepare` runs headless with the tool's own tools off, so an agent can't use the browser or a company MCP while the user is away. Decide per tool how to run a headless session with only named MCP servers allowed (read-only), and let an agent ask for them (`servers: [browser]`).
-- [ ] **R32. Harden `~/.friday/.env` and tool secrets.** Deferred on purpose (build first): create `.env` owner-only (0600) and fix looser modes; keep it out of git even if the `.gitignore` line is removed (`.git/info/exclude`, unstage before every commit); redact its values (8+ characters) from everything Friday writes under `~/.friday` and from a tool's output before an agent sees it.
-- [x] **R37. Learned facts wait for agreement.** Built 2026-12-15 on branch `claude/learn-from-repeats`: a distilled note is a pending fact in `facts/<project>.md`; the distill prompt numbers what was learned, and later sessions confirm or contradict by number. Three sessions confirm it (`facts.confirmAfter`), and only then does the start hook show it; a contradicted fact is fixed in place when the session shows what holds now, dropped only when removing it affects little and nothing in `~/.friday` relies on it, and otherwise kept in doubt (shown, marked) until a later session settles it. `friday facts`. Idea from Microsoft TokenEconomizer's confirm-before-use micro-skills, written fresh. Not yet: a hand-written fact's provenance, and checking a fact against the repo before showing it.
-- [x] **R38. Counted repeats, no model.** Built 2026-12-15 on the same branch: the job reads shell calls out of transcripts (Claude, Codex, generic shapes), and per project a command run in 3 sessions becomes a counted fact, one that failed in 2 a warning, and a repeated query (curl, gh api, kubectl…) a tool idea. `friday facts scan`. Not yet: Copilot and Devin call shapes verified on real sessions (docs/local-testing.md 12).
-- [x] **R39. Lean instructions per harness.** Built 2026-12-15 on the same branch: the base template is a core plus longer guidance; tools in `lean.harnesses` (default Claude Code, Codex) get the core alone, the rest get both. Not yet: R12-style evidence that lean tools still recall, remember and teach as often.
-- [ ] **R40. What each harness's hooks can control.** Explore every tool's hook events and inputs, and whether any hook can carry per-model instructions or other context reliably (Claude Code's PostModelSwitch, Codex's `model` in every hook input, Copilot's and Devin's inputs). Mid-session model switches are out of scope (the user, 2026-12-15).
-- [ ] **R41. Team packs from git (later).** Install shared skills, rules, agents, hooks and tools from a team's git repo into `~/.friday`, pinned to a commit with a hash per file so `doctor` can show drift, kept apart from the user's own files and removed cleanly. Idea from Microsoft APM (apm.yml, apm.lock.yaml, `--frozen`, approval for hooks and MCP). Maybe packaged with APM itself instead of a Friday format, or something like it. Not now (Sathvik, 2026-12-15): keep it documented for the future.
-- [x] **R42. Add a tool by asking.** Built 2026-12-15 on branch `claude/learn-from-repeats`: skill `friday-add-harness`, `friday harness new <id> [--like <harness>]`, `friday harness check <id>`. Not yet: tried end to end on a real fourth tool (Gemini CLI, opencode, Cursor CLI); see docs/local-testing.md section 13.
-- [ ] **R43. Loop guard (optional, off by default).** A user hook after each tool call, with no model: when the same command fails with the same first error line (numbers and paths left out) 3 times in one session, the agent gets one note listing what it already tried and asking it to try a different approach. One note per session, never stops a turn, off unless the user turns it on. Post-tool context works in all four tools (Claude Code and Codex `hookSpecificOutput.additionalContext`, Copilot CLI top-level `additionalContext`, Devin per its docs, not verified live). Costs a `friday` process per tool call, so measure that first. Idea from Microsoft TokenEconomizer's loop guard, minus its judge model and learned turn length. Not now (Sathvik, 2026-12-15: "Add to roadmap").
-- [x] **R44. History in time order, repos by remote.** Built 2026-12-15 at Sathvik's word ("read from old to new … old show what happened and new says what's latest"; "repo key should be by git remote as well, should handle fork and clones"). The job reads each project's sessions oldest first (projects with live work first, then the busiest), batches only consecutive sessions, and an older session read late can't contradict a fact, settle a doubt or move its last-seen date back. A repo's key is its remote as `owner/repo` (`upstream` before `origin`, credentials and ports dropped, ssh and https alike), read from git's own files; no remote: the main checkout's folder, so worktrees share. Facts under the old folder name move to the key the first time it's seen; journal notes and open items under the old name are still read. Not yet: a fork whose `upstream` remote points at an unrelated repo has no override.
-- [x] **R45. Memory by scope, a smaller home, `friday status`.** Built 2026-12-16 at Sathvik's word ("save those preferences globally, or at a project level, or like a topic level, or like a concept level"; "we should be able to know all the background agents or skills or like works that is happening ... and pending tasks"). Project memory (`memory/projects/<repo>.md`: Summary, Preferences, Learned, Counted) at session start; topics (`memory/topics/<name>.md`, `when` phrases) added by a prompt hook when named; `teach --project`, `teach --topic`, `friday topic`; the job keeps a summary per project, learns into topics and saves scoped preferences heard in the user's words. Everything learned moved under `memory/`, IDENTITY folded into SOUL, HEARTBEAT and stub READMEs dropped, old homes migrated automatically. `friday status` (and MCP `status`) shows background work, what waits on the user, what they built and recent projects. Not yet: Devin's prompt hook input field is unverified; app-level scope is still R25.
-
-- [x] **R48. A harness of your own, without us.** Built 2026-12-23 at Sathvik's word ("add all these three"): one word everywhere, a broken file skipped, a script for chats and hooks in other formats, and Antigravity beside Gemini CLI. Open: `agy` itself, signed in; its engine has been run.
-- [x] **R47. The rivals' best ideas.** Built 2026-12-23 at Sathvik's word ("if someone else is better ., can we check this and add it to ours and test it"): several wordings per search and other words per note, notes with a chat's first message, counted corrections, agents at a time of day or after another, Gemini CLI and opencode, lines written into a harness file go to review, and doctor sees hooks that never run. Measured with `scripts/bench-recall.mjs`. Not yet: how often a signed-in harness really sends three wordings (`node scripts/try-wording.mjs --search`).
-- [x] **R49. Background work without a command.** Built 2026-12-24 at Sathvik's word ("Build all"): the command inside an app, the app's own schedule, and a catch-up in a chat, which is left out of what Friday learns. To be tried in the signed-in apps: local-testing.md, section 17.
-
-## Later: polish and reach
-
-- [ ] **R12. `friday test`.** A headless smoke test per tool: does it know its name, a rule, a recent note, and does it call `recall`? This is the regression check for wording changes in `docs/prompting.md`.
-- [ ] **R19. Pick how memory reaches each tool by what it reliably reads.** Memory files stay in `~/.friday` (one source of truth). How they reach a tool is a per-harness choice:
-  - **inline** (today: Devin, Copilot, Codex): rendered into the tool's own file, so the tool can't skip it.
-  - **import** (today: Claude Code `@~/.friday/SOUL.md`): live, no re-render needed.
-  - **folder** (new option): one Friday-owned file per memory file in a folder the tool auto-loads, e.g. `~/.copilot/instructions/friday-soul.instructions.md`, `~/.claude/rules/friday-soul.md`, Devin `~/.devin/rules/`. This helps when a tool truncates or deprioritizes one long file. Copilot can also give each file its own `applyTo`.
-  - **Never** copy files somewhere and just reference them ("read ~/.friday/SOUL.md"): agents skip that, and copies drift.
-  - Make it a field on `HarnessSpec` (`instructions.delivery`), measured with R12 rather than guessed. Known pressure points: Codex stops at 32 KiB combined; Devin's base prompt is short, so inline content dominates; Copilot may drop long instruction files.
-  - Done when: each built-in harness's delivery is chosen from R12 results and recorded in `docs/harnesses.md`.
-- [ ] **R13. MCP without the tool's CLI.** VS Code Copilot without `copilot`, Devin Desktop without `devin`: write the documented JSON config directly (as data in its entry), so MCP works there too.
-- [x] **R14. Upgrades.** Done 2026-12-22: `friday update` moves the clone, builds and syncs, an update that fails changes nothing, a new version is announced in the terminal, and `doctor` says when a tool has an older copy.
-- [ ] **R15. Several machines.** Optional: push `~/.friday` (already a git repo) to a private remote of the user's choosing. Off by default, since personal memory leaving a work laptop is a policy question for the user.
-- [ ] **R16. Windows process-tree detection.** Source detection on Windows uses env markers only. Add a cheap ancestor lookup (one PowerShell CIM query, cached per process) if env markers prove too coarse.
-- [x] **R17. Protect `~/.friday`.** Create it with owner-only permissions (0700 on macOS/Linux). Saved conversations are verbatim. Since 2026-12-14 they are in git, so secrets are scrubbed before writing (`src/scrub.ts`).
-
-## Backlog (not started, build only when asked)
-
-- [ ] **R46. Move a running command to the background and check on it.** Added 2026-12-22, in Sathvik's words: "we should also give the ability to run the command in background.. like if a job is taking a while.. then should be able to switch to background command easily.. for the agent or human.. and check the status.. Add this to backlog.. no need to implement it yet.. few harness supoport it and few dont.. so this will help."
+R25, memory per app in a monorepo, was dropped on Dec 23: `friday teach --project` does it.
