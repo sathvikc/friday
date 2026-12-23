@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
 import { chatsSince } from './config.js';
-import { listDir } from './fsx.js';
+import { listDir, readText } from './fsx.js';
 import { loadAdapters } from './adapters/registry.js';
 import type { AdapterSpec } from './adapters/types.js';
 import { queryTerms, rank, recencyWeight, stem } from './search.js';
@@ -19,6 +19,7 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  * Shapes seen: Claude Code {type:"user", message:{role, content}} and, for messages sent mid-turn,
  * {type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}; Codex rollout
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
+ * Gemini CLI {type:"user"|"gemini", content: "text" or [{text}]}, Qwen Code {type, message:{parts:[{text}]}},
  * Copilot CLI and VS Code legacy events {type:"user.message"|"assistant.message", data:{content}}.
  * Devin CLI keeps sessions in SQLite, read through `node:sqlite` (see devinSessions). Devin Desktop and
  * cloud sessions aren't readable: use the friday-save-conversation skill there.
@@ -46,17 +47,22 @@ export interface TranscriptHit {
 }
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
+/** A part of a message that is text. Gemini CLI and Qwen Code give parts no type, and mark what the model thought. */
+const isText = (p: Record<string, unknown>) => (p.type === undefined ? typeof p.text === 'string' && !p.thought : TEXT_PARTS.has(String(p.type)));
 const TAG_ONLY = /^<\/?[a-z_-]+(\s[^>]*)?>$/i;
-const TURN_TYPE = /^(user|assistant)([._]message)?$/;
+const TURN_TYPE = /^(user|assistant|gemini)([._]message)?$/;
 // Codex lists attached files ahead of the request: "# Files mentioned by the user: <paths> … ## My request:\n<text>".
 // Pasted files ("# Files pasted by the user:") are the user's own text and stay.
 const ATTACHMENTS = /^# Files mentioned by the user:[\s\S]*?\n## My request:\n/;
+
+// Gemini CLI and Qwen Code keep what a hook added (Friday's own notes too) inside the user's message.
+const HOOK_CONTEXT = /<(hook_context|qwen:user-prompt-submit-context)>[\s\S]*?<\/\1>/g;
 
 function roleOf(o: Record<string, unknown>): Turn['role'] | null {
   const pick = (v: unknown) => (v === 'user' || v === 'assistant' ? v : null);
   const type = typeof o.type === 'string' ? o.type : '';
   const m = TURN_TYPE.exec(type);
-  if (m) return m[1] as Turn['role'];
+  if (m) return m[1] === 'user' ? 'user' : 'assistant';
   const msg = o.message as Record<string, unknown> | undefined;
   const payload = o.payload as Record<string, unknown> | undefined;
   if (payload && typeof payload === 'object') {
@@ -70,7 +76,7 @@ function textOf(v: unknown): string {
   if (typeof v === 'string') return v;
   if (Array.isArray(v)) {
     return v
-      .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && TEXT_PARTS.has(String((p as Record<string, unknown>).type)))
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && isText(p as Record<string, unknown>))
       .map((p) => String(p.text ?? ''))
       .filter((t) => !TAG_ONLY.test(t.trim())) // Codex wraps pasted images in `<image …>` / `</image>` parts
       .join('\n');
@@ -103,9 +109,10 @@ export function turnFromLine(line: string): Turn | null {
   const role = roleOf(o);
   if (!role) return null;
   const msg = (o.message ?? o.payload ?? o.data ?? o) as Record<string, unknown>;
-  const text = textOf(msg.content ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined))
+  const text = textOf(msg.content ?? msg.parts ?? msg.text ?? (typeof o.message === 'string' ? o.message : undefined))
     .trim()
     .replace(ATTACHMENTS, '')
+    .replace(HOOK_CONTEXT, '')
     .trim();
   if (!text) return null;
   // Harness-injected context (environment blocks, AGENTS.md, slash-command echoes, interrupt markers)
@@ -324,7 +331,7 @@ export interface SessionConversation {
 export function conversationFor(ctx: Ctx, a: AdapterSpec, id: string): SessionConversation | null {
   const match = a.transcripts?.session?.match;
   if (!match || !id) return null;
-  const re = new RegExp(match.replace('{id}', escapeRe(id)));
+  const re = new RegExp(match.replace('{id}', escapeRe(id)).replace('{id8}', escapeRe(id.slice(0, 8))));
   const sources = adapterSources(ctx, a)
     .filter((src) => re.test(src.file))
     .sort((x, y) => (x.file < y.file ? -1 : 1));
@@ -428,6 +435,9 @@ export function transcriptCwd(file: string): string | undefined {
     }
     const m = /"(?:cwd|working_directory|workingDirectory)"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(buf.toString('utf8', 0, n));
     if (m) return JSON.parse(`"${m[1]}"`) as string;
+    // Gemini CLI keeps it once per project, beside the folder of its chats.
+    const root = readText(path.join(path.dirname(path.dirname(file)), '.project_root'));
+    if (root?.trim()) return root.trim();
     // Copilot keeps the session's folder beside its events, in workspace.yaml.
     const ws = /^cwd:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8'));
     return ws?.[1];

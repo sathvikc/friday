@@ -3,7 +3,7 @@ import { type Config, DEFAULT_CONFIG, loadConfig, markApplied, saveConfig, tryCo
 import type { AdapterSpec, ModelInfo } from './adapters/types.js';
 import { harnessPrompt } from './adapters/check.js';
 import { loadAdapters } from './adapters/registry.js';
-import { arrived, detectAdapter } from './presence.js';
+import { arrived, detectAdapter, listed } from './presence.js';
 import { archiveSessions } from './archive.js';
 import { command, findCli, waitForCli } from './clis.js';
 import { withBackup } from './backup.js';
@@ -249,7 +249,7 @@ function steps(ctx: Ctx): Step[] {
       about: 'A harness is an AI app you already use, like Copilot, Devin, Codex or Claude Code. I add my memory to each one you pick, in its own settings. Your files are backed up first, and what you wrote in them stays.',
       later: '`friday harness add`, `friday harness remove`',
       ask: async (c) => {
-        const all = loadAdapters(ctx);
+        const all = listed(ctx, cfg);
         for (;;) {
           const row = (a: AdapterSpec): Choice<AdapterSpec | null> => ({
             label: a.name,

@@ -27,6 +27,11 @@ export function detectAdapter(ctx: Ctx, a: AdapterSpec): { detected: boolean; vi
   return { detected: false };
 }
 
+/** The harnesses to show in a list: the usual ones, and of the others those that are here or picked. */
+export function listed(ctx: Ctx, cfg?: Pick<Config, 'harnesses' | 'waiting'>): AdapterSpec[] {
+  return loadAdapters(ctx).filter((a) => !a.onlyIfHere || cfg?.harnesses.includes(a.id) || cfg?.waiting.includes(a.id) || detectAdapter(ctx, a).detected);
+}
+
 /** Harnesses the user picked that weren't here then, and are now. */
 export function arrived(ctx: Ctx, cfg: Config): AdapterSpec[] {
   return cfg.waiting.length ? loadAdapters(ctx).filter((a) => cfg.waiting.includes(a.id) && detectAdapter(ctx, a).detected) : [];
@@ -38,6 +43,7 @@ function onlyOurs(ctx: Ctx, dir: string): boolean {
   // Only a folder Friday writes in can be Friday's.
   const near = loadAdapters(ctx).filter((a) => adapterPaths(ctx, a).some((p) => inside(dir, p)) || (a.agents && inside(dir, resolvePath(a.agents.dir, ctx))));
   if (!near.length) return false;
+  if (fs.statSync(dir).isFile()) return near.some((a) => ours(ctx, a, dir));
   const queue = [dir];
   // Files before folders: a harness that is here has a file of its own near the top, so this ends at once.
   for (let at = queue.shift(); at !== undefined; at = queue.shift()) {

@@ -5,7 +5,7 @@ import type { AdapterSpec } from '../adapters/types.js';
 import { loadAdapters } from '../adapters/registry.js';
 import { closest } from '../help.js';
 import { describeRunner } from '../models.js';
-import { detectAdapter } from '../presence.js';
+import { detectAdapter, listed } from '../presence.js';
 import { pickMany } from '../prompts.js';
 import { jobRunners } from '../runner.js';
 import { list, rows, style, table, title } from '../ui.js';
@@ -23,7 +23,8 @@ const where = (c: Call, cfg: Config, a: AdapterSpec) =>
 
 function listHarnesses(c: Call, cfg: Config): void {
   const { ctx } = c;
-  const all = loadAdapters(ctx);
+  const all = listed(ctx, cfg);
+  const more = loadAdapters(ctx).filter((a) => !all.includes(a));
   const runners = jobRunners(ctx, cfg);
   c.say(title(ctx, 'Harnesses', 'the AI apps Friday can be in'));
   c.say();
@@ -33,7 +34,8 @@ function listHarnesses(c: Call, cfg: Config): void {
   }))) c.say(l);
   const left = all.filter((a) => !cfg.harnesses.includes(a.id));
   const out = left.find((a) => detectAdapter(ctx, a).detected) ?? left[0];
-  c.say(`\n${out ? `Add one: \`friday harness add ${out.id}\`. ` : ''}One that isn't here: \`friday harness add "<its name>"\` gives you a prompt your AI adds it from.`);
+  if (more.length) c.say(`\nI also know ${list(more.map((a) => a.name), 20)}, and list one once it is on this computer.`);
+  c.say(`${more.length ? '' : '\n'}${out ? `Add one: \`friday harness add ${out.id}\`. ` : ''}One that isn't here: \`friday harness add "<its name>"\` gives you a prompt your AI adds it from.`);
 }
 
 async function show(c: Call, cfg: Config, a: AdapterSpec): Promise<number> {
@@ -95,7 +97,7 @@ export const harness: Handler = async (c) => {
         return setupCommands.install!(one('install', ...names));
       }
       const cfg = loadConfig(ctx);
-      const left = all.filter((a) => !cfg.harnesses.includes(a.id));
+      const left = listed(ctx, cfg).filter((a) => !cfg.harnesses.includes(a.id));
       if (!left.length) {
         c.say('Friday is in every harness it knows. To add another: `friday harness add "<its name>"`');
         return 0;

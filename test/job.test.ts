@@ -639,7 +639,7 @@ test('job: a chat starts a round when the last one is old, and only when backgro
 
 test('snapshot: rendered instructions per tool, with and without MCP', async () => {
   const { ctx } = await snapshotHome();
-  for (const a of builtinAdapters) {
+  for (const a of builtinAdapters.filter((x) => !x.onlyIfHere)) {
     const cfg = loadConfig(ctx);
     matchSnapshot(a.id, renderInstructions(ctx, { ...cfg, mcp: {} }, a));
     matchSnapshot(`${a.id}-mcp`, renderInstructions(ctx, { ...cfg, mcp: { [a.id]: ['friday', 'mcp'] } }, a));

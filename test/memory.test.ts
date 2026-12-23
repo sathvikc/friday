@@ -192,6 +192,12 @@ test('first message: up to three notes that clearly match come in once, and only
   assert.doesNotMatch(first, /twice|Mia|brass/, 'nothing learned in the background, already shown, or unrelated');
   assert.equal(say('claude', 'prompt', 's1', 'And the Lyon depot closes when?'), '', 'the first message only');
   assert.equal(say('claude', 'prompt', 's2', 'Rename this variable to total, please'), '');
+  // In its own project the start of the chat has the note already, so the first message doesn't bring it again.
+  const shop = path.join(home, 'w/shop');
+  fs.mkdirSync(path.join(shop, '.git'), { recursive: true });
+  const there = (event: 'start' | 'prompt') => runHook(ctx, loadConfig(ctx), event, 'claude', { session_id: 's9', cwd: shop, prompt: 'Can the Lyon depot take a pallet this week?' });
+  assert.match(there('start'), /closes on Mondays/);
+  assert.doesNotMatch(there('prompt'), /closes on Mondays/);
   assert.match(say('copilot', 'start', 'c1', 'Is the Lyon depot open?'), /closes on Mondays/, "Copilot's start is its first message");
   await cli(ctx, 'config', 'context.firstMessage', 'off');
   assert.equal(say('claude', 'prompt', 's3', 'Can the Lyon depot take a pallet this week?').includes('Mondays'), false);
@@ -345,6 +351,52 @@ test('transcripts: user and assistant text only; tool traffic and injected conte
   assert.deepEqual(turnFromLine(j({ type: 'assistant.message', data: { content: 'hello', toolRequests: [] } })), { role: 'assistant', text: 'hello' });
   assert.equal(turnFromLine(j({ type: 'tool.execution_complete', data: { result: 'x' } })), null);
   assert.equal(turnFromLine('not json'), null);
+});
+
+test('transcripts: Gemini CLI and Qwen Code, without what hooks put into the message, filed under their project', async () => {
+  const j = JSON.stringify;
+  assert.deepEqual(
+    [
+      j({ type: 'user', content: [{ text: '<session_context>\nThis is the Gemini CLI.</session_context>' }] }),
+      j({ type: 'user', content: [{ text: '<hook_context>Friday: notes</hook_context>\n\nIs the depot open?\n' }, { text: '<hook_context>more</hook_context>' }] }),
+      j({ type: 'gemini', content: 'Not on Mondays.', thoughts: [] }),
+      j({ $set: { lastUpdated: 'x' } }),
+      j({ type: 'user', message: { role: 'user', parts: [{ text: 'Is it open?\n\n<qwen:user-prompt-submit-context>\nFriday: notes\n</qwen:user-prompt-submit-context>' }] } }),
+      j({ type: 'system', message: { role: 'user', parts: [{ text: '<system-reminder>x' }] } }),
+      j({ type: 'assistant', message: { role: 'model', parts: [{ text: 'thinking', thought: true }, { text: 'Yes.' }] } }),
+      j({ type: 'user', message: { role: 'user', parts: [{ functionResponse: { name: 'shell' } }] } }),
+    ].flatMap((l) => turnFromLine(l) ?? []),
+    [
+      { role: 'user', text: 'Is the depot open?' },
+      { role: 'assistant', text: 'Not on Mondays.' },
+      { role: 'user', text: 'Is it open?' },
+      { role: 'assistant', text: 'Yes.' },
+    ],
+  );
+  const { ctx, home, read, lines } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'gemini', '--no-mcp');
+  put(path.join(home, '.gemini/tmp/shop/.project_root'), path.join(home, 'w/shop'));
+  put(path.join(home, '.gemini/tmp/shop/chats/session-2026-12-06T10-00-0f1e2d3c.jsonl'), `${j({ sessionId: '0f1e2d3c-1111-4222-8333-444455556666' })}\n${j({ type: 'user', content: [{ text: 'Is the depot open?' }] })}\n${j({ type: 'gemini', content: 'Not on Mondays.' })}\n`);
+  assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'gemini', { session_id: '0f1e2d3c-1111-4222-8333-444455556666', cwd: home }), '');
+  lines.length = 0;
+  await cli(ctx, 'recall', 'depot');
+  assert.match(lines.join('\n'), /\[gemini · \d{4}-\d{2}-\d{2}\] assistant: Not on Mondays|user: Is the depot open/);
+  assert.match(lines.join('\n'), /sessions\/gemini\/.*-shop-0f1e2d3c\.md/);
+  // Its own event names, times in milliseconds, and what was in the file stays.
+  const hooks = JSON.parse(read('.gemini/settings.json')!).hooks;
+  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'BeforeAgent', 'SessionEnd', 'PreCompress']);
+  assert.equal(hooks.BeforeAgent[0].hooks[0].timeout, 5000);
+});
+
+test('harnesses known only by their adapter: a note says which one wrote it', () => {
+  const { ctx } = sandbox();
+  const from = (ancestors: string[], env: Record<string, string> = {}) => detectSource({ ...ctx, env: { ...ctx.env, ...env }, ancestors: () => ancestors }).tool;
+  assert.equal(from(['/bin/zsh', 'node /usr/local/lib/node_modules/.bin/gemini']), 'gemini');
+  assert.equal(from(['C:\\Users\\me\\opencode.exe run']), 'opencode');
+  assert.equal(from(['git add amp']), 'cli', 'a word on the line is not a harness');
+  assert.equal(from([], { TERM_PROGRAM: 'vscode', QWEN_CODE_SESSION_ID: 'x' }), 'qwen', 'inside an editor\'s terminal');
+  assert.equal(from(['/opt/claude'], { GEMINI_CLI: '1' }), 'claude', 'the nearest process wins over an inherited variable');
 });
 
 test('VS Code Copilot archives snapshot turns only and ignores other JSONL files', async () => {

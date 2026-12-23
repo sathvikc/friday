@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './context.js';
+import { loadAdapters } from './adapters/registry.js';
+import type { AdapterSpec } from './adapters/types.js';
 
 /**
  * Work out which tool is calling Friday, so agents never have to say (`--from` is only an override).
@@ -206,17 +208,37 @@ export function projectNames(info: ProjectInfo | undefined): string[] {
   return [...new Set([info.name, info.legacy].filter((x): x is string => !!x))];
 }
 
+/** Harnesses known only by their adapter: the command they are started with, or the variable they set. */
+function toolFromAdapters(adapters: AdapterSpec[], args: string | null, env: NodeJS.ProcessEnv): string | null {
+  if (args === null) return adapters.find((a) => a.detect.env && env[a.detect.env])?.id ?? null;
+  const [first = '', second = ''] = (args.match(/"[^"]+"|\S+/g) ?? []).slice(0, 2).map((t) => path.basename(t.replace(/^"|"$/g, '').replace(/\\/g, '/')).replace(/\.(exe|js|mjs|cjs)$/, ''));
+  const name = /^(node|bun)$/.test(first) ? second : first;
+  return adapters.find((a) => a.detect.bins?.includes(name))?.id ?? null;
+}
+
+function adaptersOf(ctx: Ctx): AdapterSpec[] {
+  try {
+    return loadAdapters(ctx);
+  } catch {
+    return []; // an adapter file that can't be read never stops a note from being saved
+  }
+}
+
 export function detectSource(ctx: Ctx, explicit?: string): Source {
   const project = projectName(ctx.cwd, ctx.home);
   const named = explicit || ctx.env.FRIDAY_SOURCE;
   let tool = named || null;
   if (!tool) {
+    const adapters = adaptersOf(ctx);
     for (const args of ctx.ancestors()) {
-      tool = toolFromCommand(args);
+      tool = toolFromCommand(args) ?? toolFromAdapters(adapters, args, ctx.env);
       if (tool) break;
     }
+    const env = tool ? null : toolFromEnv(ctx.env);
+    // A terminal inside an editor says so too; the harness running in it is the better answer.
+    tool ??= (!env || env === 'vscode' ? toolFromAdapters(adapters, null, ctx.env) : null) ?? env;
   }
-  tool ??= toolFromEnv(ctx.env) ?? 'cli';
+  tool ??= 'cli';
   return { tool, model: modelFromEnv(tool, ctx.env), project };
 }
 

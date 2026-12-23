@@ -268,7 +268,7 @@ async function main() {
     return 1;
   }
 
-  const here = BUILTIN_ADAPTERS.filter((a) => findBin(HARNESSES[a.id].argv({ stub: '' })[0], ctx));
+  const here = BUILTIN_ADAPTERS.filter((a) => HARNESSES[a.id] && findBin(HARNESSES[a.id].argv({ stub: '' })[0], ctx));
   if (v.harness && !HARNESSES[v.harness]) {
     say(`Not a harness this knows: ${v.harness}. It is one of ${Object.keys(HARNESSES).join(', ')}.`);
     return 1;

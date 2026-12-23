@@ -21,7 +21,7 @@ import { purposeState, updateSoul } from '../soul.js';
 import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
 import { newer, noteUpdate } from '../notice.js';
-import { detectAdapter } from '../presence.js';
+import { detectAdapter, listed } from '../presence.js';
 import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
@@ -35,7 +35,7 @@ import { ago, list, plural, step, style, title } from '../ui.js';
 /** Setup answers given as options, for people and scripts that don't want the questions. */
 function choicesFrom(c: Call): Choices {
   const d = defaultChoices(c.ctx);
-  if (c.flag('all')) Object.assign(d, sortOut(c, loadAdapters(c.ctx)));
+  if (c.flag('all')) Object.assign(d, sortOut(c, listed(c.ctx, tryConfig(c.ctx))));
   d.name = c.str('name') ?? d.name;
   d.about = c.str('about') ?? d.about;
   if (c.flag('import')) d.notes = true;
@@ -92,7 +92,7 @@ const install: Handler = async (c) => {
   if (named.length) Object.assign(choices, sortOut(c, loadAdapters(ctx).filter((a) => named.some((t) => t.id === a.id) || tryConfig(ctx)?.harnesses.includes(a.id))));
   if (named.length || c.flag('yes') || c.flag('all')) {
     if (!choices.tools.length && !choices.waiting.length) {
-      throw new FridayError(`None of the harnesses Friday works with is on this computer. Name one to have it added once it is: \`friday install ${loadAdapters(ctx).map((a) => a.id).join('|')}\``);
+      throw new FridayError(`None of the harnesses Friday works with is on this computer. Name one to have it added once it is: \`friday install ${listed(ctx).map((a) => a.id).join('|')}\``);
     }
     applySetup(ctx, choices);
     return 0;

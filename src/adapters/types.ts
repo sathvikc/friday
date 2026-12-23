@@ -57,7 +57,10 @@ export interface AdapterSpec {
   name: string;
   /** Lower installs first and wins ties. */
   priority?: number;
-  detect: { paths?: PathSpec[]; bins?: string[] };
+  /** `env`: a variable the tool sets for the commands it runs, so a note says where it came from. */
+  detect: { paths?: PathSpec[]; bins?: string[]; env?: string };
+  /** Shown in lists and in setup only when it is on this computer or already picked, so the list stays short. */
+  onlyIfHere?: boolean;
   instructions: {
     /**
      * block: Friday manages a marked block inside a shared file (prepended if the file exists).
@@ -86,6 +89,7 @@ export interface AdapterSpec {
    * `session` finds one session's transcript by its id: `match` is a regex on the full path where
    * `{id}` is the id; `env` is the variable the tool sets to that id in commands it runs
    * (`save-conversation --session`). Hooks get the id from their input instead, so `env` is optional.
+   * `{id8}` is its first 8 characters, for a tool that shortens it in the file's name.
    * Several matching files are one session continued across files, read in path order.
    * `key`: regex on the full path whose first group names the conversation, so files that continue one
    * session archive together (default: the file name without extension).
@@ -116,13 +120,15 @@ export interface AdapterSpec {
    * `claude`: Claude Code's settings shape, `{ hooks: { Event: [{ hooks: [{ type, command, timeout }] }] } }`,
    * merged into a JSON file the tool also uses for other settings; only Friday's handlers are touched.
    * `copilot`: a hook file Friday owns, `{ version: 1, hooks: { event: [{ type, bash, powershell, timeoutSec }] } }`.
-   * `timeouts` are seconds per event, where the tool's default is too short or its maximum is lower.
+   * `timeouts` are seconds per event, where the tool's default is too short or its maximum is lower; `unit: 'ms'` for a
+   * tool that wants them written in milliseconds.
    */
   hooks?: {
     format: 'claude' | 'copilot';
     file: PathSpec;
     events: Partial<Record<HookEvent, string>>;
     timeouts?: Partial<Record<HookEvent, number>>;
+    unit?: 'ms';
     /** Shown after install, e.g. a trust step the user has to take once. */
     notice?: string;
     /**
