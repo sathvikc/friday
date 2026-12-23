@@ -120,6 +120,8 @@ export function recentNotes(ctx: Ctx, cfg: Config): string {
 export type TeachTarget = 'user' | 'rules' | 'memory';
 
 /** Route a teaching to the right file when the caller didn't say. */
+const ORDER = /^(please|keep|answer|reply|respond|write|be|show|give|ask|tell|explain|include|leave|skip|speak|talk|translate|summari[sz]e|cite|mention|treat|follow|stick|confirm|check|say|try|send|begin|shorten|address|call me)\b/;
+
 export function routeTeaching(text: string): TeachTarget {
   const t = text.trim().toLowerCase();
   // "I prefer…", "I don't like…" are how-to-work rules even though they start with "I".
@@ -127,6 +129,8 @@ export function routeTeaching(text: string): TeachTarget {
   if (/^(i|i'm|i am|i've|i'd|my|me|we|our)\b/.test(t)) return 'user';
   if (/^(always|never|don't|do not|dont|avoid|prefer|use|stop|from now on|when|before|after|make sure|remember to|no )\b/.test(t)) return 'rules';
   if (/\b(always|never)\b/.test(t)) return 'rules';
+  // "Keep answers short", "ask before you delete": an order opens with its verb. "Show times are at six" is a fact.
+  if (ORDER.test(t) && !/^\w+ (?:\w+ )?(?:is|are|was|were)\b/.test(t)) return 'rules';
   return 'memory';
 }
 

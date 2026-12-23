@@ -38,6 +38,8 @@ test('teach routing', () => {
   assert.equal(routeTeaching("I'm on the payments team"), 'user');
   assert.equal(routeTeaching('Always open PRs as drafts'), 'rules');
   assert.equal(routeTeaching('Use pnpm, never npm'), 'rules');
+  for (const t of ['keep answers short', 'Ask before you delete something', 'Be blunt', 'please write in British English']) assert.equal(routeTeaching(t), 'rules', t);
+  for (const t of ['Show times are at six and nine', 'The office closes at five', 'Answer keys were moved to the blue folder']) assert.equal(routeTeaching(t), 'memory', t);
   assert.equal(routeTeaching('The ledger service runs on Postgres 17'), 'memory');
   assert.equal(routeTeaching('I prefer squash merges'), 'rules');
   assert.equal(routeTeaching("I don't like merge commits"), 'rules');

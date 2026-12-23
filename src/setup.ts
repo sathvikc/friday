@@ -20,7 +20,7 @@ import { describeRunner, modelsFor } from './models.js';
 import { ask, type Choice, confirm, pickMany, pickOne } from './prompts.js';
 import { type JobRunner, runnerCtx } from './runner.js';
 import { applySchedule, scheduleProblem } from './schedule.js';
-import { addToPath, ensureLauncher, launcherPath, pathCommand, shellProfile } from './self.js';
+import { addToPath, ensureLauncher, otherFriday, ownCommand, pathCommand, shellProfile } from './self.js';
 import { adapterSources, isJobRun } from './transcripts.js';
 import { list, plural, rows, say, size, step, style, title } from './ui.js';
 
@@ -441,7 +441,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
   if (c.about && !ctx.dryRun && teach(ctx, cfg, c.about, { as: 'user', from: 'you' }).status === 'added') say(ctx, '  ✓ What you told me about you: in USER.md');
   // The launcher first, so hooks and the MCP server are written to start Friday through it.
-  if (ensureLauncher(ctx).status === 'foreign') say(ctx, `  ! ${pretty(launcherPath(ctx), ctx)} isn't mine, so I left it alone.`);
+  ensureLauncher(ctx);
   if (c.path && addToPath(ctx, c.path)) say(ctx, `  ✓ The \`friday\` command: in ${pretty(c.path, ctx)}`);
 
   const leaving = loadAdapters(ctx).filter((a) => cfg.harnesses.includes(a.id) && !c.tools.includes(a));
@@ -481,8 +481,10 @@ export function applySetup(ctx: Ctx, c: Choices): void {
     say(ctx, '\nNothing was changed.');
     return;
   }
-  const path = pathCommand(ctx);
+  const other = otherFriday(ctx);
+  const path = other ? undefined : pathCommand(ctx);
   say(ctx, `\n${title(ctx, `${c.name} is ready`)}`);
+  if (other) say(ctx, `  ! Another program here is called friday too: ${pretty(other, ctx)}. I left it alone, and that name starts it, not me.\n    Wherever I say \`friday\`, type this instead: ${ownCommand(ctx)}`);
   if (path && !c.path) say(ctx, `  To run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
   if (c.path) say(ctx, '  Open a new terminal, so it finds the `friday` command.');
   if (c.tools.length) say(ctx, `  Start a new chat in ${c.tools.length > 1 ? 'any of your harnesses' : c.tools[0]!.name} and ask me: "What do you know about me?"`);

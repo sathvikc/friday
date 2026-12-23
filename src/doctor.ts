@@ -8,12 +8,13 @@ import { findCli, howToInstall } from './clis.js';
 import { extractBlock, wrapBlock } from './block.js';
 import { findBin, readText } from './fsx.js';
 import { gitLastError, isRepo } from './git.js';
+import { hooksIdle } from './hooks.js';
 import { fileModeContent, instructionTarget, renderInstructions } from './instructions.js';
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
 import { jobRunners, runnerCtx } from './runner.js';
 import { lastRound, needsSchedule, scheduleActive, SCHEDULER_OFF } from './schedule.js';
-import { buildInfo, buildOrigin, isOurLauncher, launcherPath, pathCommand, pathFiles, staleBuild } from './self.js';
+import { buildInfo, buildOrigin, isOurLauncher, launcherPath, otherFriday, ownCommand, pathCommand, pathFiles, staleBuild } from './self.js';
 import { ago, list, plural, title } from './ui.js';
 
 /** `friday doctor`: is everything set up right, and if not, the command that fixes it. */
@@ -36,7 +37,9 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   const stale = staleBuild(ctx);
   if (stale) bad(stale);
   const command = pathCommand(ctx);
-  if (cfg.harnesses.length && !isOurLauncher(ctx)) bad(`No \`friday\` command at ${pretty(launcherPath(ctx), ctx)}: \`friday sync\` puts it there.`);
+  const other = otherFriday(ctx);
+  if (other) bad(`Another program here is called friday too: ${pretty(other, ctx)}. That name starts it, not me. I start with \`${ownCommand(ctx)}\``);
+  else if (cfg.harnesses.length && !isOurLauncher(ctx)) bad(`No \`friday\` command at ${pretty(launcherPath(ctx), ctx)}: \`friday sync\` puts it there.`);
   else if (command && pathFiles(ctx).length) good(`Open a new terminal to use the \`friday\` command: its folder is in ${pathFiles(ctx).map((f) => pretty(f, ctx)).join(', ')}.`);
   else if (command && cfg.harnesses.length) lines.push(`  · To run \`friday\` from any terminal, add its folder to your PATH:`, `      ${command}`);
   else if (cfg.harnesses.length) good('The `friday` command works from any terminal.');
@@ -99,5 +102,7 @@ function checkTool(ctx: Ctx, cfg: Config, a: AdapterSpec, good: (s: string) => v
   if (registered && registered.join('\0') !== serverCommand(ctx).join('\0')) return bad(`${a.name} starts Friday's MCP server from an old place: \`friday sync\``);
   const bytes = Buffer.byteLength(text ?? '');
   if (a.instructions.maxBytes && bytes > a.instructions.maxBytes * 0.75) return bad(`${pretty(target, ctx)} is nearly at the ${Math.round(a.instructions.maxBytes / 1000)} KB ${a.name} reads, and what's after that is ignored.`);
+  const idle = hooksIdle(ctx, a);
+  if (idle) return bad(`${a.name}: my hooks haven't run in ${plural(idle, 'chat')} since they were added, so those chats started without your notes. ${a.hooks?.notice ?? `Restart ${a.name}. If that changes nothing, its settings may not allow hooks.`}`);
   good(`${a.name}: up to date, about ${(Math.ceil(body.length / 400) * 100).toLocaleString('en-US')} tokens in each chat`);
 }

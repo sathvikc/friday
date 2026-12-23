@@ -4,11 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { selfArgv } from './self.js';
-import { appendText, cacheFile, ensureDir, exists, findBin, isDir, listDir, readText, removePath, writeText } from './fsx.js';
+import { appendText, cacheFile, ensureDir, exists, findBin, isDir, listDir, readJson, readText, removePath, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir, notesForMessage, withoutAlso } from './memory.js';
 import { detectSource, formatSource, projectInfo, projectNames, type ProjectInfo } from './source.js';
-import { conversationFor } from './transcripts.js';
+import { adapterSources, conversationFor, isJobRun } from './transcripts.js';
 import { archiveSessions } from './archive.js';
 import { modelInstructions } from './instructions.js';
 import { adoptLegacyFacts, factsForSession } from './facts.js';
@@ -297,7 +297,30 @@ export function installHooks(ctx: Ctx, cfg: Config, adapter: AdapterSpec): HookR
   const next = render(ctx, adapter, existing, events, user);
   if (next === null) return { file, events: [], user: [], status: 'unreadable' };
   const changed = apply(ctx, file, existing, next);
+  if (changed) noteHooks(ctx, adapter.id, 'added');
   return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? adapter.hooks.notice : undefined };
+}
+
+type HookTimes = Record<string, { added?: string; ran?: string }>;
+const hookTimes = (ctx: Ctx) => cacheFile(ctx, 'hook-times.json');
+
+/** When a harness got Friday's hooks as they are now, and when it last ran one. */
+function noteHooks(ctx: Ctx, id: string, what: 'added' | 'ran'): void {
+  const all = readJson<HookTimes>(hookTimes(ctx), {});
+  writeText(ctx, hookTimes(ctx), `${JSON.stringify({ ...all, [id]: { ...all[id], [what]: ctx.now().toISOString() } })}\n`);
+}
+
+/**
+ * Chats a harness had since it got the hooks, when none of them ran one: Codex waits until the user trusts a new hook,
+ * and a company can turn hooks off. 0 when they run, or when it's too early to say.
+ */
+export function hooksIdle(ctx: Ctx, a: AdapterSpec): number {
+  const t = readJson<HookTimes>(hookTimes(ctx), {})[a.id];
+  if (!t?.added || (t.ran && t.ran > t.added)) return 0;
+  // A chat that was open already when the hooks came may not have them.
+  const from = Date.parse(t.added) + 15 * 60_000;
+  const chats = new Set(adapterSources(ctx, a).filter((s) => s.started.getTime() > from && !isJobRun(s.cwd())).map((s) => s.key)).size;
+  return chats >= 2 ? chats : 0;
 }
 
 /** Take Friday's handlers out. True when a file changed. */
@@ -533,6 +556,7 @@ export function traceHook(ctx: Ctx, line: string): void {
     const lines = (readText(file) ?? '').split('\n').filter(Boolean);
     lines.push(`${ctx.now().toISOString()} ${line}`);
     writeText(ctx, file, `${lines.slice(-TRACE_LINES).join('\n')}\n`);
+    noteHooks(ctx, line.split(' ')[0]!, 'ran');
   } catch {
     /* tracing never fails a hook */
   }

@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Ctx } from './context.js';
+import { type Ctx, FridayError, pretty } from './context.js';
 import { DEFAULT_CONFIG, configPath, saveConfig } from './config.js';
-import { exists, writeText } from './fsx.js';
+import { exists, listDir, writeText } from './fsx.js';
+import { CURATED } from './memory.js';
+import { list } from './ui.js';
 import { gitCommit, gitInit } from './git.js';
 import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';
@@ -29,8 +31,25 @@ export function protectHome(ctx: Ctx): void {
   }
 }
 
+/** What Friday makes or keeps in its folder. One of these in it means it is Friday's, or being set up by hand for it. */
+const ours = () => new Set(['friday.json', ...Object.values(CURATED), 'memory', 'inbox', 'programs', '.env']);
+
+/** What is in ~/.friday when it is there, not empty, and not Friday's: another program uses the same folder. */
+export function foreignHome(ctx: Ctx): string | undefined {
+  const names = listDir(ctx.fridayHome).filter((n) => !['.DS_Store', '.git', '.cache'].includes(n));
+  if (!names.length || names.some((n) => ours().has(n))) return undefined;
+  return `${list(names.slice(0, 3))}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+}
+
 /** Create ~/.friday. Safe to re-run: only missing files are created, nothing is overwritten. */
 export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
+  const theirs = foreignHome(ctx);
+  if (theirs) {
+    throw new FridayError(
+      `${pretty(ctx.fridayHome, ctx)} is already there, and I didn't make it: it has ${theirs}. I wrote nothing.\n` +
+        `It may belong to another program called Friday. To keep my memory somewhere else, set FRIDAY_HOME in your shell, like \`export FRIDAY_HOME=~/.friday-memory\`, and install again. If the folder isn't needed, move it away first.`,
+    );
+  }
   const created: string[] = [];
   const put = (rel: string, content: string) => {
     const full = path.join(ctx.fridayHome, rel);

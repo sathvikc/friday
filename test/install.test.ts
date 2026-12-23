@@ -10,6 +10,8 @@ import { parseArgs } from '../src/args.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { gitEnv, gitLastError, gitLog } from '../src/git.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
+import { runHook } from '../src/hooks.js';
+import { loadConfig } from '../src/config.js';
 import { sandbox, cli, put, runOut } from './helpers.js';
 
 test('managed block: prepend, replace in place, remove cleanly', () => {
@@ -462,6 +464,53 @@ test('codex sandbox config: new table, profile mode is left alone, Windows paths
   assert.equal(removeWritableRoot(ensureWritableRoot(empty, '/u/.friday').text, '/u/.friday'), empty);
 
   assert.ok(ensureWritableRoot('', 'C:\\Users\\me\\.friday').text.includes('writable_roots = ["C:/Users/me/.friday"]'));
+});
+
+test('another program called friday: setup and doctor name it and say how to start this one, and no harness is told to run it', { skip: process.platform === 'win32' }, async () => {
+  for (const at of ['.local/bin/friday', 'other/bin/friday']) {
+    const { ctx, home, read } = sandbox({ PATH: '' });
+    ctx.env.PATH = path.join(home, path.dirname(at));
+    put(path.join(home, at), '#!/bin/sh\necho someone else\n');
+    fs.chmodSync(path.join(home, at), 0o755);
+    const said = (await runOut(ctx, 'install', '--yes', '--all', '--anyway')).join('\n');
+    assert.match(said, new RegExp(`Another program here is called friday too: ~/${at.replace(/\./g, '\\.')}`));
+    const own = at.startsWith('.local') ? /node ".*cli\.js"/ : /~\/\.local\/bin\/friday/;
+    assert.match(said, own);
+    assert.match(read(at)!, /someone else/, 'left alone');
+    assert.doesNotMatch(read('.codex/AGENTS.md')!, /`friday (recall|remember)/, 'the AI is given a command that starts this one');
+    const check = (await runOut(ctx, 'doctor')).join('\n');
+    assert.match(check, /Another program here is called friday too/);
+    assert.doesNotMatch(check, /puts it there/);
+  }
+});
+
+test('a ~/.friday folder Friday did not make is left as it is', async () => {
+  const { ctx, home, read } = sandbox();
+  put(path.join(home, '.friday/friday.yaml'), 'theirs\n');
+  put(path.join(home, '.friday/core/core.md'), 'theirs\n');
+  await assert.rejects(cli(ctx, 'install', 'codex'), /I didn't make it: it has core, friday\.yaml\. I wrote nothing[\s\S]*FRIDAY_HOME/);
+  assert.deepEqual([fs.readdirSync(path.join(home, '.friday')).sort(), read('.codex/AGENTS.md')], [['core', 'friday.yaml'], null]);
+  await cli({ ...ctx, fridayHome: path.join(home, '.friday-memory') }, 'install', 'codex');
+  assert.ok(read('.friday-memory/friday.json') && read('.codex/AGENTS.md'));
+});
+
+test('doctor: chats without a single hook run mean the hooks are not working, and it says what to do', async () => {
+  const { ctx, home } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', '--no-mcp');
+  const chat = (n: number, when: Date) => {
+    const f = path.join(home, `.codex/sessions/2026/12/07/rollout-2026-12-07T1${n}-00-00-0000000${n}-1111-4222-8333-444455556666.jsonl`);
+    put(f, '{}\n');
+    fs.utimesSync(f, when, when);
+  };
+  const doctor = async () => (await runOut(ctx, 'doctor')).join('\n');
+  chat(1, new Date(2026, 11, 7, 9, 35)); // open while the hooks were added
+  chat(2, new Date(2026, 11, 7, 12));
+  assert.doesNotMatch(await doctor(), /haven't run/, 'one chat says little');
+  chat(3, new Date(2026, 11, 7, 13));
+  assert.match(await doctor(), /Codex: my hooks haven't run in 2 chats since they were added[\s\S]*approve Friday's in \/hooks/);
+  runHook({ ...ctx, now: () => new Date(2026, 11, 7, 14) }, loadConfig(ctx), 'start', 'codex', { session_id: 'x', cwd: home });
+  assert.doesNotMatch(await doctor(), /haven't run/);
 });
 
 test('files: lists everything Friday wrote outside ~/.friday', async () => {

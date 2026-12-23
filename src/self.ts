@@ -142,8 +142,37 @@ export function shellProfile(ctx: Ctx): string | undefined {
   return undefined;
 }
 
-/** `friday` is found by name in the terminal this was started from. */
-export const fridayOnPath = (ctx: Ctx): boolean => !!findBin('friday', ctx.startPath === undefined ? ctx : { ...ctx, env: { ...ctx.env, PATH: ctx.startPath } });
+/** The program `friday` starts in the terminal this was started from. */
+const named = (ctx: Ctx) => findBin('friday', ctx.startPath === undefined ? ctx : { ...ctx, env: { ...ctx.env, PATH: ctx.startPath } });
+
+/** Whether a program is this Friday: its launcher, or npm's link or shim to it. Other programs have the same name. */
+function isFriday(file: string): boolean {
+  const text = (readText(file) ?? '').slice(0, 4000);
+  if (text.includes(LAUNCHER_MARK) || /dist[\\/]src[\\/]cli\.js/.test(text)) return true;
+  try {
+    const real = fs.realpathSync(file);
+    return path.basename(real) === 'cli.js' && fs.existsSync(path.join(path.dirname(real), 'adapters', 'builtin.js'));
+  } catch {
+    return false;
+  }
+}
+
+export const fridayOnPath = (ctx: Ctx): boolean => {
+  const found = named(ctx);
+  return !!found && isFriday(found);
+};
+
+/** Another program called `friday`: the one its name starts, or one where Friday's launcher would go. */
+export function otherFriday(ctx: Ctx): string | undefined {
+  return [named(ctx), launcherPath(ctx)].find((f): f is string => !!f && readText(f) !== null && !isFriday(f));
+}
+
+/** What starts this Friday whatever else is called that. */
+export function ownCommand(ctx: Ctx): string {
+  if (!isOurLauncher(ctx)) return `node "${cliPath()}"`;
+  const file = pretty(launcherPath(ctx), ctx);
+  return /\s/.test(file) ? `"${launcherPath(ctx)}"` : file;
+}
 
 /** What to run so `friday` works in any terminal, when it doesn't yet. */
 export function pathCommand(ctx: Ctx): string | undefined {

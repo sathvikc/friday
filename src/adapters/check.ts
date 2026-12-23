@@ -8,7 +8,7 @@ import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../co
 import type { Config } from '../config.js';
 import { exists, findBin, readText, writeText } from '../fsx.js';
 import { renderInstructions, renderSkill } from '../instructions.js';
-import { isOurLauncher, launcherPath } from '../self.js';
+import { isOurLauncher, launcherPath, otherFriday, ownCommand } from '../self.js';
 import { SKILLS } from '../templates.js';
 import { adapterSources } from '../transcripts.js';
 import { BUILTIN_ADAPTERS } from './builtin.js';
@@ -88,8 +88,8 @@ export function newAdapter(ctx: Ctx, id: string, opts: { name?: string; like?: s
 
 /** What to paste into an AI that can run commands, so it adds a harness Friday doesn't know. The guide it points to holds the steps. */
 export function harnessPrompt(ctx: Ctx, name?: string): string {
-  const friday = isOurLauncher(ctx) ? launcherPath(ctx) : 'friday';
-  return `Add ${name || 'the AI harness you run in'} to Friday, my personal AI. Run this in the terminal and follow the steps it prints: ${/\s/.test(friday) ? `"${friday}"` : friday} harness guide`;
+  const friday = isOurLauncher(ctx) ? launcherPath(ctx) : otherFriday(ctx) ? ownCommand(ctx) : 'friday';
+  return `Add ${name || 'the AI harness you run in'} to Friday, my personal AI. Run this in the terminal and follow the steps it prints: ${/\s/.test(friday) && !friday.startsWith('node ') ? `"${friday}"` : friday} harness guide`;
 }
 
 /** The steps for adding a harness: the friday-add-harness skill, for an AI that doesn't have Friday's skills yet. */
