@@ -8,7 +8,8 @@ import { findCli, howToInstall } from './clis.js';
 import { extractBlock, wrapBlock } from './block.js';
 import { findBin, readText } from './fsx.js';
 import { gitLastError, isRepo } from './git.js';
-import { hooksIdle } from './hooks.js';
+import { hooksIdle, hookTrouble } from './hooks.js';
+import { scriptChats } from './harnesses/script.js';
 import { fileModeContent, instructionTarget, renderInstructions } from './instructions.js';
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
@@ -88,6 +89,17 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   return { lines, problems };
 }
 
+/** What a harness's own script got wrong, now or the last time a chat started. */
+function scriptProblem(ctx: Ctx, a: HarnessSpec): string | undefined {
+  if (!a.script) return undefined;
+  try {
+    if (a.transcripts?.format === 'script') scriptChats(ctx, a);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return hookTrouble(ctx, a);
+}
+
 function checkTool(ctx: Ctx, cfg: Config, a: HarnessSpec, good: (s: string) => void, bad: (s: string) => void): void {
   const command = a.mcp?.add[0];
   const target = instructionTarget(ctx, a);
@@ -103,6 +115,8 @@ function checkTool(ctx: Ctx, cfg: Config, a: HarnessSpec, good: (s: string) => v
   if (registered && registered.join('\0') !== serverCommand(ctx).join('\0')) return bad(`${a.name} starts Friday's MCP server from an old place: \`friday sync\``);
   const bytes = Buffer.byteLength(text ?? '');
   if (a.instructions.maxBytes && bytes > a.instructions.maxBytes * 0.75) return bad(`${pretty(target, ctx)} is nearly at the ${Math.round(a.instructions.maxBytes / 1000)} KB ${a.name} reads, and what's after that is ignored.`);
+  const script = scriptProblem(ctx, a);
+  if (script) return bad(`${script}. \`friday harness check ${a.id}\` tries it again.`);
   const idle = hooksIdle(ctx, a);
   if (idle) return bad(`${a.name}: my hooks haven't run in ${plural(idle, 'chat')} since they were added, so those chats started without your notes. ${a.hooks?.notice ?? `Restart ${a.name}. If that changes nothing, its settings may not allow hooks.`}`);
   good(`${a.name}: up to date, about ${(Math.ceil(body.length / 400) * 100).toLocaleString('en-US')} tokens in each chat`);

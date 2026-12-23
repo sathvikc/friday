@@ -162,6 +162,20 @@ export function resolveCmdShim(bin: string, nodeBin = process.execPath): { comma
   return null;
 }
 
+/**
+ * What starts a command the user wrote beside a file of theirs: `./` is that file's folder, `node` the one Friday runs
+ * on, anything else is looked up there and then on the PATH. Null when it isn't on this computer.
+ */
+export function localCommand(ctx: Ctx, dir: string, argv: string[]): [string | null, string[]] {
+  const local = (a: string) => (a.startsWith('./') || a.startsWith('.\\') ? path.join(dir, a.slice(2)) : a);
+  const [cmd = '', ...rest] = argv;
+  const args = rest.map(local);
+  if (cmd === 'node') return [process.execPath, args];
+  const bin = path.isAbsolute(cmd) ? cmd : cmd.startsWith('.') ? local(cmd) : exists(path.join(dir, cmd)) ? path.join(dir, cmd) : findBin(cmd, ctx);
+  const shim = bin && /\.(cmd|bat)$/i.test(bin) ? resolveCmdShim(bin) : null;
+  return shim ? [shim.command, [...shim.prefix, ...args]] : [bin, args];
+}
+
 /** Move a file or folder, creating the destination's parent. */
 export function movePath(ctx: Ctx, from: string, to: string): void {
   if (ctx.dryRun) {

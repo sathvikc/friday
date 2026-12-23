@@ -1,4 +1,4 @@
-import { type Ctx, pretty } from './context.js';
+import { type Ctx, pretty, resolvePath } from './context.js';
 import { type Config, DEFAULT_CONFIG, loadConfig, markApplied, saveConfig, tryConfig } from './config.js';
 import type { HarnessSpec, ModelInfo } from './harnesses/types.js';
 import { harnessPrompt } from './harnesses/check.js';
@@ -11,6 +11,7 @@ import { readText, removeMadeFolders, writeText } from './fsx.js';
 import { sayHello } from './hello.js';
 import { gitCommit } from './git.js';
 import { initHome } from './home.js';
+import { hasOurHooks } from './hooks.js';
 import { importFrom } from './import.js';
 import { addHarness, installHarness, installWarnings, removeHarness, uninstallHarness } from './install.js';
 import { mcpWarnings, registerMcp, unregisterMcp } from './mcp-register.js';
@@ -543,9 +544,10 @@ export function takeOut(ctx: Ctx, cfg: Config, a: HarnessSpec): { files: string[
   cfg.harnesses = cfg.harnesses.filter((h) => h !== a.id);
   const files = uninstallHarness(ctx, cfg, a);
   const failed = unregisterMcp(ctx, cfg, a).filter((r) => r.status === 'failed');
+  const hooks = a.hooks && !ctx.dryRun && hasOurHooks(readText(resolvePath(a.hooks.file, ctx))) ? pretty(resolvePath(a.hooks.file, ctx), ctx) : undefined;
   if (ctx.dryRun) cfg.harnesses = before;
   else removeHarness(ctx, cfg, a.id);
-  return { files, warnings: failed.map((r) => `MCP server ${r.name} couldn't be removed: ${r.detail || 'the harness refused'}. To try by hand: ${r.manual}`) };
+  return { files, warnings: [...(hooks ? [`Friday's hooks are still in ${hooks}, because I couldn't change that file. Take out the ones that end in \`--tool ${a.id}\` by hand.`] : []), ...failed.map((r) => `MCP server ${r.name} couldn't be removed: ${r.detail || 'the harness refused'}. To try by hand: ${r.manual}`)] };
 }
 
 function renameAi(ctx: Ctx, name: string): void {

@@ -7,6 +7,7 @@ import { exists, listDir, readText } from './fsx.js';
 import { CURATED, type CuratedKey, cleanForPrompt, curatedPath, identityName, readCurated, recentNotes } from './memory.js';
 import { renderTemplate } from './render.js';
 import { BASE_TEMPLATE, DETAIL_TEMPLATE } from './templates.js';
+import { loadHarnesses } from './harnesses/registry.js';
 import type { HarnessSpec } from './harnesses/types.js';
 import { wrapBlock } from './block.js';
 import { splitLearned } from './learned.js';
@@ -34,7 +35,7 @@ export function renderInstructions(ctx: Ctx, cfg: Config, harness: HarnessSpec):
   const custom = readText(path.join(ctx.fridayHome, 'instructions', 'base.md'));
   const data = templateData(ctx, cfg, harness);
   // Tools in `lean.harnesses` get the core alone; the rest get the longer guidance in the same file.
-  const detail = isLean(cfg, harness) ? '' : renderTemplate(DETAIL_TEMPLATE, data).trim();
+  const detail = sharers(ctx, cfg, harness).every((a) => isLean(cfg, a)) ? '' : renderTemplate(DETAIL_TEMPLATE, data).trim();
   return renderTemplate(custom ?? BASE_TEMPLATE, { ...data, detail });
 }
 
@@ -43,14 +44,24 @@ export function isLean(cfg: Config, harness: HarnessSpec): boolean {
   return cfg.lean.harnesses.includes(harness.id);
 }
 
+/**
+ * The harnesses that read the same instruction file as this one, itself included. They share one part in it, worded for
+ * all of them: one each would be read twice, and one that each rewrote its own way would never stay the same.
+ */
+export function sharers(ctx: Ctx, cfg: Config, harness: HarnessSpec): HarnessSpec[] {
+  const file = instructionTarget(ctx, harness);
+  return loadHarnesses(ctx).filter((a) => a.id === harness.id || (cfg.harnesses.includes(a.id) && a.instructions.mode === 'block' && instructionTarget(ctx, a) === file));
+}
+
 function templateData(ctx: Ctx, cfg: Config, harness: HarnessSpec) {
-  const overlayFile = cleanForPrompt(readText(path.join(ctx.fridayHome, 'instructions', 'harness', `${harness.id}.md`)) ?? '');
-  const overlay = [harness.overlay?.trim(), overlayFile].filter(Boolean).join('\n\n');
+  const all = sharers(ctx, cfg, harness);
+  const overlay = [...new Set(all.flatMap((a) => [a.overlay?.trim(), cleanForPrompt(readText(path.join(ctx.fridayHome, 'instructions', 'harness', `${a.id}.md`)) ?? '')]))].filter(Boolean).join('\n\n');
+  const can = (what: keyof HarnessSpec['capabilities']) => all.every((a) => a.capabilities[what]);
   const data = {
     name: identityName(ctx),
-    harness: { id: harness.id, name: harness.name },
-    caps: harness.capabilities,
-    mcp: !!cfg.mcp?.[harness.id],
+    harness: { id: all[0]!.id, name: all.map((a) => a.name).join(' or ') },
+    caps: { mcp: can('mcp'), hooks: can('hooks'), skills: can('skills'), headless: can('headless'), transcripts: can('transcripts') },
+    mcp: all.every((a) => cfg.mcp?.[a.id]),
     cmd: resolveCommand(ctx, cfg),
     home: homeLabel(ctx),
     soul: readCurated(ctx, 'soul'),

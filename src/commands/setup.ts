@@ -228,7 +228,7 @@ function applyAll(c: Call, opts: { diff?: boolean; preview?: boolean; only?: str
       const from = ctx.changes!.length;
       // MCP first: the instructions mention the MCP tools only once they're registered.
       const mcp = cfg.noMcp?.includes(a.id) ? [] : registerMcp(ctx, cfg, a);
-      const reports = syncAll(ctx, { ...cfg, harnesses: [a.id] });
+      const reports = syncAll(ctx, cfg, { only: a.id });
       const files = describeChanges(ctx, a, ctx.changes!.slice(from));
       const lines = [...files.summary, ...mcpChanges(mcp).map((m) => `MCP server     ${m}`)];
       any ||= lines.length > 0;

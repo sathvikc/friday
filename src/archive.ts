@@ -141,6 +141,7 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
     // The tool pruned part of a multi-file session: re-rendering would drop those turns from the copy.
     if (entry && Object.keys(entry.sources).some((f) => !(f in sources))) continue;
     const body = renderConversation(group.flatMap((s) => s.turns({ dedupe: false })));
+    if (!body && group.some((s) => s.unread?.())) continue; // next time
     let out = entry?.out;
     if (body) {
       if (!ctx.dryRun) fs.mkdirSync(root, { recursive: true, mode: 0o700 }); // every conversation, verbatim: owner only

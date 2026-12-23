@@ -45,7 +45,9 @@ export interface TranscriptInput {
   key?: string;
   /** Namespaces file identities when session IDs can overlap across distinct local transcript sources. */
   keyNamespace?: string;
-  format?: 'jsonl' | 'devin-sqlite' | 'vscode-chat';
+  /** `hook`: its chats don't say which folder they were in, so Friday keeps it when a hook does. */
+  folder?: 'hook';
+  format?: 'jsonl' | 'devin-sqlite' | 'vscode-chat' | 'script';
 }
 
 /**
@@ -85,6 +87,11 @@ export interface HarnessSpec {
   };
   skills?: { dir: PathSpec };
   /**
+   * A small script of the user's own for chats and hooks in a format Friday doesn't know (`format: "script"`), as the
+   * words that start it. `./` is the folder of this file. What it is asked and prints is in script.ts.
+   */
+  script?: string[];
+  /**
    * Where the tool keeps local session transcripts. `match` is a regex for file names under `dir`
    * (searched recursively); `include` and `exclude` are regexes on the full path. `sources` adds
    * other locations and formats for the same tool.
@@ -96,11 +103,12 @@ export interface HarnessSpec {
    * `key`: regex on the full path whose first group names the conversation, so files that continue one
    * session archive together (default: the file name without extension).
    * `format`: `jsonl` (default) is one transcript per file; `devin-sqlite` is Devin CLI's session
-   * database; `vscode-chat` reads user messages and visible responses from VS Code's initial snapshot.
+   * database; `vscode-chat` reads user messages and visible responses from VS Code's initial snapshot;
+   * `script` asks this harness's `script`, and takes none of the other fields but `session.env`.
    */
   transcripts?: TranscriptInput & {
     sources?: TranscriptInput[];
-    session?: { env?: string; match: string };
+    session?: { env?: string; match?: string };
   };
   /**
    * Register Friday's MCP server (`friday mcp`) through the tool's own CLI. Argument lists:
@@ -122,11 +130,14 @@ export interface HarnessSpec {
    * `claude`: Claude Code's settings shape, `{ hooks: { Event: [{ hooks: [{ type, command, timeout }] }] } }`,
    * merged into a JSON file the tool also uses for other settings; only Friday's handlers are touched.
    * `copilot`: a hook file Friday owns, `{ version: 1, hooks: { event: [{ type, bash, powershell, timeoutSec }] } }`.
+   * `antigravity`: a JSON file of named hooks, `{ friday: { Event: [{ type, command, timeout }] } }`; Friday's name is its
+   * own there, and a tool call's events hold groups with a `matcher`.
+   * `script`: the harness's `script` puts them in.
    * `timeouts` are seconds per event, where the tool's default is too short or its maximum is lower; `unit: 'ms'` for a
    * tool that wants them written in milliseconds.
    */
   hooks?: {
-    format: 'claude' | 'copilot';
+    format: 'claude' | 'copilot' | 'antigravity' | 'script';
     file: PathSpec;
     events: Partial<Record<HookEvent, string>>;
     timeouts?: Partial<Record<HookEvent, number>>;

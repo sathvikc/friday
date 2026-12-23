@@ -32,6 +32,7 @@ export function harnessProblems(spec: HarnessSpec): string[] {
     ['detect.bins', spec.detect?.bins, isWords, 'must be a list of names'],
     ['instructions.path', spec.instructions?.path, isPath, 'must be a path'],
     ['instructions.preferExisting', spec.instructions?.preferExisting, (v) => Array.isArray(v) && v.every(isPath), 'must be a list of paths'],
+    ['script', spec.script, (v) => isWords(v) && (v as string[]).length > 0, 'must be a list of words, like ["node", "./acme.mjs"]'],
     ['skills.dir', spec.skills && (spec.skills.dir ?? null), isPath, 'must be a path'],
     ['agents.dir', spec.agents && (spec.agents.dir ?? null), isPath, 'must be a path'],
     ['agents.ext', spec.agents && (spec.agents.ext ?? null), (v) => typeof v === 'string', 'must be a file ending like ".md"'],
@@ -44,7 +45,8 @@ export function harnessProblems(spec: HarnessSpec): string[] {
     ['import.files', spec.import && (spec.import.files ?? null), (v) => Array.isArray(v) && v.every(isPath), 'must be a list of paths'],
   ];
   for (const [name, value, fits, want] of parts) if (value !== undefined && !fits(value)) problems.push(`${name} ${want}`);
-  if (spec.hooks && !['claude', 'copilot'].includes(spec.hooks.format)) problems.push('hooks.format must be "claude" or "copilot" (leave hooks out for any other shape)');
+  if (spec.hooks && !['claude', 'copilot', 'antigravity', 'script'].includes(spec.hooks.format)) problems.push('hooks.format must be "claude", "copilot", "antigravity" or "script" (a script of your own, for any other shape)');
+  if (!spec.script && (spec.hooks?.format === 'script' || spec.transcripts?.format === 'script')) problems.push('script is required for the format "script": the words that start it, like ["node", "./acme.mjs"]');
   if (spec.agents && !['markdown', 'toml'].includes(spec.agents.format)) problems.push('agents.format must be "markdown" or "toml"');
   if (spec.transcripts?.sources !== undefined && !Array.isArray(spec.transcripts.sources)) {
     problems.push('transcripts.sources must be an array');
@@ -58,9 +60,10 @@ export function harnessProblems(spec: HarnessSpec): string[] {
       problems.push(`${prefix} must be an object`);
       return;
     }
-    if (input.format && !['jsonl', 'devin-sqlite', 'vscode-chat'].includes(input.format)) {
-      problems.push(`${prefix}.format must be "jsonl", "devin-sqlite" or "vscode-chat"`);
+    if (input.format && ![...(i ? [] : ['script']), 'jsonl', 'devin-sqlite', 'vscode-chat'].includes(input.format)) {
+      problems.push(`${prefix}.format must be "jsonl", "devin-sqlite", "vscode-chat"${i ? '' : ' or "script"'}`);
     }
+    if (input.format !== 'script' && (!isPath(input.dir) || typeof input.match !== 'string')) problems.push(`${prefix} needs dir, a path, and match, a regular expression for the file names`);
     if (input.keyNamespace !== undefined && (typeof input.keyNamespace !== 'string' || !input.keyNamespace.trim())) {
       problems.push(`${prefix}.keyNamespace must be a non-empty string`);
     }

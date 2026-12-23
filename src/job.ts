@@ -119,6 +119,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
     let e = survey[source.file];
     if (!e || e.mtime !== mtime || e.v !== PROJECT_KEYS) {
       const turns = source.turns({ dedupe: false });
+      if (source.unread?.()) continue; // next time
       const user = turns.filter((t) => t.role === 'user');
       const cwd = source.cwd();
       const info = cwd ? projectInfo(cwd, ctx.home) : undefined;

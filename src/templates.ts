@@ -278,10 +278,13 @@ A hook is a folder, \`~/.friday/hooks/<name>/\`, with HOOK.md and the script. \`
    | end | SessionEnd | SessionEnd | sessionEnd | SessionEnd |
    | compact | PreCompact | PreCompact | preCompact | (none) |
 
-3. **\`match\`** (pre-tool, post-tool) is a regex on the tool's name, and the names differ: shell commands are \`Bash\` in Claude Code and Codex, \`bash\`/\`powershell\` in Copilot, \`exec\` in Devin; file edits are \`Edit|Write\` (Claude Code, Codex), \`edit\` (Copilot), \`edit|write|apply_patch\` (Devin). Set \`<harness>.match\` where they differ.
+   Other harnesses: \`hooks.names\` in \`{{cmd}} harness --json\`.
+
+3. **\`match\`** (pre-tool, post-tool) is a regex on the tool's name, and the names differ: shell commands are \`Bash\` in Claude Code and Codex, \`bash\`/\`powershell\` in Copilot, \`exec\` in Devin, \`run_command\` in Antigravity; file edits are \`Edit|Write\` (Claude Code, Codex), \`edit\` (Copilot), \`edit|write|apply_patch\` (Devin). Set \`<harness>.match\` where they differ.
 4. **The script** reads the event as JSON on stdin. \`FRIDAY_TOOL\` says which harness called, because the fields and answers differ:
    - Claude Code, Codex, Devin: \`session_id\`, \`cwd\`, \`tool_name\`, \`tool_input\`. Block a tool call: exit 2 with the reason on stderr. Add context (start, prompt): print \`{"hookSpecificOutput": {"hookEventName": "<event>", "additionalContext": "..."}}\`.
    - Copilot: \`sessionId\`, \`cwd\`, \`toolName\`, \`toolArgs\`. Block a tool call: print \`{"permissionDecision": "deny", "permissionDecisionReason": "..."}\`. Add context on prompt and post-tool: \`{"additionalContext": "..."}\`.
+   - Antigravity: \`conversationId\`, \`workspacePaths\`, \`toolCall\`. Exit 2 with the reason on stderr works here too.
    - Exit 0 and print nothing to let everything go on. Keep it fast: it runs on every event.
 5. **Try it** before syncing: \`echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | {{cmd}} hook run <name> --tool claude; echo $?\`.
 6. **Install:** \`{{cmd}} sync\`. Codex runs a new or changed hook only after the user trusts it in /hooks; tell them.
@@ -388,12 +391,18 @@ Friday knows a harness (an AI app or agent) from one JSON file, \`~/.friday/harn
    - **instructions:** the one global file it always loads. \`"mode": "file"\` when it loads every .md in a folder (Friday owns its own file there), \`"block"\` when there is one file the user also writes in. \`imports\` only if it documents \`@file\` style imports.
    - **skills:** the folder it reads SKILL.md folders from. Many read \`~/.agents/skills\`; prefer that when documented, so skills aren't listed twice.
    - **agents:** the folder for the user's own subagents, Markdown with front matter or TOML.
-   - **hooks:** only when its settings take the same shape as Claude Code's (\`claude\`) or Copilot's own hook file (\`copilot\`); map Friday's events (start, end, compact; and \`names\` for prompt, pre-tool, post-tool, stop) to its event names. Any other shape: leave hooks out and say so in \`notes\`.
+   - **hooks:** only when its settings take the same shape as Claude Code's (\`claude\`) or Copilot's own hook file (\`copilot\`); map Friday's events (start, end, compact; and \`names\` for prompt, pre-tool, post-tool, stop) to its event names. Any other shape: a script (below), or leave hooks out and say so in \`notes\`.
    - **mcp:** the CLI command that adds and removes a user-level stdio server, with \`{name}\` and \`{command}\`, and the config file it writes.
-   - **transcripts:** where it keeps local sessions as JSONL, and a regex for the file names. Only when you saw such a file.
+   - **transcripts:** where it keeps local sessions as JSONL, and a regex for the file names. Only when you saw such a file. Chats in another form: a script (below).
    - **headless:** how it runs one prompt non-interactively with tools off and without saving a session.
+   - **script:** only for hooks or chats the file can't describe. \`"script": ["node", "./<id>.mjs"]\`, a small script without packages beside the file, and \`"format": "script"\` under \`hooks\` or \`transcripts\` (\`hooks\` still names its \`file\` and \`events\`). It reads and prints, never writes; exit 1 with a line on stderr when it can't. Friday runs it with one word:
+     - \`chats\`: one JSON line per chat, \`{"id", "updated", "started", "folder"}\`; the last two if known.
+     - \`chat <id>\`: one JSON line per message the user typed or the AI showed, \`{"role": "user" or "assistant", "text"}\`. No tool calls or output.
+     - \`hooks\`: stdin \`{"text", "hooks": [{"event", "command", "timeout", "match"}]}\`, the hooks file as it is and the hooks of Friday's to have in it. Print the whole file with exactly those of Friday's (its commands end in \`--tool <id>\`) and everything else as it was. An empty list takes them all out.
+     - \`event\`: stdin is what the harness gave the hook. Print \`{"session", "folder", "prompt", "model"}\` with what it holds, or nothing if it uses those names already.
+     - \`answer\`: stdin \`{"event", "context"}\`. Print what the harness wants back to put that text in front of its AI, or nothing if plain text will do.
    Set each \`capabilities\` flag true only for a part you found. Delete what it doesn't have. Put every page and CLI version you used in \`sources\`, anything unverified in \`notes\`, and delete \`_todo\`.
-4. **Check it.** \`{{cmd}} harness check <id>\` until it reports no problems. It refuses a path another harness owns, and says which folders don't exist, which programs aren't on PATH and how many sessions it can read.
+4. **Check it.** \`{{cmd}} harness check <id>\` until it reports no problems. It refuses a hooks file another harness owns, and says which folders don't exist, which programs aren't on PATH, how many sessions it can read, and whether a script of its own works.
 5. **Install.** \`{{cmd}} install <id> --dry-run\` to show the user the files it will write, then on their yes \`{{cmd}} install <id>\`. If it says the harness isn't on this computer though it is, \`detect\` in the file is wrong; fix that.
 6. **Prove it loaded.** In the new harness, start a session and ask what it knows about the user, or use its own listing (\`instruction list\`, \`rules list\`, \`skills list\` or the like). If Friday's rules don't show, the instructions path is wrong; fix it, \`{{cmd}} sync\`.
 7. **Tell the user** what works now (memory, skills, hooks, MCP, sessions), what you left out and why, and that the file is theirs to share: it is all another person needs.

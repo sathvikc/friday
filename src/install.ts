@@ -3,7 +3,7 @@ import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import { type Config, saveConfig } from './config.js';
 import { exists, isDir, isWriteDenied, listDir, readText, removePath, writeText } from './fsx.js';
 import { hasBlock, removeBlock, upsertBlock } from './block.js';
-import { fileModeContent, instructionTarget, renderInstructions, renderSkill } from './instructions.js';
+import { fileModeContent, instructionTarget, renderInstructions, renderSkill, sharers } from './instructions.js';
 import { skillsSourceDir } from './memory.js';
 import { brokenHarness, getHarness, loadHarnesses } from './harnesses/registry.js';
 import type { HarnessSpec } from './harnesses/types.js';
@@ -110,10 +110,17 @@ function allowSandboxWrites(ctx: Ctx, harness: HarnessSpec): InstallReport['sand
 
 export function uninstallHarness(ctx: Ctx, cfg: Config, harness: HarnessSpec): string[] {
   const touched: string[] = [];
+  const rest = sharers(ctx, cfg, harness).filter((a) => a.id !== harness.id);
+  const shared = rest.length ? instructionTarget(ctx, harness) : undefined;
   const candidates = [resolvePath(harness.instructions.path, ctx), ...(harness.instructions.preferExisting ?? []).map((p) => resolvePath(p, ctx))];
   for (const file of candidates) {
     const text = readText(file);
     if (!hasBlock(text)) continue;
+    if (file === shared) {
+      // Another harness still reads it: the part stays, worded without this one.
+      writeText(ctx, file, upsertBlock(text, renderInstructions(ctx, cfg, rest[0]!)));
+      continue;
+    }
     if (harness.instructions.mode === 'file') {
       removePath(ctx, file);
     } else {
@@ -177,10 +184,10 @@ export const PENDING_SYNC = '.pending-sync';
  * are read-only. That's expected: the note is saved, and the next sync from anywhere else
  * (any friday command that changes memory, or `friday sync`) catches the tools up.
  */
-export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean } = {}): InstallReport[] {
+export function syncAll(ctx: Ctx, cfg: Config, opts: { tolerateDenied?: boolean; only?: string } = {}): InstallReport[] {
   const reports: InstallReport[] = [];
   const denied: string[] = [];
-  for (const id of cfg.harnesses) {
+  for (const id of cfg.harnesses.filter((h) => !opts.only || h === opts.only)) {
     let harness: HarnessSpec;
     try {
       harness = getHarness(ctx, id);
@@ -216,7 +223,7 @@ export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
     ...(r.agents?.skipped ?? []).map((a) => `Subagent ${a} was left alone: you have one with that name that isn't Friday's.`),
   ];
   if (r.pulled?.length) out.push(`${pulledWords(r.pulled.length, getHarness(ctx, r.id).name)}.`);
-  if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${pretty(r.hooks.file, ctx)} isn't valid JSON. Fix it, then run \`friday sync\`.`);
+  if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${r.hooks.problem ?? `${pretty(r.hooks.file, ctx)} isn't valid JSON`}. Fix it, then run \`friday sync\`.`);
   if (r.hooks?.notice) out.push(r.hooks.notice);
   if (r.sandbox?.snippet) out.push(`To let this harness save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
   return out;

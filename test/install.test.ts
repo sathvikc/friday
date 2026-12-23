@@ -10,7 +10,7 @@ import { parseArgs } from '../src/args.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
 import { gitEnv, gitLastError, gitLog } from '../src/git.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
-import { runHook } from '../src/hooks.js';
+import { runHook, runUserHook } from '../src/hooks.js';
 import { loadConfig } from '../src/config.js';
 import { sandbox, cli, put, runOut } from './helpers.js';
 
@@ -340,15 +340,15 @@ test('harness new and check: a tool Friday does not ship, started from a built-i
   put(path.join(home, '.friday/harnesses/acme.json'), JSON.stringify(spec));
   assert.equal(await check('acme'), 1);
   const bad = lines.join('\n');
-  assert.match(bad, /✗ instructions +~\/\.codex\/AGENTS\.md is Codex's file/);
+  assert.match(bad, /! instructions +~\/\.codex\/AGENTS\.md .*Codex reads it too: one part for both\. Give Acme Agent its own if it doesn't/);
   assert.match(bad, /✗ hooks +~\/\.claude\/settings\.json is Claude Code's file: its hooks would run twice/);
   assert.match(bad, /✗ mcp +add must contain \{name\} and \{command\}/);
   assert.match(bad, /✗ skills +capabilities\.skills is true but there is no skills\.dir/);
-  assert.match(bad, /4 things to fix before it can be installed/);
+  assert.match(bad, /3 things to fix before it can be installed/);
   spec.hooks.format = 'gemini';
   put(path.join(home, '.friday/harnesses/acme.json'), JSON.stringify(spec));
   assert.equal(await check('acme'), 1);
-  assert.match(lines.join('\n'), /✗ hooks\.format must be "claude" or "copilot"/, 'reported, not thrown');
+  assert.match(lines.join('\n'), /✗ hooks\.format must be "claude", "copilot", "antigravity" or "script"/, 'reported, not thrown');
 
   // A finished one, on a machine that has the tool: found, sessions counted, installed where it says.
   fs.mkdirSync(path.join(home, '.acme/sessions'), { recursive: true });
@@ -447,7 +447,7 @@ test('Gemini CLI and opencode: listed only where they are, and one from data alo
   await cli(ctx, 'init');
   const listing = async () => (await runOut(ctx, 'harness')).join('\n');
   assert.doesNotMatch(await listing(), /^ +opencode/m);
-  assert.match(await listing(), /I also know Gemini CLI, opencode, and list one once it is on this computer/);
+  assert.match(await listing(), /I also know Antigravity, Gemini CLI, opencode, and list one once it is on this computer/);
   // One it doesn't know gets the prompt that adds it, not a guess at one that sounds like it.
   for (const name of ['Qwen Code', 'Cline', 'kiro']) assert.match((await runOut(ctx, 'harness', 'add', name)).join('\n'), new RegExp(`Add ${name} to Friday`));
   await assert.rejects(cli(ctx, 'harness', 'add', 'opncode'), /Did you mean opencode\?/);
@@ -573,6 +573,148 @@ test('doctor: chats without a single hook run mean the hooks are not working, an
   assert.match(await doctor(), /Codex: my hooks haven't run in 2 chats since they were added[\s\S]*approve Friday's in \/hooks/);
   runHook({ ...ctx, now: () => new Date(2026, 11, 7, 14) }, loadConfig(ctx), 'start', 'codex', { session_id: 'x', cwd: home });
   assert.doesNotMatch(await doctor(), /haven't run/);
+});
+
+/** A script for a made-up harness: its hooks are lines of text, its chats one JSON file each, and its hook input is words. */
+const ACME_SCRIPT = `
+import fs from 'node:fs';
+import path from 'node:path';
+const [word, id] = process.argv.slice(2);
+const stdin = fs.readFileSync(0, 'utf8');
+const chats = path.join(import.meta.dirname, 'chats');
+if (fs.existsSync(path.join(import.meta.dirname, 'fail-' + word))) throw new Error('the ' + word + ' are gone');
+if (word === 'chats') for (const f of fs.readdirSync(chats)) console.log(JSON.stringify({ id: f, updated: fs.statSync(path.join(chats, f)).mtimeMs, folder: '/w/shop' }));
+if (word === 'chat') for (const [who, text] of JSON.parse(fs.readFileSync(path.join(chats, id), 'utf8'))) console.log(JSON.stringify({ role: who === 'me' ? 'user' : 'assistant', text }));
+if (word === 'hooks') {
+  const { text, hooks } = JSON.parse(stdin);
+  const own = text.split('\\n').filter((l) => l && !l.includes('--tool acme'));
+  process.stdout.write([...own, ...hooks.map((h) => 'on ' + h.event + ' within ' + h.timeout + ' run ' + h.command)].map((l) => l + '\\n').join(''));
+}
+if (word === 'event') { const [session, folder, ...prompt] = stdin.split('|'); console.log(JSON.stringify({ session, folder, prompt: prompt.join('|') })); }
+if (word === 'answer') console.log('ADD ' + JSON.parse(stdin).context.replaceAll('\\n', ' / '));
+`;
+
+test("a script of the user's own: chats and hooks in a format Friday doesn't know, checked first, and a script that fails gets in nobody's way", async () => {
+  const { ctx, home, read } = sandbox();
+  const mine = path.join(home, '.friday/harnesses');
+  const spec = {
+    id: 'acme', name: 'Acme', detect: { paths: ['~/.acme'] }, script: ['node', './acme.mjs'],
+    instructions: { mode: 'file', path: '~/.acme/friday.md' },
+    transcripts: { format: 'script' },
+    hooks: { format: 'script', file: '~/.acme/hooks.conf', events: { start: 'session_begin', prompt: 'said' } },
+    capabilities: { mcp: false, hooks: true, skills: false, headless: false, transcripts: true },
+    sources: ['made up'],
+  };
+  await cli(ctx, 'init');
+  put(path.join(mine, 'acme.json'), JSON.stringify({ ...spec, script: undefined }));
+  assert.match((await runOut(ctx, 'harness')).join('\n'), /acme is left out: script is required for the format "script"/);
+  put(path.join(mine, 'acme.json'), JSON.stringify(spec));
+  const check = async () => (await runOut(ctx, 'harness', 'check', 'acme')).join('\n');
+  assert.match(await check(), /✗ script +~.*acme\.mjs isn't there/);
+  put(path.join(mine, 'acme.mjs'), ACME_SCRIPT);
+  put(path.join(mine, 'chats/7.json'), JSON.stringify([['me', 'When does the depot open?'], ['it', 'At six, except Mondays.']]));
+  put(path.join(home, '.acme/hooks.conf'), 'on save run lint\n');
+  const looked = await check();
+  assert.match(looked, /✓ script +`hooks`: puts Friday's in and takes them out again/);
+  assert.match(looked, /✓ script +`chats`: 1 found, 2 messages in the newest/);
+  assert.equal(read('.acme/hooks.conf'), 'on save run lint\n', 'checking writes nothing');
+
+  await cli(ctx, 'install', 'acme');
+  const hooks = read('.acme/hooks.conf')!;
+  assert.match(hooks, /^on save run lint\non session_begin within 30 run .* hook start --tool acme\non said within 30 run .* hook prompt --tool acme\n$/);
+  await cli(ctx, 'sync');
+  assert.equal(read('.acme/hooks.conf'), hooks, 'the same again');
+
+  assert.match((await runOut(ctx, 'recall', 'depot')).join('\n'), /\[acme · [\d-]+\] (assistant: At six|user: When does the depot)/);
+  assert.match((await runOut(ctx, 'recall', 'depot')).join('\n'), /sessions\/acme\/.*shop-7\.json\.md/);
+
+  // The hook's input and answer go through the script too.
+  put(path.join(home, '.friday/memory/topics/invoices.md'), '---\ndescription: How we bill\nwhen: invoice\n---\n# invoices\n- Net 14 days\n');
+  const hook = (event: 'start' | 'prompt', raw: string) => runHook(ctx, loadConfig(ctx), event, 'acme', {}, undefined, raw);
+  hook('start', 's1|/w/shop|');
+  assert.match(hook('prompt', 's1|/w/shop|send the invoice'), /^ADD .*Net 14 days/);
+
+  // Failing: the chat goes on without the notes, the hooks file stays, and doctor says what happened.
+  put(path.join(mine, 'fail-answer'), '');
+  assert.equal(hook('prompt', 's2|/w/shop|one more invoice'), '');
+  const doctor = async () => (await runOut(ctx, 'doctor')).join('\n');
+  assert.match(await doctor(), /Acme's script, asked for `answer`: it stopped with 1: Error: the answer are gone/);
+  fs.rmSync(path.join(mine, 'fail-answer'));
+  assert.match(hook('prompt', 's3|/w/shop|and an invoice'), /^ADD /);
+  assert.doesNotMatch(await doctor(), /asked for `answer`/);
+  put(path.join(mine, 'fail-hooks'), '');
+  put(path.join(mine, 'fail-chats'), '');
+  assert.match((await runOut(ctx, 'sync')).join('\n'), /Hooks were left out: Acme's script, asked for `hooks`.*the hooks are gone/);
+  assert.equal(read('.acme/hooks.conf'), hooks);
+  assert.match(await doctor(), /asked for `chats`.*the chats are gone/);
+  assert.match(await check(), /✗ script/);
+  assert.match((await runOut(ctx, 'uninstall', 'acme')).join('\n'), /Friday's hooks are still in ~.*hooks\.conf/);
+  fs.rmSync(path.join(mine, 'fail-hooks'));
+  await cli(ctx, 'install', 'acme');
+  await cli(ctx, 'uninstall', 'acme');
+  assert.equal(read('.acme/hooks.conf'), 'on save run lint\n');
+
+  // One that loses the hooks, or keeps them when they should go, never gets to change the file.
+  put(path.join(mine, 'acme.mjs'), "console.log('')");
+  assert.match(await check(), /what it printed doesn't have Friday's hooks in it/);
+});
+
+test('Antigravity: its own hooks file, and one part for it and Gemini CLI in the file both read', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  put(path.join(home, '.gemini/GEMINI.md'), 'Mine.\n');
+  const hooksFile = '.gemini/config/hooks.json';
+  // Its import of Gemini CLI's settings can bring Friday's hooks for that one along.
+  put(path.join(home, hooksFile), JSON.stringify({ lint: { PostToolUse: [{ matcher: 'edit_file', hooks: [{ type: 'command', command: 'lint' }] }] }, gemini: { enabled: true, PreInvocation: [{ type: 'command', command: '/x/friday hook prompt --tool gemini' }] } }));
+  put(path.join(home, '.friday/hooks/guard/HOOK.md'), '---\non: pre-tool\nmatch: run_command\nrun: node ./guard.mjs\n---\n');
+  put(path.join(home, '.friday/hooks/guard/guard.mjs'), "console.error('not here'); process.exit(2);\n");
+  await cli(ctx, 'install', 'gemini', '--anyway', '--no-mcp');
+  assert.match(read('.gemini/GEMINI.md')!, /Gemini CLI is one of them/);
+  await cli(ctx, 'install', 'antigravity', '--anyway', '--no-mcp');
+  const both = read('.gemini/GEMINI.md')!;
+  assert.equal(both.split('<!-- friday:start').length, 2, 'one part');
+  assert.match(both, /Antigravity or Gemini CLI is one of them/);
+  assert.ok(both.endsWith('Mine.\n'));
+  const synced = (await runOut(ctx, 'sync')).join('\n');
+  assert.match(synced, /Antigravity: already up to date\n.*Gemini CLI: already up to date/);
+  assert.equal(read('.gemini/GEMINI.md'), both, 'and it stays the same whoever writes it');
+  assert.doesNotMatch(synced + read('.friday/inbox/user.md'), /You wrote|rule:/);
+  assert.match((await runOut(ctx, 'harness', 'check', 'antigravity')).join('\n'), /Gemini CLI reads it too: one part for both/);
+
+  const hooks = JSON.parse(read(hooksFile)!);
+  assert.deepEqual(Object.keys(hooks), ['lint', 'friday']);
+  assert.deepEqual(Object.keys(hooks.friday), ['SessionStart', 'PreInvocation', 'PreToolUse']);
+  assert.match(hooks.friday.PreInvocation[0].command, /hook prompt --tool antigravity$/);
+  assert.equal(hooks.friday.PreToolUse[0].matcher, 'run_command');
+
+  // Its own names for what a hook is given, and its own shape for the answer.
+  put(path.join(home, '.friday/memory/topics/invoices.md'), '---\ndescription: How we bill\nwhen: invoice\n---\n# invoices\n- Net 14 days\n');
+  const ask = (n: number, said: string) => runHook(ctx, loadConfig(ctx), 'prompt', 'antigravity', { conversationId: 'c-1', workspacePaths: [path.join(home, 'w/shop')], lastUserInput: said, invocationNum: n, modelName: 'gemini-4' });
+  const answer = JSON.parse(ask(0, '<USER_REQUEST>\nSend the invoice\n</USER_REQUEST>\n<ADDITIONAL_METADATA>topic: none</ADDITIONAL_METADATA>'));
+  assert.match(answer.injectSteps[0].systemMessage.systemMessage, /Net 14 days/);
+  assert.equal(ask(1, 'invoice'), '', 'only before the first call for a message');
+  assert.deepEqual(runUserHook(ctx, 'guard', 'antigravity', '{}'), { code: 0, stdout: '{"decision":"deny","reason":"not here"}', stderr: '' });
+  assert.equal(runUserHook(ctx, 'guard', 'codex', '{}').code, 2);
+
+  // Its chats, under the folder the hook was in.
+  const line = (o: object) => `${JSON.stringify(o)}\n`;
+  put(path.join(home, '.gemini/antigravity-cli/brain/c-1/.system_generated/logs/transcript.jsonl'), [
+    line({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nWhich day is the kiln fired?\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>' }),
+    line({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'RUNNING', content: 'On' }),
+    line({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'On Thursdays.', thinking: 'hm' }),
+    line({ step_index: 2, source: 'MODEL', type: 'RUN_COMMAND', status: 'DONE', content: 'kiln.txt' }),
+  ].join(''));
+  const found = (await runOut(ctx, 'recall', 'kiln')).join('\n');
+  assert.match(found, /\[antigravity · [\d-]+\] user: Which day is the kiln fired\?/);
+  assert.match(found, /sessions\/antigravity\/.*-shop-c-1\.md/);
+  assert.doesNotMatch(found, /kiln\.txt|USER_/);
+
+  await cli(ctx, 'uninstall', 'gemini');
+  assert.match(read('.gemini/GEMINI.md')!, /Antigravity is one of them/);
+  assert.doesNotMatch((await runOut(ctx, 'sync')).join('\n'), /You wrote/);
+  await cli(ctx, 'uninstall', 'antigravity');
+  assert.equal(read('.gemini/GEMINI.md'), 'Mine.\n');
+  assert.deepEqual(Object.keys(JSON.parse(read(hooksFile)!)), ['lint']);
 });
 
 test('files: lists everything Friday wrote outside ~/.friday', async () => {

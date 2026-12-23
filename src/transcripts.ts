@@ -6,8 +6,9 @@ import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
 import { chatsSince } from './config.js';
-import { listDir, readText } from './fsx.js';
+import { cacheFile, listDir, readJson, readText, writeText } from './fsx.js';
 import { loadHarnesses } from './harnesses/registry.js';
+import { scriptChats, scriptMessages } from './harnesses/script.js';
 import type { HarnessSpec } from './harnesses/types.js';
 import { queryTerms, rank, recencyWeight, stem } from './search.js';
 
@@ -19,7 +20,7 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  * Shapes seen: Claude Code {type:"user", message:{role, content}} and, for messages sent mid-turn,
  * {type:"attachment", attachment:{type:"queued_command", prompt, origin:{kind:"human"}}}; Codex rollout
  * {type:"response_item", payload:{type:"message", role, content:[{type:"input_text", text}]}},
- * Gemini CLI {type:"user"|"gemini", content: "text" or [{text}]},
+ * Gemini CLI {type:"user"|"gemini", content: "text" or [{text}]}, Antigravity {type:"USER_INPUT"|"PLANNER_RESPONSE", status, content},
  * Copilot CLI and VS Code legacy events {type:"user.message"|"assistant.message", data:{content}}.
  * Devin CLI keeps sessions in SQLite, read through `node:sqlite` (see devinSessions). Devin Desktop and
  * cloud sessions aren't readable: use the friday-save-conversation skill there.
@@ -54,6 +55,20 @@ const TURN_TYPE = /^(user|assistant|gemini)([._]message)?$/;
 // Codex lists attached files ahead of the request: "# Files mentioned by the user: <paths> … ## My request:\n<text>".
 // Pasted files ("# Files pasted by the user:") are the user's own text and stay.
 const ATTACHMENTS = /^# Files mentioned by the user:[\s\S]*?\n## My request:\n/;
+
+/** What someone typed, without what Antigravity wraps around it (<USER_REQUEST>…</USER_REQUEST>, then details of its own). */
+export const typedText = (text: string): string => (/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text)?.[1] ?? text).trim();
+
+const foldersFile = (ctx: Ctx) => cacheFile(ctx, 'chat-folders.json');
+
+/** Remember the folder a chat is in, for a harness whose chats don't say. The newest 1,000 are kept. */
+export function noteFolder(ctx: Ctx, tool: string, id: string, folder: string): void {
+  const all = readJson<Record<string, string>>(foldersFile(ctx), {});
+  const key = `${tool}:${id}`;
+  if (all[key] === folder) return;
+  delete all[key];
+  writeText(ctx, foldersFile(ctx), `${JSON.stringify(Object.fromEntries([...Object.entries(all), [key, folder]].slice(-1000)))}\n`);
+}
 
 // Gemini CLI keeps what a hook added (Friday's own notes too) inside the user's message.
 const HOOK_CONTEXT = /<hook_context>[\s\S]*?<\/hook_context>/g;
@@ -102,6 +117,10 @@ export function turnFromLine(line: string): Turn | null {
   if (o.type === 'attachment' && att?.type === 'queued_command' && typeof att.prompt === 'string') {
     const human = (att.origin as Record<string, unknown> | undefined)?.kind === 'human' || att.humanTurn === true;
     return human && att.prompt.trim() ? { role: 'user', text: att.prompt.trim() } : null;
+  }
+  if (o.type === 'USER_INPUT' || o.type === 'PLANNER_RESPONSE') {
+    const text = typeof o.content === 'string' && o.status !== 'RUNNING' ? typedText(o.content) : '';
+    return text ? { role: o.type === 'USER_INPUT' ? 'user' : 'assistant', text } : null;
   }
   // A typed line that isn't a turn (Claude's `api-request*` replays of the whole prompt, metadata) is
   // never conversation, even when it carries a message with a role.
@@ -329,11 +348,12 @@ export interface SessionConversation {
  * session id the tool uses (harness `transcripts.session.match`, where `{id}` stands for it).
  */
 export function conversationFor(ctx: Ctx, a: HarnessSpec, id: string): SessionConversation | null {
-  const match = a.transcripts?.session?.match;
-  if (!match || !id) return null;
+  const own = a.transcripts?.format === 'script';
+  const match = a.transcripts?.session?.match ?? '';
+  if ((!match && !own) || !id) return null;
   const re = new RegExp(match.replace('{id}', escapeRe(id)).replace('{id8}', escapeRe(id.slice(0, 8))));
   const sources = harnessSources(ctx, a)
-    .filter((src) => re.test(src.file))
+    .filter((src) => (own ? src.file.endsWith(`#${id}`) : re.test(src.file)))
     .sort((x, y) => (x.file < y.file ? -1 : 1));
   const turns = sources.flatMap((src) => src.turns({ dedupe: false }));
   const markdown = renderConversation(turns);
@@ -420,6 +440,8 @@ export interface TranscriptSource {
   /** The working directory the session ran in, when the transcript records one. */
   cwd: () => string | undefined;
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
+  /** After `turns` gave nothing: it couldn't be read this time, rather than being empty. */
+  unread?: () => boolean;
 }
 
 /** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
@@ -446,18 +468,58 @@ export function transcriptCwd(file: string): string | undefined {
   }
 }
 
+/** What a harness's own script listed, for as long as one command needs it: several parts of it ask. */
+const listedChats = new Map<string, { at: number; found: TranscriptSource[] }>();
+
+/** The chats a harness's own script lists. One that fails gives none this time; `friday doctor` says why. */
+function scriptSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
+  const key = a.file ?? a.id;
+  const known = listedChats.get(key);
+  if (known && performance.now() - known.at < 2000) return known.found;
+  let found: TranscriptSource[] = [];
+  try {
+    found = scriptChats(ctx, a).map((c) => {
+      let turns: LineTurn[] | undefined;
+      const read = () => {
+        try {
+          return (turns ??= scriptMessages(ctx, a, c.id).map((m, i) => ({ ...m, line: i + 1 })));
+        } catch {
+          return [];
+        }
+      };
+      return {
+        unread: () => turns === undefined,
+        tool: a.id,
+        file: `${a.file}#${c.id}`,
+        key: c.id.replace(/[^\w.-]/g, '_'),
+        mtime: c.updated,
+        bytes: 0,
+        started: c.started,
+        cwd: () => c.folder,
+        turns: (o: { dedupe?: boolean } = {}) => (o.dedupe === false ? read() : dedupe(read())),
+      };
+    });
+  } catch {
+    /* said by doctor and `friday harness check` */
+  }
+  listedChats.set(key, { at: performance.now(), found });
+  return found;
+}
+
 /** One harness's transcripts, subagent threads left out. */
 export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
   const t = a.transcripts;
   if (!t) return [];
+  if (t.format === 'script') return scriptSources(ctx, a);
   const out: TranscriptSource[] = [];
   for (const input of [t, ...(t.sources ?? [])]) {
     const exclude = input.exclude ? new RegExp(input.exclude) : null;
     const include = input.include ? new RegExp(input.include) : null;
     const keyRe = input.key ? new RegExp(input.key) : null;
     const root = resolvePath(input.dir, ctx);
+    const idOf = (file: string) => keyRe?.exec(file)?.[1] ?? path.basename(file).replace(/\.[^.]+$/, '');
     const keyOf = (file: string) => {
-      const key = keyRe?.exec(file)?.[1] ?? path.basename(file).replace(/\.[^.]+$/, '');
+      const key = idOf(file);
       if (!input.keyNamespace) return key;
       const relative = path.relative(root, file).split(path.sep).join('/');
       const digest = createHash('sha256').update(`${input.keyNamespace}\0${relative}`).digest('hex').slice(0, 8);
@@ -490,7 +552,7 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
           mtime: st.mtime,
           bytes: st.size,
           started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
-          cwd: () => transcriptCwd(file),
+          cwd: () => (t.folder === 'hook' ? readJson<Record<string, string>>(foldersFile(ctx), {})[`${a.id}:${idOf(file)}`] : transcriptCwd(file)),
           turns: (o: { dedupe?: boolean } = {}) => input.format === 'vscode-chat' ? readVscodeTurns(file, o) : readTurns(file, o),
         });
       } catch {

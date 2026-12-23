@@ -6,13 +6,15 @@
 import path from 'node:path';
 import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../context.js';
 import type { Config } from '../config.js';
-import { exists, findBin, readText, writeText } from '../fsx.js';
+import { exists, findBin, localCommand, readText, writeText } from '../fsx.js';
+import { tryHookScript } from '../hooks.js';
 import { renderInstructions, renderSkill } from '../instructions.js';
 import { isOurLauncher, launcherPath, otherFriday, ownCommand } from '../self.js';
 import { SKILLS } from '../templates.js';
 import { harnessSources } from '../transcripts.js';
 import { BUILTIN_HARNESSES } from './builtin.js';
 import { harnessesDir, harnessFile, harnessProblems, loadHarnesses } from './registry.js';
+import { scriptChats, scriptMessages } from './script.js';
 import type { HarnessSpec } from './types.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -153,7 +155,8 @@ export function checkHarness(ctx: Ctx, cfg: Config, idOrFile: string): HarnessCh
   const instr = where(spec.instructions.path);
   const taken = owner(instr, (a) => a.instructions.path);
   const folder = exists(path.dirname(instr));
-  if (taken) problem(`instructions  ${shown(instr)} is ${taken.name}'s file; give this harness its own`);
+  if (taken && spec.instructions.mode === 'block' && taken.instructions.mode === 'block') (spec.file ? warn : ok)(`instructions  ${shown(instr)}  [managed block]  (${taken.name} reads it too: one part for both${spec.file ? `. Give ${spec.name} its own if it doesn't read this one` : ''})`);
+  else if (taken) problem(`instructions  ${shown(instr)} is ${taken.name}'s file; give this harness its own`);
   else if (spec.instructions.mode === 'file' && exists(instr) && !(readText(instr) ?? '').includes('friday:start')) problem(`instructions  ${shown(instr)} exists and isn't Friday's: use mode "block" for a file the user also writes`);
   else (folder ? ok : warn)(`instructions  ${shown(instr)}  [${spec.instructions.mode === 'block' ? 'managed block' : 'own file'}]${folder ? '' : '  (its folder doesn\'t exist yet: is this where the tool looks?)'}`);
   try {
@@ -188,6 +191,27 @@ export function checkHarness(ctx: Ctx, cfg: Config, idOrFile: string): HarnessCh
     else ok(`hooks         ${shown(f)}  [${spec.hooks.format}: ${events}]`);
   } else if (spec.capabilities.hooks) problem('hooks         capabilities.hooks is true but there are no hooks');
 
+  if (spec.script) {
+    const [bin] = localCommand(ctx, path.dirname(asFile), spec.script);
+    const file = spec.script.find((w) => /^\.[\\/]/.test(w));
+    if (!bin) problem(`script        ${spec.script[0]} isn't on this computer`);
+    else if (file && !exists(path.join(path.dirname(asFile), file))) problem(`script        ${shown(path.join(path.dirname(asFile), file))} isn't there`);
+    else {
+      const wrong = tryHookScript(ctx, spec);
+      if (wrong) problem(`script        ${wrong}`);
+      else if (spec.hooks?.format === 'script') ok("script        `hooks`: puts Friday's in and takes them out again. `event` and `answer` are asked once a chat starts; `friday doctor` says if they fail");
+      if (spec.transcripts?.format === 'script') {
+        try {
+          const chats = scriptChats(ctx, spec).sort((a, b) => b.updated.getTime() - a.updated.getTime());
+          const n = chats[0] ? scriptMessages(ctx, spec, chats[0].id).length : 0;
+          (n ? ok : warn)(`script        \`chats\`: ${chats.length} found${chats[0] ? `, ${n} message${n === 1 ? '' : 's'} in the newest` : ''}`);
+        } catch (e) {
+          problem(`script        ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+
   if (spec.mcp) {
     const add = spec.mcp.add.join(' ');
     if (!add.includes('{name}') || !add.includes('{command}')) problem('mcp           add must contain {name} and {command}');
@@ -198,7 +222,7 @@ export function checkHarness(ctx: Ctx, cfg: Config, idOrFile: string): HarnessCh
     if (t) problem(`mcp           ${shown(where(spec.mcp.config))} is ${t.name}'s config`);
   } else if (spec.capabilities.mcp) problem('mcp           capabilities.mcp is true but there is no mcp');
 
-  if (spec.transcripts) {
+  if (spec.transcripts && spec.transcripts.format !== 'script') {
     const dirs = [spec.transcripts, ...(spec.transcripts.sources ?? [])].map((t) => where(t.dir));
     const present = dirs.filter(exists);
     const n = harnessSources(ctx, spec).length;

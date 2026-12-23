@@ -4,15 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
 import type { Config } from './config.js';
 import { selfArgv } from './self.js';
-import { appendText, cacheFile, ensureDir, exists, findBin, isDir, listDir, readJson, readText, removePath, writeText } from './fsx.js';
+import { appendText, cacheFile, ensureDir, exists, isDir, listDir, localCommand, readJson, readText, removePath, writeText } from './fsx.js';
 import { parseCommand, parseFrontMatter } from './frontmatter.js';
 import { dayKey, journalAppend, journalDir, notesForMessage, withoutAlso } from './memory.js';
 import { detectSource, formatSource, projectInfo, projectNames, type ProjectInfo } from './source.js';
-import { harnessSources, conversationFor, isJobRun } from './transcripts.js';
+import { conversationFor, harnessSources, isJobRun, noteFolder, typedText } from './transcripts.js';
 import { archiveSessions } from './archive.js';
 import { modelInstructions } from './instructions.js';
 import { adoptLegacyFacts, factsForSession } from './facts.js';
 import { loadHarnesses } from './harnesses/registry.js';
+import { runScript } from './harnesses/script.js';
 import type { HarnessSpec, HookEvent, UserHookEvent } from './harnesses/types.js';
 import { gitCommit } from './git.js';
 import { openItems } from './job.js';
@@ -153,11 +154,9 @@ export function runUserHook(ctx: Ctx, name: string, tool: string, input: string)
   if (!HOOK_NAME_RE.test(name) || !exists(path.join(dir, 'HOOK.md'))) return none;
   const h = parseUserHook(name, dir, readText(path.join(dir, 'HOOK.md')) ?? '');
   if (!h.enabled || (h.only && !h.only.includes(tool))) return none;
-  const [cmd, ...rest] = h.run;
-  const local = (a: string) => (a.startsWith('./') || a.startsWith('.\\') ? path.join(dir, a.slice(2)) : a);
-  const bin = cmd === 'node' ? process.execPath : path.isAbsolute(cmd!) ? cmd! : cmd!.startsWith('.') ? local(cmd!) : exists(path.join(dir, cmd!)) ? path.join(dir, cmd!) : findBin(cmd!, ctx);
-  if (!bin) throw new FridayError(`hook ${name}: ${cmd} is not on PATH`);
-  const r = spawnSync(bin, rest.map(local), {
+  const [bin, args] = localCommand(ctx, dir, h.run);
+  if (!bin) throw new FridayError(`hook ${name}: ${h.run[0]} is not on PATH`);
+  const r = spawnSync(bin, args, {
     cwd: ctx.cwd,
     input,
     encoding: 'utf8',
@@ -167,8 +166,17 @@ export function runUserHook(ctx: Ctx, name: string, tool: string, input: string)
     windowsHide: true,
   });
   if (r.error) throw new FridayError(`hook ${name}: ${r.error.message}`);
-  return { code: r.status ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  const done = { code: r.status ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  if (!answersInJson(ctx, tool)) return done;
+  // Elsewhere exit 2 stops a tool call or keeps the AI going, with the reason on stderr. Antigravity reads only JSON, and
+  // takes any other exit code for a broken hook.
+  if (done.code !== 2) return { ...done, stdout: done.stdout.trim() ? done.stdout : '{}' };
+  const decision = h.on === 'pre-tool' ? 'deny' : h.on === 'stop' ? 'continue' : undefined;
+  return { code: 0, stdout: JSON.stringify(decision ? { decision, reason: done.stderr.trim() } : {}), stderr: '' };
 }
+
+/** A harness that wants a JSON answer from every hook, `{}` when there is nothing to say. */
+export const answersInJson = (ctx: Ctx, tool: string): boolean => loadHarnesses(ctx).some((a) => a.id === tool && a.hooks?.format === 'antigravity');
 
 const q = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `"${a.replace(/(["\\$`])/g, '\\$1')}"`);
 const qPs = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `'${a.replace(/'/g, "''")}'`);
@@ -209,7 +217,7 @@ function withoutOurs(hooks: Record<string, unknown>): Record<string, Group[]> {
       continue;
     }
     const kept = (groups as Group[]).flatMap((g) => {
-      if (!g || !Array.isArray(g.hooks)) return [g];
+      if (!g || !Array.isArray(g.hooks)) return isFridayHook((g as Handler | null)?.command) ? [] : [g];
       const left = g.hooks.filter((h) => !isFridayHook(h?.command) && !isFridayHook(h?.bash));
       if (left.length === g.hooks.length) return [g];
       return left.length ? [{ ...g, hooks: left }] : [];
@@ -225,6 +233,8 @@ export interface HookReport {
   /** The user's own hooks written for this harness. */
   user: string[];
   status: 'written' | 'current' | 'unreadable';
+  /** What the harness's own script did wrong, when that is why they were left out. */
+  problem?: string;
   notice?: string;
 }
 
@@ -258,8 +268,34 @@ function render(ctx: Ctx, harness: HarnessSpec, existing: string | null, events:
     }
     return `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`;
   }
+  if (spec.format === 'script') {
+    const hooks = [
+      ...events.map(([event, name]) => ({ event: name, command: bashCommand(hookArgv(ctx, event, harness.id)), timeout: spec.timeouts?.[event] ?? 30 })),
+      ...user.map((h) => ({ event: h.event, command: bashCommand(userHookArgv(ctx, h.name, harness.id)), timeout: h.timeout, ...(h.matcher ? { match: h.matcher } : {}) })),
+    ];
+    const next = runScript(ctx, harness, 'hooks', { input: JSON.stringify({ text: existing ?? '', hooks }) });
+    // What it gave back has to hold them, or be rid of them: anything else is a script gone wrong, not a file to write.
+    if (hasOurHooks(next) !== hooks.length > 0) throw new FridayError(`${harness.name}'s script, asked for \`hooks\`: ${hooks.length ? "what it printed doesn't have Friday's hooks in it" : "what it printed still has Friday's hooks in it"}`);
+    return next;
+  }
   const json = parseJson(existing);
   if (json === null) return null;
+  if (spec.format === 'antigravity') {
+    const next: Record<string, unknown> = {};
+    // Under any name: its own import of Gemini CLI's settings may have brought some along.
+    for (const [name, hook] of Object.entries(json)) {
+      const left = hook && typeof hook === 'object' && !Array.isArray(hook) && hasOurHooks(JSON.stringify(hook)) ? withoutOurs(hook as Record<string, unknown>) : hook;
+      if (left === hook || Object.values(left as object).some(Array.isArray)) next[name] = left;
+    }
+    const mine: Record<string, unknown[]> = {};
+    for (const [event, name] of events) (mine[name] ??= []).push({ type: 'command', command: bashCommand(hookArgv(ctx, event, harness.id)), timeout: spec.timeouts?.[event] ?? 30 });
+    for (const h of user) {
+      const handler = { type: 'command', command: bashCommand(userHookArgv(ctx, h.name, harness.id)), timeout: h.timeout };
+      (mine[h.event] ??= []).push(h.on === 'pre-tool' || h.on === 'post-tool' ? { matcher: h.matcher ?? '*', hooks: [handler] } : handler);
+    }
+    if (Object.keys(mine).length) next.friday = mine;
+    return Object.keys(next).length ? `${JSON.stringify(next, null, 2)}\n` : '';
+  }
   const current = json.hooks && typeof json.hooks === 'object' && !Array.isArray(json.hooks) ? (json.hooks as Record<string, unknown>) : {};
   const hooks = withoutOurs(current);
   const time = (s: number) => (spec.unit === 'ms' ? s * 1000 : s);
@@ -294,14 +330,20 @@ export function installHooks(ctx: Ctx, cfg: Config, harness: HarnessSpec): HookR
   }
   const file = resolvePath(harness.hooks.file, ctx);
   const existing = readText(file);
-  const next = render(ctx, harness, existing, events, user);
+  let next: string | null;
+  try {
+    next = render(ctx, harness, existing, events, user);
+  } catch (e) {
+    if (!(e instanceof FridayError)) throw e;
+    return { file, events: [], user: [], status: 'unreadable', problem: e.message };
+  }
   if (next === null) return { file, events: [], user: [], status: 'unreadable' };
   const changed = apply(ctx, file, existing, next);
   if (changed || !readJson<HookTimes>(hookTimes(ctx), {})[harness.id]?.added) noteHooks(ctx, harness.id, 'added');
   return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? harness.hooks.notice : undefined };
 }
 
-type HookTimes = Record<string, { added?: string; ran?: string }>;
+type HookTimes = Record<string, { added?: string; ran?: string; trouble?: string }>;
 const hookTimes = (ctx: Ctx) => cacheFile(ctx, 'hook-times.json');
 
 /** When a harness got Friday's hooks as they are now, and when it last ran one. */
@@ -323,18 +365,39 @@ export function hooksIdle(ctx: Ctx, a: HarnessSpec): number {
   return chats >= 2 ? chats : 0;
 }
 
+/** Try the harness's own script on its hooks file, writing nothing: put Friday's hooks in, take them out, and it has to be as before. */
+export function tryHookScript(ctx: Ctx, harness: HarnessSpec): string | undefined {
+  if (harness.hooks?.format !== 'script') return undefined;
+  try {
+    const now = readText(resolvePath(harness.hooks.file, ctx)) ?? '';
+    const without = hasOurHooks(now) ? render(ctx, harness, now, [])! : now;
+    const events = Object.entries(harness.hooks.events) as Array<[HookEvent, string]>;
+    if (!events.length) return undefined;
+    const back = render(ctx, harness, render(ctx, harness, without, events, userHooksFor(ctx, harness)), []);
+    return back!.trim() === without.trim() ? undefined : `${harness.name}'s script, asked for \`hooks\`: putting Friday's hooks in and taking them out changed the rest of the file`;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
 /** Take Friday's handlers out. True when a file changed. */
 export function uninstallHooks(ctx: Ctx, harness: HarnessSpec): boolean {
   if (!harness.hooks) return false;
   const file = resolvePath(harness.hooks.file, ctx);
   const existing = readText(file);
   if (!hasOurHooks(existing)) return false;
-  const next = render(ctx, harness, existing, []);
+  let next: string | null = null;
+  try {
+    next = render(ctx, harness, existing, []);
+  } catch (e) {
+    if (!(e instanceof FridayError)) throw e;
+  }
   return next !== null && apply(ctx, file, existing, next);
 }
 
 /** Whether nothing would be left of a hooks file without Friday's hooks. */
 export function onlyOurHooks(ctx: Ctx, harness: HarnessSpec, text: string): boolean {
+  if (harness.hooks?.format === 'script') return false; // not worth starting the script for
   return hasOurHooks(text) && render(ctx, harness, text, []) === '';
 }
 
@@ -443,7 +506,7 @@ export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo 
 
 /** The prompt text a tool passes to its prompt hook, under each harness's field name. */
 export function promptOf(input: HookInput): string {
-  for (const k of ['prompt', 'userPrompt', 'initialPrompt']) if (typeof input[k] === 'string') return input[k] as string;
+  for (const k of ['prompt', 'userPrompt', 'initialPrompt', 'lastUserInput']) if (typeof input[k] === 'string') return typedText(input[k] as string);
   return '';
 }
 
@@ -487,16 +550,23 @@ export function capture(ctx: Ctx, cfg: Config, harness: HarnessSpec, tool: strin
  * Devin also runs the hooks in ~/.claude/settings.json, so a Claude Code hook can fire inside Devin:
  * the tool is corrected from Devin's environment, and `start` runs once per session.
  */
-export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, input: HookInput, on?: string): string {
+export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, input: HookInput, on?: string, raw = JSON.stringify(input)): string {
   if (ctx.env.FRIDAY_INTERNAL) return ''; // Friday's own headless runs (the background job)
-  const sessionId = String(input.session_id ?? input.sessionId ?? '');
-  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
+  const scripted = loadHarnesses(ctx).find((a) => a.id === tool && a.hooks?.format === 'script');
+  const heard = scripted ? fromScript(ctx, scripted, raw) : undefined;
+  if (heard) input = { ...input, ...heard };
+  const sessionId = String(input.session_id ?? input.sessionId ?? input.conversationId ?? '');
+  const folder = [input.cwd, (input.workspacePaths as unknown[] | undefined)?.[0]].find((x): x is string => typeof x === 'string' && !!x);
+  const cwd = folder ? folder : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
   const actual = tool === 'claude' && ctx.env.DEVIN_PROJECT_DIR ? 'devin' : tool;
   const hctx: Ctx = { ...ctx, cwd, env: { ...ctx.env, FRIDAY_SOURCE: actual } };
   const harness = loadHarnesses(ctx).find((a) => a.id === actual);
   if (!harness) return '';
   // What the tool sent and which tool-set variables exist, by name only, so a trace shows which harness ran the hook.
   const shape = `keys=${Object.keys(input).sort().join(',') || '-'} env=${Object.keys(ctx.env).filter((k) => /^(VSCODE|COPILOT|DEVIN|CLAUDE|CODEX|TERM_PROGRAM)/.test(k)).sort().join(',') || '-'}`;
+
+  // Antigravity asks before every call to the model; what the user typed is new only before the first.
+  if (event === 'prompt' && Number(input.invocationNum) > 0) return '';
 
   if (event === 'start' || event === 'prompt') {
     // A topic reaches a session once; after /clear or a compaction the earlier context is gone, so it can come again.
@@ -510,7 +580,7 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     const missedStart = event === 'prompt' && !!sessionId && !!harness.hooks?.events.start && once(hctx, `start-${actual}-${sessionId}`);
     if (missedStart || (event === 'start' && (!sessionId || fresh || once(hctx, `start-${actual}-${sessionId}${via}`)))) {
       // Codex and Claude Code put the model in the hook input; elsewhere it comes from the environment, if at all.
-      const m = modelInstructions(hctx, actual, input.model ?? detectSource(hctx, actual).model);
+      const m = modelInstructions(hctx, actual, input.model ?? input.modelName ?? detectSource(hctx, actual).model);
       const label = m.key ? `${m.key} in ${harness.name}` : harness.name;
       parts.push(startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text }, firstTime));
     }
@@ -527,8 +597,11 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
     }
     const context = parts.filter(Boolean).join('\n\n');
     if (event === 'start' || missedStart) roundFromChat(ctx, cfg);
+    if (folder && sessionId && harness.transcripts?.folder === 'hook') noteFolder(ctx, harness.id, sessionId, folder);
     traceHook(hctx, `${actual} ${event}${on ? ` (${on})` : ''} ${sessionId ? 'session' : 'no-session'} ${cwd} ${context.length} chars ${shape}`);
     if (!context) return '';
+    if (harness.hooks?.format === 'antigravity') return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: context } }] });
+    if (scripted) return withScript(ctx, scripted, harness.hooks!.events[event] ?? event, context, !!heard);
     const named = on && harness.hooks?.alsoStart?.event === on ? harness.hooks.alsoStart.hookEventName : harness.hooks?.events[event];
     const out: Record<string, unknown> = { hookSpecificOutput: { hookEventName: named ?? 'SessionStart', additionalContext: context } };
     // Copilot's own hook format reads additionalContext at the top level; Claude-style tools read hookSpecificOutput.
@@ -541,6 +614,46 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
   if ((done === 'pointer' || done === 'full') && cfg.git) gitCommit(hctx, `friday: capture ${actual} session`);
   return '';
 }
+
+/** What a harness's own script says a hook was given. It fails without failing the hook: Friday reads what it can itself. */
+function fromScript(ctx: Ctx, a: HarnessSpec, raw: string): HookInput | undefined {
+  const printed = asked(ctx, a, 'event', raw)?.trim();
+  if (!printed) return printed === undefined ? undefined : {};
+  try {
+    const e = JSON.parse(printed) as { session?: string; folder?: string; prompt?: string; model?: string };
+    return { ...(e.session ? { session_id: String(e.session) } : {}), ...(e.folder ? { cwd: e.folder } : {}), ...(e.prompt ? { prompt: e.prompt } : {}), ...(e.model ? { model: e.model } : {}) };
+  } catch {
+    trouble(ctx, a, `${a.name}'s script, asked for \`event\`: what it printed isn't one JSON object`);
+    return undefined;
+  }
+}
+
+/** The context as the harness wants it. A script that fails gives none: half an answer could stop the chat. */
+function withScript(ctx: Ctx, a: HarnessSpec, event: string, context: string, understood: boolean): string {
+  const printed = asked(ctx, a, 'answer', JSON.stringify({ event, context }));
+  if (printed === undefined) return '';
+  if (understood) trouble(ctx, a, undefined);
+  return printed.trimEnd() || context;
+}
+
+function asked(ctx: Ctx, a: HarnessSpec, word: 'event' | 'answer', input: string): string | undefined {
+  try {
+    return runScript(ctx, a, word, { input });
+  } catch (e) {
+    trouble(ctx, a, (e as Error).message);
+    logHookError(ctx, e);
+    return undefined;
+  }
+}
+
+/** What went wrong in the script the last time a hook asked it, for doctor. */
+function trouble(ctx: Ctx, a: HarnessSpec, what: string | undefined): void {
+  const all = readJson<HookTimes>(hookTimes(ctx), {});
+  if (all[a.id]?.trouble === what) return;
+  const { trouble: _old, ...rest } = all[a.id] ?? {};
+  writeText(ctx, hookTimes(ctx), `${JSON.stringify({ ...all, [a.id]: { ...rest, ...(what ? { trouble: what } : {}) } })}\n`);
+}
+export const hookTrouble = (ctx: Ctx, a: HarnessSpec): string | undefined => readJson<HookTimes>(hookTimes(ctx), {})[a.id]?.trouble;
 
 /** Lines kept in hook-runs.log, newest last. */
 const TRACE_LINES = 200;

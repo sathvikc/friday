@@ -3,7 +3,7 @@ import { type Handler } from '../args.js';
 import { FridayError } from '../context.js';
 import { configPath, loadConfig } from '../config.js';
 import type { HookEvent } from '../harnesses/types.js';
-import { HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from '../hooks.js';
+import { answersInJson, HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from '../hooks.js';
 
 /**
  * A hook's input from stdin. Read as a stream, not with readFileSync(0): a tool that hands over a non-blocking pipe
@@ -56,8 +56,8 @@ export const hook: Handler = async (c) => {
     } catch {
       // Not JSON: go by what the environment says.
     }
-    const printed = runHook(ctx, loadConfig(ctx), event as HookEvent, tool, input, c.str('on'));
-    if (printed) process.stdout.write(`${printed}\n`);
+    const printed = runHook(ctx, loadConfig(ctx), event as HookEvent, tool, input, c.str('on'), raw);
+    if (printed || answersInJson(ctx, tool)) process.stdout.write(`${printed || '{}'}\n`);
   } catch (e) {
     logHookError(ctx, e);
   }

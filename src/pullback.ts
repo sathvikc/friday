@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { Ctx } from './context.js';
+import { type Ctx, pretty } from './context.js';
 import type { HarnessSpec } from './harnesses/types.js';
 import { extractBlock } from './block.js';
 import { cacheFile, readJson, writeText } from './fsx.js';
+import { instructionTarget } from './instructions.js';
 import { proposeRules } from './job.js';
 
 /**
@@ -18,14 +19,15 @@ const KEEP = 3000;
 const MOST = 10;
 const hash = (line: string) => createHash('sha256').update(line).digest('base64url').slice(0, 11);
 const linesOf = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-const file = (ctx: Ctx, a: HarnessSpec) => cacheFile(ctx, 'written', `${a.id}.json`);
+/** Kept per file, not per harness: two can share one. */
+const file = (ctx: Ctx, a: HarnessSpec) => cacheFile(ctx, 'written', `${pretty(instructionTarget(ctx, a), ctx).replace(/[^\w.-]+/g, '_')}.json`);
 
 /** The lines in `existing` that Friday never wrote there. None when it hasn't kept count yet. */
-export function writtenThere(ctx: Ctx, a: HarnessSpec, existing: string | null): string[] {
+export function writtenThere(ctx: Ctx, a: HarnessSpec, existing: string | null, next = ''): string[] {
   const part = a.instructions.mode === 'file' ? existing : extractBlock(existing);
   const known = readJson<string[]>(file(ctx, a), []);
   if (!part || !known.length) return [];
-  const ours = new Set(known);
+  const ours = new Set([...known, ...linesOf(next).map(hash)]);
   return linesOf(part)
     .filter((l) => !ours.has(hash(l)) && !/^(#|<!--|```|---|- \d{4}-\d{2}-\d{2} )/.test(l))
     .map((l) => l.replace(/^(?:[-*+]|\d+[.)])\s+/, ''))
@@ -35,7 +37,7 @@ export function writtenThere(ctx: Ctx, a: HarnessSpec, existing: string | null):
 
 /** Keep what was written there for review, and remember what Friday writes now. Returns the lines kept. */
 export function pullBack(ctx: Ctx, a: HarnessSpec, existing: string | null, next: string): string[] {
-  const found = writtenThere(ctx, a, existing);
+  const found = writtenThere(ctx, a, existing, next);
   const kept = found.length ? proposeRules(ctx, found.map((text) => ({ text })), a.id) : [];
   const now = linesOf(a.instructions.mode === 'file' ? next : (extractBlock(next) ?? '')).map(hash);
   const before = readJson<string[]>(file(ctx, a), []);
