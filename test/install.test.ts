@@ -368,6 +368,51 @@ test('windows paths: Devin under %APPDATA%, others under the user profile', asyn
   assert.ok(fs.readFileSync(path.join(home, '.friday', 'memory', 'imports', 'devin', copy!), 'utf8').includes('British English'));
 });
 
+test('sync: lines written into Friday\'s part of a harness file go to review, once; an old copy of the file does not', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  await cli(ctx, 'install', 'codex', 'claude', '--no-mcp');
+  await cli(ctx, 'teach', '--as', 'rule', 'Never guess a price');
+  const codex = path.join(home, '.codex/AGENTS.md');
+  const old = read('.codex/AGENTS.md')!;
+  await cli(ctx, 'forget', 'guess price', '--yes');
+  fs.writeFileSync(codex, read('.codex/AGENTS.md')!.replace('<!-- friday:end -->', '## My own\n- Answer in Spanish on Fridays\n<!-- friday:end -->\nBelow the block'));
+  fs.appendFileSync(path.join(home, '.claude/rules/friday.md'), '\nAlways show totals in euros\n');
+  const out = (await runOut(ctx, 'sync')).join('\n');
+  assert.match(out, /You wrote a line into my part of Codex's file\. .*`friday review`/);
+  const waiting = () => read('.friday/inbox/user.md')!.split('\n').filter((l) => l.startsWith('- [ ]'));
+  assert.deepEqual(waiting(), ['- [ ] rule: Answer in Spanish on Fridays (from codex, 2026-12-07)', '- [ ] rule: Always show totals in euros (from claude, 2026-12-07)']);
+  assert.ok(!read('.codex/AGENTS.md')!.includes('Spanish') && read('.codex/AGENTS.md')!.includes('Below the block'));
+  assert.doesNotMatch((await runOut(ctx, 'sync')).join('\n'), /You wrote/);
+  fs.writeFileSync(codex, old);
+  assert.doesNotMatch((await runOut(ctx, 'sync')).join('\n'), /You wrote/, 'a rule since forgotten stays forgotten');
+  assert.equal(waiting().length, 2);
+  await cli(ctx, 'review', '--accept', '1');
+  assert.ok(read('.claude/rules/friday.md') !== null && read('.friday/RULES.md')!.includes('Answer in Spanish on Fridays'));
+});
+
+test('harnesses known from their docs: listed only where they are, set up from data alone, with Zed\'s own folder on Windows', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'init');
+  const listing = async () => (await runOut(ctx, 'harness')).join('\n');
+  assert.doesNotMatch(await listing(), /^ +Kiro/m);
+  assert.match(await listing(), /I also know Gemini CLI, Qwen Code, opencode, Amp, Cline, goose, Junie CLI, Kiro, Zed/);
+  put(path.join(home, '.kiro/settings.json'), '{}');
+  assert.match(await listing(), /^ +Kiro +kiro +not added +yes +can't/m);
+  await cli(ctx, 'install', 'kiro', 'opencode', 'cline');
+  assert.ok(read('.kiro/steering/friday.md')!.includes("can't read Kiro's chats"));
+  assert.ok(read('.config/opencode/AGENTS.md')!.includes('Run these in the terminal'), 'no MCP there, so the commands');
+  assert.ok(read('.cline/rules/friday.md') && read('.agents/skills/friday-recall/SKILL.md'));
+  await cli(ctx, 'uninstall', 'kiro', 'opencode', 'cline');
+  assert.deepEqual([read('.kiro/steering/friday.md'), read('.config/opencode/AGENTS.md'), read('.cline/rules/friday.md'), read('.agents/skills/friday-recall/SKILL.md')], [null, null, null, null]);
+
+  const win = sandbox({ APPDATA: '' });
+  const w = { ...win.ctx, platform: 'win32' as const };
+  await cli(w, 'init');
+  await cli(w, 'install', 'zed', 'gemini', '--no-mcp');
+  assert.ok(win.read('AppData/Roaming/Zed/AGENTS.md') && win.read('.gemini/GEMINI.md'));
+});
+
 test('template: built in by default, --eject gives the user a copy that wins', async () => {
   const { ctx, home, read } = sandbox();
   await cli(ctx, 'init');

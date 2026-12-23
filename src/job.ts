@@ -556,6 +556,21 @@ export function review(ctx: Ctx, cfg: Config, decisions: Decision[]): { kept: Ar
   return { kept, dropped };
 }
 
+/** Put rules in front of the user, except ones they have, turned down, or are asked about already. Returns what was added. */
+export function proposeRules(ctx: Ctx, rules: Array<{ text: string; said?: string }>, from: string, when = ctx.now()): string[] {
+  const settled = [...settledRules(ctx).map((x) => x.text), ...ownRules(ctx), ...proposals(ctx).map((p) => p.text)];
+  const fresh = rules.filter((r, i) => !settled.some((t) => sameWords(t, r.text)) && !rules.slice(0, i).some((x) => sameWords(x.text, r.text)));
+  if (fresh.length) {
+    writeInbox(ctx, 'user', 'Inbox for you', (lines) => {
+      for (const r of fresh) {
+        const said = r.said ? ` · said: "${r.said.replace(/"/g, "'").replace(/[()]/g, '')}"` : '';
+        lines.push(`- [ ] rule: ${r.text}${said} (from ${from}, ${dayKey(when)})`);
+      }
+    });
+  }
+  return fresh.map((r) => r.text);
+}
+
 // ---------- applying a distillation ----------
 
 function journalAt(ctx: Ctx, when: Date, entry: string): void {
@@ -648,16 +663,7 @@ export function applyDistilled(ctx: Ctx, cfg: Config, d: Distilled, batch: Trans
     }
     if (!rule && now.seen.length >= PROPOSE_AT) d = { ...d, rules: [...d.rules, { text: now.rule, evidence: now.seen.slice(-2).map((x) => x.said).join(' ... and again: ') }] };
   }
-  const settled = [...settledRules(ctx).map((x) => x.text), ...ownRules(ctx), ...proposals(ctx).map((p) => p.text)];
-  d = { ...d, rules: d.rules.filter((r) => !settled.some((t) => sameWords(t, r.text))) };
-  if (d.rules.length) {
-    writeInbox(ctx, 'user', 'Inbox for you', (lines) => {
-      for (const r of d.rules) {
-        const said = r.evidence ? ` · said: "${r.evidence.replace(/"/g, "'").replace(/[()]/g, '')}"` : '';
-        lines.push(`- [ ] rule: ${r.text}${said} (from ${last.tool}, ${dayKey(when)})`);
-      }
-    });
-  }
+  proposeRules(ctx, d.rules.map((r) => ({ text: r.text, said: r.evidence })), last.tool, when);
   // About the user: straight into their files, in Friday's part of each, where their own words come first.
   const byNumber = new Map((known?.profile ?? []).flatMap((p) => (p.n ? [[p.n, p] as const] : [])));
   return learnProfile(

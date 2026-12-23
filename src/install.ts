@@ -11,6 +11,7 @@ import { ensureWritableRoot, profileSnippet, removeWritableRoot } from './codex-
 import { scheduleFiles } from './schedule.js';
 import { isOurLauncher, launcherPath, pathFiles } from './self.js';
 import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './hooks.js';
+import { pullBack, pulledWords } from './pullback.js';
 import { type SubagentReport, installSubagents, installedSubagents, removeSubagents } from './subagents.js';
 
 export const MANAGED_MARKER = '.friday-managed';
@@ -19,6 +20,8 @@ export interface InstallReport {
   id: string;
   target: string;
   changed: boolean;
+  /** Lines found in Friday's part of the file that it hadn't written, now waiting in review. */
+  pulled?: string[];
   skillsDir?: string;
   skills: string[];
   skippedSkills: string[];
@@ -75,6 +78,8 @@ export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tell
   const body = renderInstructions(ctx, cfg, adapter);
   const existing = readText(target);
   const next = adapter.instructions.mode === 'file' ? fileModeContent(adapter, body) : upsertBlock(existing, body);
+  // Before it is written over: lines someone added to Friday's part, there.
+  const pulled = pullBack(ctx, adapter, existing, next);
   const changed = writeText(ctx, target, next);
   tell('Instructions', pretty(target, ctx));
   const skills = installSkills(ctx, cfg, adapter);
@@ -84,7 +89,7 @@ export function installAdapter(ctx: Ctx, cfg: Config, adapter: AdapterSpec, tell
   if (hooks && (hooks.events.length || hooks.user.length)) tell('Hooks', `${hooks.events.length + hooks.user.length} in ${pretty(hooks.file, ctx)}`);
   const agents = installSubagents(ctx, adapter);
   if (agents?.written.length) tell('Subagents', `${agents.written.length} in ${pretty(resolvePath(adapter.agents!.dir, ctx), ctx)}`);
-  return { id: adapter.id, target, changed, ...skills, sandbox, hooks, agents };
+  return { id: adapter.id, target, changed, pulled, ...skills, sandbox, hooks, agents };
 }
 
 /** Let the tool's sandbox write to ~/.friday, or say exactly what to add when Friday shouldn't edit the config itself. */
@@ -210,6 +215,7 @@ export function installWarnings(ctx: Ctx, r: InstallReport): string[] {
     ...r.skippedSkills.map((s) => `Skill ${s} was left alone: you have one with that name that isn't Friday's.`),
     ...(r.agents?.skipped ?? []).map((a) => `Subagent ${a} was left alone: you have one with that name that isn't Friday's.`),
   ];
+  if (r.pulled?.length) out.push(`${pulledWords(r.pulled.length, getAdapter(ctx, r.id).name)}.`);
   if (r.hooks?.status === 'unreadable') out.push(`Hooks were left out: ${pretty(r.hooks.file, ctx)} isn't valid JSON. Fix it, then run \`friday sync\`.`);
   if (r.hooks?.notice) out.push(r.hooks.notice);
   if (r.sandbox?.snippet) out.push(`To let this harness save memory, add this to ${pretty(r.sandbox.file, ctx)}:\n${r.sandbox.snippet.split('\n').map((l) => `      ${l}`).join('\n')}`);
