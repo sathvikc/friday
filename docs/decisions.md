@@ -230,3 +230,13 @@ Sathvik, on whether to build in memory per app for monorepos: "if we add nx mono
 - **Repeated queries are told by their form** (an address, or a command with a word like get or describe), not by a list of vendors' commands. The fixed list of engineering abbreviations in `recall` is down to everyday ones; the recall skill already has the AI try another word when nothing comes back.
 - **Memory per app in a monorepo (R25) is off the roadmap.** `teach --project` with a rule that names the app covers it. Only notes Friday learns by itself mix across the apps of one repo.
 - **What stays, and why.** Git for the memory's own history and to tell projects apart; `friday update` from Friday's own GitHub repo; secret patterns, which name vendors because their tokens have fixed shapes; and `friday server add browser`, an ability and not a system.
+
+## 2026-12-23: what the AI is here for (0.9.0)
+
+Sathvik: "Should we add like in the SOUL.md .. like you are created to help the user , understand the user work"; on the wording, "Just this much is good enough"; on the place, "this should be in SOUL.md only right.. because this is agents soul file", and, once shown that OpenClaw and Hermes keep what to save out of theirs, "All four in SOUL.md".
+
+- **SOUL.md says what the AI is here for, with three behaviours under it.** A purpose alone has no evidence of changing anything; behaviours do. The wording, the check per model and the risks are in `docs/prompting.md`.
+- **Saving the why is in the soul too, his choice.** OpenClaw and Hermes keep what to save in the instructions the program owns. Here it is one piece the person can read, change or remove; the cost is that Friday can't improve that line later in a SOUL.md that has it.
+- **An untouched starter gets the lines on `friday sync`, which every update ends with; a changed one is asked about in `friday review`.** Hermes does the first the same way: it compares with the defaults it has shipped. `src/soul.ts` compares the tone lines only, so a renamed AI and the learned part don't count as changes. The tone lines of an older starter stay as they are.
+- **It comes up once.** Settled is noted in `.cache/purpose`, so lines the user takes out stay out.
+- **Codex was told the Soul is only tone.** It now hears that the Soul is what it's here for and how it comes across, and still keeps its own way of running tasks.

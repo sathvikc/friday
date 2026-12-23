@@ -4,7 +4,7 @@ The details behind the [README](../README.md): what is where, what each harness 
 
 ```
 ~/.friday/                    git repo: every change has history, `friday undo` reverts it
-  SOUL.md                     who your AI is and how it comes across
+  SOUL.md                     who your AI is, how it comes across and what it's here for
   USER.md  RULES.md           who you are, how it should work everywhere (`friday teach` appends)
   MEMORY.md                   long-term facts (small on purpose, capped)
   friday.json                 every setting; `friday config` lists them, and editing the file works too

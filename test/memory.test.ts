@@ -773,7 +773,7 @@ test('routing guide: every tool is told which kind of fact goes to which file', 
   for (const a of builtinAdapters) {
     const text = renderInstructions(ctx, cfg, a);
     assert.ok(text.includes('Where each kind of thing goes'), a.id);
-    assert.ok(text.includes('The Soul (name, personality, tone) belongs to the user'), a.id);
+    assert.ok(text.includes('The Soul (name, purpose, personality, tone) belongs to the user'), a.id);
     assert.ok(text.includes('`teach --as user`') && text.includes('`teach --as rule`') && text.includes('`teach --as memory`'), a.id);
   }
   const teachTool = TOOLS.find((t) => t.name === 'teach')!;

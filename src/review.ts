@@ -8,7 +8,9 @@ import { digestLines, markDone } from './programs.js';
 import { answer, type Answer } from './prompts.js';
 import { askOnBudget, jobRunners, type Runner, runnerCtx } from './runner.js';
 import { listTopics, topicName } from './scopes.js';
+import { addPurpose, purposeState, settlePurpose, soulOverCap } from './soul.js';
 import { projectInfo } from './source.js';
+import { PURPOSE } from './templates.js';
 import { approveTool, type QueueItem, readQueue, redraftTool, rejectTool } from './toolqueue.js';
 import { getTool, toolsDir } from './tools.js';
 import { style } from './ui.js';
@@ -195,8 +197,26 @@ function foundItem(ctx: Ctx, d: { n: number; text: string; day: string }): Item 
   };
 }
 
+/** SOUL.md as the user changed it, without what the AI is here for: theirs, so they are asked. */
+function soulItem(ctx: Ctx, cfg: Config): Item {
+  return {
+    brief: "Your SOUL.md doesn't say what your AI is here for. `friday review` in a terminal shows the lines and asks, or write your own: `friday edit soul`",
+    show: [`${style(ctx, 'bold', 'What your AI is here for')}  ${style(ctx, 'dim', 'new lines for your SOUL.md')}`, '', ...PURPOSE.split('\n'), '', style(ctx, 'dim', 'They go below your own lines, which stay as they are.')],
+    choices: [
+      { label: 'Yes', hint: 'add them', value: 'yes' },
+      { label: 'No', hint: 'leave my SOUL.md as it is', value: 'no' },
+      LATER,
+    ],
+    settle: (yes) => {
+      if (yes) addPurpose(ctx);
+      else settlePurpose(ctx);
+      return yes ? `✓ Added to SOUL.md.${soulOverCap(ctx, cfg)}` : "✓ SOUL.md stays as it is. I won't ask again";
+    },
+  };
+}
+
 /** Everything but the rules. A list that can't be read doesn't stop the rest. */
-export function otherItems(ctx: Ctx): Item[] {
+export function otherItems(ctx: Ctx, cfg: Config): Item[] {
   const safe = (read: () => Item[]) => {
     try {
       return read();
@@ -205,6 +225,7 @@ export function otherItems(ctx: Ctx): Item[] {
     }
   };
   return [
+    ...safe(() => (purposeState(ctx) === 'ask' ? [soulItem(ctx, cfg)] : [])),
     ...safe(() => readQueue(ctx).filter((q) => q.status === 'drafted').map((q) => draftItem(ctx, q))),
     ...safe(() => readIdeas(ctx).filter((i) => i.state === 'open').map((i) => ideaItem(ctx, i))),
     ...safe(() => digestLines(ctx).filter((d) => !d.done && !d.key?.startsWith('tool:')).map((d) => foundItem(ctx, d))),
@@ -237,9 +258,9 @@ export async function askRule(ctx: Ctx, say: (line?: string) => void, n: number,
 }
 
 /** Ask about each one. Rules are only collected, so stopping halfway leaves them as they were. */
-export async function askAll(ctx: Ctx, say: (line?: string) => void): Promise<Asked> {
+export async function askAll(ctx: Ctx, cfg: Config, say: (line?: string) => void): Promise<Asked> {
   const rules = proposals(ctx).map((p, i) => ({ p, n: i + 1 })).filter((x) => !x.p.answer || x.p.answer.unclear);
-  const others = otherItems(ctx);
+  const others = otherItems(ctx, cfg);
   const total = rules.length + others.length;
   const out: Asked = { decisions: [], replies: [], settled: 0, later: 0 };
   let at = 0;

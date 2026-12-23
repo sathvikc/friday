@@ -325,8 +325,8 @@ export const BUILTIN_ADAPTERS: AdapterSpec[] = [
     agents: { dir: '${CODEX_HOME:-~/.codex}/agents', format: 'toml', ext: '.toml', nameField: true },
     capabilities: { mcp: true, hooks: true, skills: true, headless: true, transcripts: true },
     // Codex guide: "less is more"; don't prompt for plans, preambles or status updates (can stop runs early).
-    // Codex also has its own personality setting, so the Soul is scoped to tone.
-    overlay: "- The Soul shapes your tone with the user. Keep Codex's own working style for how you run tasks.",
+    // Codex also has its own personality setting and way of running tasks, so the Soul is scoped to the rest.
+    overlay: "- The Soul says what you're here for and how you come across to the user. Keep Codex's own working style for how you run tasks.",
     sources: [
       'https://learn.chatgpt.com/docs/agent-configuration/agents-md.md',
       'https://learn.chatgpt.com/docs/build-skills.md ($HOME/.agents/skills)',

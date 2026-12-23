@@ -7,6 +7,7 @@ import { gitCommit, gitInit } from './git.js';
 import { ensureEnvFile } from './envfile.js';
 import { HOME_FILES, SKILLS } from './templates.js';
 import { LAYOUT_VERSION } from './layout.js';
+import { settlePurpose } from './soul.js';
 import { recordSkills } from './upgrade.js';
 
 export interface InitResult {
@@ -38,6 +39,7 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
     created.push(rel);
   };
 
+  const newSoul = !exists(path.join(ctx.fridayHome, 'SOUL.md'));
   for (const [rel, content] of Object.entries(HOME_FILES)) {
     put(rel, rel === 'SOUL.md' && opts.name ? content.replace('Name: Friday', `Name: ${opts.name}`) : content);
   }
@@ -45,6 +47,8 @@ export function initHome(ctx: Ctx, opts: { name?: string } = {}): InitResult {
   // A new home is already in the current layout: nothing for migrateLayout to move.
   if (!ctx.dryRun) writeText(ctx, path.join(ctx.fridayHome, '.cache', 'layout'), `${LAYOUT_VERSION}\n`);
   if (!exists(path.join(ctx.fridayHome, '.cache', '.gitignore'))) writeText(ctx, path.join(ctx.fridayHome, '.cache', '.gitignore'), '*\n');
+  // A new soul has the lines about what it's here for: taken out later, they stay out.
+  if (newSoul && !ctx.dryRun) settlePurpose(ctx);
   protectHome(ctx);
   if (ensureEnvFile(ctx)) created.push('.env');
   if (!exists(configPath(ctx))) {

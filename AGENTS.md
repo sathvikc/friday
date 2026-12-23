@@ -64,6 +64,7 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/subagents.ts` | Subagents: `~/.friday/agents/<name>.md` rendered as `friday-<name>` into each tool's agents folder (`AdapterSpec.agents`, Markdown or Codex TOML), `<tool>.<field>` pass-through, `only`, never overwriting a file without the marker. |
 | `src/curator.ts` | The curator: weekly when idle, stale and archived marks for agent-made skills, tools and topics (never deletes), one model call to merge overlapping skills, `friday agent show tidy`. |
 | `src/usage.ts` | When each skill, tool and topic was last used (`.cache/usage.json`), for the curator. |
+| `src/soul.ts` | What the AI is here for (`PURPOSE`) in a SOUL.md from before 0.9.0: added on `sync` when it is still a starter, asked about in `friday review` when the user changed it, once. |
 | `src/facts.ts` | The project file (`memory/projects/<name>.md`: Summary, Preferences, Learned, Counted; lines the user adds are kept): learned ones pending until `facts.confirmAfter` sessions confirm them, on contradiction fixed in place, dropped when removing it affects little, or kept in doubt (`factReferences` checks what in ~/.friday relies on it); counted ones from shell calls in transcripts (`toolCalls`, `normalizeCommand`, `scanRepeats`, cached in `.cache/repeats.json`), repeated queries sent to the tool queue. |
 | `src/frontmatter.ts` | Front matter and command parsing shared by programs and tools. |
 | `src/models.ts` | Model catalog per tool (`AdapterSpec.models`): shipped, discovered from the tool's CLI, user overrides; runner checks for `friday agent update learning`. |
@@ -105,6 +106,8 @@ node dist/src/cli.js init && node dist/src/cli.js install --yes
 copilot instruction list; copilot skill list           # npm i @github/copilot
 devin rules list; devin rules show AGENTS; devin skills list   # curl -fsSL https://cli.devin.ai/install.sh | bash
 ```
+
+`scripts/try-wording.mjs` compares a signed-in harness without and with the lines about what the AI is here for, in a folder of its own. It calls models, so it asks first. To compare another wording, change what `makeFolder` takes out for `old`, and `CASES`.
 
 ## Verifying transcript parsing on a real machine
 The cloud container that built `src/transcripts.ts` only had a Claude Code transcript. On a machine with real sessions, check each tool without touching your real `~/.friday`:

@@ -151,11 +151,11 @@ const reviewAll: Handler = async (c) => {
   const where = project ? { project } : topicTo ? { topic: topicName(topicTo) } : undefined;
   const given: Decision[] = [...accept.map((n) => ({ n, keep: true, text, where })), ...reject.map((n) => ({ n, keep: false, why: c.str('why') }))];
   const waiting = keptReplies(ctx);
-  if (!given.length && !waiting.length && !all.length && !otherItems(ctx).length) {
+  if (!given.length && !waiting.length && !all.length && !otherItems(ctx, cfg).length) {
     c.say('Nothing to review.');
     return 0;
   }
-  const others = otherItems(ctx);
+  const others = otherItems(ctx, cfg);
   if (!given.length && !ctx.interactive) {
     if (all.length) c.say(title(ctx, 'Rules from your chats', 'kept ones reach every harness'));
     all.forEach((p, i) => {
@@ -178,7 +178,7 @@ const reviewAll: Handler = async (c) => {
   let asked: Asked = { decisions: given, replies: waiting, settled: 0, later: 0 };
   if (!given.length) {
     c.say(title(ctx, 'Review', 'say yes, no or later to what I picked up'));
-    asked = await askAll(ctx, c.say);
+    asked = await askAll(ctx, cfg, c.say);
     asked.replies.push(...waiting);
   }
   c.say();

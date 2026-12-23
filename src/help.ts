@@ -156,7 +156,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         about: 'Open a memory file in your editor',
         usage: ['edit <soul|user|rules|memory>'],
         parts: [
-          ['soul', 'Who your AI is: its name, how it talks'],
+          ['soul', 'Who your AI is: its name, how it talks, what it is here for'],
           ['user', 'Who you are'],
           ['rules', 'How it should work'],
           ['memory', 'Facts every session needs'],

@@ -9,6 +9,7 @@ import { listFacts } from './facts.js';
 import { listDir } from './fsx.js';
 import { loadUserHooks } from './hooks.js';
 import { readIdeas } from './ideas.js';
+import { purposeState } from './soul.js';
 import { callsToday, openItems, plan, proposals } from './job.js';
 import { projectsDir } from './layout.js';
 import { arrived } from './presence.js';
@@ -100,6 +101,7 @@ function forUser(ctx: Ctx): Row[] {
   };
   const rules = safe(() => proposals(ctx), []);
   add('Rules', rules.length, `${plural(rules.length, 'rule')} to keep or drop`);
+  add('Soul', safe(() => purposeState(ctx) === 'ask', false) ? 1 : 0, 'new lines for your SOUL.md, what your AI is here for');
   const drafts = safe(() => readQueue(ctx), []).filter((q) => q.status === 'drafted');
   add('Tools', drafts.length, `${plural(drafts.length, 'draft')} to try, ${list(drafts.map((d) => d.name))}`);
   const ideas = safe(() => readIdeas(ctx), []).filter((i) => i.state === 'open');

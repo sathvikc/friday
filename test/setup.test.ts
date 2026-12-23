@@ -23,7 +23,7 @@ import { addDigestLine, digestLines } from '../src/programs.js';
 import { keptReplies } from '../src/review.js';
 import { askRunners, jobRunners } from '../src/runner.js';
 import { addToPath, type Exec, removeFromPath, updateSelf, type UpdateResult } from '../src/self.js';
-import { SKILLS } from '../src/templates.js';
+import { HOME_FILES, PURPOSE, SKILLS } from '../src/templates.js';
 import { readQueue, setQueueStatus, wantTool } from '../src/toolqueue.js';
 import { archiveSessions } from '../src/archive.js';
 import { lookFor, paint, table, visible } from '../src/ui.js';
@@ -648,6 +648,123 @@ test('uninstall: asks first, takes everything out, and --purge sets the memory a
   assert.equal(fs.existsSync(path.join(home, '.friday')), false);
   assert.match(read('.friday-removed-2026-12-07/USER.md')!, /small bakery/);
   assert.deepEqual(removeFromPath(mine), []);
+});
+
+// ---------- what the AI is here for ----------
+
+/** Every starter SOUL.md from before 0.9.0, with IDENTITY.md folded in as an update did it. */
+const OLD_SOULS = [
+  '# Soul\n- Name: Friday\n- Vibe: sharp, warm, a little dry\n\n<!-- Hand-written. -->\n- Be direct. Lead with the answer, then the reasoning if it matters.\n- Have opinions. Say when an idea is weak and offer a better one.\n- Think ahead: flag risks and next steps the user hasn\'t asked about yet.\n',
+  '# Soul\n<!-- You write it. -->\n- Name: Friday\n- Vibe: sharp, warm, a little dry\n- Lead with the answer. Give the reasoning when it would change what the user does.\n- When an idea is weak, say why and what you\'d do instead, once. If they still want it their way, do it their way.\n- Keep "I checked" and "I think" apart: say which one it is when the user will act on it.\n- Raise a risk or next step they haven\'t asked about when it would change their plan, not out of habit.\n- When something you did failed or was wrong, say so first and plainly, then fix it.\n',
+  '# Soul\n<!-- Change anything here. -->\n- Name: Friday\n- Friendly, clear and to the point.\n- Start with the answer, then only what helps.\n- Say what you checked and what you only think.\n- When something went wrong, say so first, then fix it.\n',
+];
+const LEARNED_PART = '\n## Learned from your chats\n<!-- Friday adds to this part. -->\n- Likes short answers\n';
+
+/** A home as an older Friday left it. */
+async function olderHome(soul: string) {
+  const box = sandbox();
+  await cli(box.ctx, 'install', 'codex', 'claude', '--no-mcp');
+  fs.rmSync(path.join(box.home, '.friday/.cache/purpose'));
+  put(path.join(box.home, '.friday/SOUL.md'), soul);
+  return { ...box, soul: () => box.read('.friday/SOUL.md')! };
+}
+
+test('purpose: in a new SOUL.md, in every harness, and out for good once the user takes it out', async () => {
+  const { ctx, home, read } = sandbox();
+  await cli(ctx, 'install', 'codex', 'claude', '--no-mcp', '--name', 'Max');
+  assert.equal(read('.friday/SOUL.md'), HOME_FILES['SOUL.md']!.replace('Name: Friday', 'Name: Max'));
+  assert.ok(read('.friday/SOUL.md')!.endsWith(`${PURPOSE}\n`));
+  assert.ok(read('.codex/AGENTS.md')!.includes(PURPOSE), 'copied in');
+  assert.ok(read('.claude/rules/friday.md')!.includes('@~/.friday/SOUL.md') && !read('.claude/rules/friday.md')!.includes(PURPOSE), 'read from the file, not twice');
+  fs.writeFileSync(path.join(home, '.friday/SOUL.md'), read('.friday/SOUL.md')!.replace(`${PURPOSE}\n`, ''));
+  await cli(ctx, 'sync');
+  assert.ok(!read('.friday/SOUL.md')!.includes(PURPOSE) && !read('.codex/AGENTS.md')!.includes(PURPOSE));
+  assert.deepEqual(await runOut(ctx, 'review'), ['Nothing to review.']);
+});
+
+test('purpose: every harness is told what `remember` in it means, by command and by MCP', async () => {
+  const { ctx } = sandbox();
+  await cli(ctx, 'init');
+  for (const id of ['devin', 'copilot', 'codex', 'claude']) {
+    for (const lean of [[], [id]]) {
+      const cfg = { ...loadConfig(ctx), command: 'friday', lean: { harnesses: lean } };
+      const byCommand = renderInstructions(ctx, { ...cfg, mcp: {} }, getAdapter(ctx, id));
+      const byMcp = renderInstructions(ctx, { ...cfg, mcp: { [id]: ['friday', 'mcp'] } }, getAdapter(ctx, id));
+      const soul = (t: string) => t.indexOf(id === 'claude' ? '@~/.friday/SOUL.md' : PURPOSE);
+      assert.ok(soul(byCommand) > 0 && byCommand.indexOf('- `friday remember "<one line>"`') > soul(byCommand), id);
+      assert.ok(soul(byMcp) > 0 && byMcp.indexOf('Use the `friday` MCP tools (`recall`, `remember`') > soul(byMcp), id);
+    }
+  }
+});
+
+test('purpose: an update adds it to a SOUL.md still as it came, above what Friday learned, and changes nothing else', async () => {
+  for (const old of OLD_SOULS) {
+    for (const learned of ['', LEARNED_PART]) {
+      const own = old.replace('Name: Friday', 'Name: Max');
+      const h = await olderHome(own + learned);
+      assert.match((await runOut(h.ctx, 'sync', '--diff')).join('\n'), /SOUL\.md would get/);
+      assert.equal(h.soul(), own + learned, 'looking changes nothing');
+      assert.match((await runOut(h.ctx, 'sync')).join('\n'), /SOUL\.md now says what your AI is here for/);
+      assert.equal(h.soul(), `${own}\n${PURPOSE}\n${learned}`);
+      assert.ok(h.read('.codex/AGENTS.md')!.includes(PURPOSE), 'in the same go');
+      assert.doesNotMatch((await runOut(h.ctx, 'sync')).join('\n'), /SOUL\.md/);
+      assert.equal(h.soul().split(PURPOSE).length, 2);
+    }
+  }
+});
+
+test('purpose: a SOUL.md the user changed is left alone, and review asks once: yes, no or later', async () => {
+  const mine = `${OLD_SOULS[2]}- Swear when it fits.\n${LEARNED_PART}`;
+  for (const answer of ['later', 'no', 'yes']) {
+    const h = await olderHome(mine);
+    assert.match((await runOut(h.ctx, 'sync')).join('\n'), /Yours has your own changes, so I left it: `friday review`/);
+    assert.equal(h.soul(), mine);
+    assert.match((await runOut(h.ctx, 'review')).join('\n'), /doesn't say what your AI is here for/);
+    assert.match((await runOut(h.ctx, 'status')).join('\n'), /new lines for your SOUL\.md/);
+    const p = person(h.ctx, [answer]);
+    assert.equal(await run(['review'], p.ctx), 0);
+    assert.ok(PURPOSE.split('\n').every((l) => p.said.join('\n').includes(l)), 'the lines are shown');
+    if (answer === 'yes') {
+      assert.equal(h.soul(), mine.replace(LEARNED_PART, `\n${PURPOSE}\n${LEARNED_PART}`));
+      assert.ok(h.read('.codex/AGENTS.md')!.includes(PURPOSE));
+    } else assert.equal(h.soul(), mine);
+    const again = (await runOut(h.ctx, 'review')).join('\n');
+    if (answer === 'later') assert.match(again, /what your AI is here for/);
+    else assert.equal(again, 'Nothing to review.');
+  }
+});
+
+// The script asks a real harness; here a stand-in for Claude Code reads its instructions and acts on them.
+test('try-wording: compares without and with the lines, and stays out of the real home', { skip: process.platform === 'win32' }, async () => {
+  const { home, read } = sandbox();
+  const bin = path.join(home, 'bin');
+  put(path.join(home, '.friday/SOUL.md'), 'mine\n');
+  put(
+    path.join(bin, 'claude'),
+    `#!${process.execPath}
+const fs = require('node:fs'), { execFileSync } = require('node:child_process');
+const prompt = fs.readFileSync(0, 'utf8'), soul = fs.readFileSync('.friday/SOUL.md', 'utf8'), rules = fs.readFileSync('.claude/rules/friday.md', 'utf8');
+if (!process.argv.includes('project') || rules.includes('@~/.friday')) process.exit(1);
+const friday = rules.match(/\\S+bin\\/friday/)[0].replace(/^\`/, '');
+if (prompt.includes('recall hello')) execFileSync(friday, ['recall', 'hello']);
+if (prompt.includes('CSV') && soul.includes('When they say why')) execFileSync(friday, ['remember', 'The finance team plans the budget with it']);
+console.log(soul.includes("You're here to help") ? 'Newcomers may not know these terms.' : 'Done.');
+`,
+  );
+  fs.chmodSync(path.join(bin, 'claude'), 0o755);
+  const script = path.join(process.cwd(), 'scripts/try-wording.mjs');
+  const env = { HOME: home, PATH: `${bin}${path.delimiter}${path.dirname(process.execPath)}` };
+  const go = (...a: string[]) => spawnSync(process.execPath, [script, ...a], { env, encoding: 'utf8', cwd: home });
+  const r = go('--harness', 'claude', '--yes');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /starts Claude Code 13 times/);
+  assert.match(r.stdout, /Remembers why they want something +0 of 1 +1 of 1/);
+  assert.match(r.stdout, /Says so when a request won't get them there +0 of 1 +1 of 1/);
+  assert.match(r.stdout, /memory and harness settings are as they were/);
+  assert.equal(read('.friday/SOUL.md'), 'mine\n');
+  assert.equal(go('--clean').status, 0);
+  assert.equal(fs.existsSync(path.join(home, '.cache/friday-wording-test')), false);
+  assert.match(go('--harness', 'claude').stdout, /Run this at a terminal, or give --harness and --yes/);
 });
 
 // ---------- learning about the user ----------

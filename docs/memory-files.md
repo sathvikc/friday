@@ -6,7 +6,7 @@ Friday keeps everything in `~/.friday`: four files at the top that every harness
 
 | File | Holds | Who writes it | How harnesses see it |
 |---|---|---|---|
-| `SOUL.md` | Who the AI is: its name and vibe (`- Name:`, `- Vibe:`), how it talks, what it values, its boundaries | You only (`friday edit soul`). Agents never edit it | In every harness's instructions |
+| `SOUL.md` | Who the AI is: its name (`- Name:`), how it talks, what it's here for, its boundaries | You only (`friday edit soul`). Agents never edit it | In every harness's instructions |
 | `USER.md` | Who you are: role, team, stack, what you own | You, `friday teach --as user`; background learning adds to the part under "Learned from your chats" | In every harness's instructions (capped) |
 | `RULES.md` | How the AI should work, in your words: "always", "never", "I prefer" | `friday teach --as rule`, accepted `friday review` proposals, you | In every harness's instructions (capped) |
 | `MEMORY.md` | The few facts nearly every session needs | You, `friday teach --as memory`; background learning adds to its learned part | In every harness's instructions (capped, small on purpose) |
@@ -64,5 +64,5 @@ A shared project's own rules beat all three for the work in it. A preference the
 
 - Files loaded into every harness are capped, so they stay worth their tokens. Project and topic memory only cost tokens where they apply, so they can hold more. The journal and archives are unlimited because they're only read when searched.
 - USER, MEMORY and SOUL have two parts: yours on top, and "Learned from your chats" below it. Yours always wins: a learned line never repeats or replaces one of yours and only uses the room yours leave. Edit a learned line and it becomes yours; delete one and it isn't learned again. RULES has no learned part: how the AI must work waits for your yes (`friday review`).
-- SOUL starts almost empty and general, for any role. Friday adds to it only what you said about how it should come across; an agent never rewrites it.
+- SOUL starts short and general, for any role: a name, four lines on tone, and what the AI is here for. Friday adds to it only what you said about how it should come across; an agent never rewrites it.
 - Hermes draws the same lines (SOUL for the persona, USER for you, MEMORY for what the agent learned, AGENTS.md for the project). Friday adds RULES, because in a company your rules for how work is done matter as much as facts about you, and the journal, because most of what's learned is only needed when it's searched for.

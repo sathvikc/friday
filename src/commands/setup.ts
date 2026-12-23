@@ -17,6 +17,7 @@ import { closest } from '../help.js';
 import { initHome } from '../home.js';
 import { importFrom } from '../import.js';
 import { installWarnings, syncAll } from '../install.js';
+import { purposeState, updateSoul } from '../soul.js';
 import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../mcp-register.js';
 import { dayKey } from '../memory.js';
 import { newer, noteUpdate } from '../notice.js';
@@ -253,7 +254,12 @@ const sync: Handler = (c) => {
   const stale = staleBuild(c.ctx);
   if (stale) c.say(`  ! ${stale}`);
   for (const p of configProblems(c.ctx)) c.say(`  ! friday.json: ${p}`);
-  if (!c.flag('diff') && !c.ctx.dryRun) addArrived(c.ctx, cfg);
+  if (!c.flag('diff') && !c.ctx.dryRun) {
+    addArrived(c.ctx, cfg);
+    // Before the harnesses, so they get it in the same go.
+    const soul = updateSoul(c.ctx);
+    if (soul) c.say(`  · ${soul}`);
+  } else if (purposeState(c.ctx) === 'starter') c.say('  · SOUL.md would get what your AI is here for');
   if (!cfg.harnesses.length && !appliedConfig(c.ctx).harnesses?.length) {
     if (cfg.waiting.length) {
       c.say(`  Nothing to do: ${list(cfg.waiting.map((id) => getAdapter(c.ctx, id).name))} ${cfg.waiting.length > 1 ? "aren't" : "isn't"} on this computer yet.`);
