@@ -188,3 +188,14 @@ Background work runs these. Install commands are from each tool's own docs; none
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` | `claude auth login` | `claude auth status` exits 1 when not (run) |
 
 Sources: docs.devin.ai/cli and /cli/reference/commands; docs.github.com "Installing GitHub Copilot CLI"; the README in `@openai/codex` 0.179.0; code.claude.com/docs/en/troubleshoot-install. On enterprise plans with the option on, Devin Desktop adds the command itself ("Install Devin CLI" in its Command Palette). Claude Code's VS Code extension carries a private copy that isn't on the PATH.
+
+## Running a harness without the person's own instructions (verified 2026-12-23)
+
+For `scripts/try-wording.mjs`. Real CLIs against a fake local model server, reading what each request held; throwaway HOME, no login.
+
+| Harness | Keeps the person's own files out | Does not |
+|---|---|---|
+| Claude Code 2.1.357 | `--setting-sources project` with `--strict-mcp-config`, in a folder outside the home folder. The sign-in still counts. | The same flags in a folder inside the home folder: it walks up and finds `~/.claude/CLAUDE.md` and `~/.claude/rules`. |
+| Codex 0.180.0 | Another `CODEX_HOME`, which needs a sign-in of its own (`codex login status` exits 1 without one). | `--ignore-user-config` and `-c project_doc_max_bytes=0`: the global `AGENTS.md` is sent either way. |
+| Copilot CLI 1.0.129 | Another `COPILOT_HOME`, or `--no-custom-instructions`, which drops the project's files too. | |
+| Devin | Not run. Its docs say the settings follow XDG and the sign-in is in `XDG_DATA_HOME`, so `XDG_CONFIG_HOME` should move the one and not the other. The script asks `devin rules show AGENTS` first and stops if that isn't so. | |
