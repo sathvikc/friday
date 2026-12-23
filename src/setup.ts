@@ -20,7 +20,7 @@ import { describeRunner, modelsFor } from './models.js';
 import { ask, type Choice, confirm, pickMany, pickOne } from './prompts.js';
 import { type JobRunner, runnerCtx } from './runner.js';
 import { applySchedule, scheduleProblem } from './schedule.js';
-import { addToPath, ensureLauncher, otherFriday, ownCommand, pathCommand, shellProfile } from './self.js';
+import { addToPath, ensureLauncher, otherNote, pathCommand, shellProfile } from './self.js';
 import { adapterSources, isJobRun } from './transcripts.js';
 import { list, plural, rows, say, size, step, style, title } from './ui.js';
 
@@ -481,10 +481,10 @@ export function applySetup(ctx: Ctx, c: Choices): void {
     say(ctx, '\nNothing was changed.');
     return;
   }
-  const other = otherFriday(ctx);
+  const other = otherNote(ctx);
   const path = other ? undefined : pathCommand(ctx);
   say(ctx, `\n${title(ctx, `${c.name} is ready`)}`);
-  if (other) say(ctx, `  ! Another program here is called friday too: ${pretty(other, ctx)}. I left it alone, and that name starts it, not me.\n    Wherever I say \`friday\`, type this instead: ${ownCommand(ctx)}`);
+  if (other) say(ctx, `  ! ${other}`);
   if (path && !c.path) say(ctx, `  To run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
   if (c.path) say(ctx, '  Open a new terminal, so it finds the `friday` command.');
   if (c.tools.length) say(ctx, `  Start a new chat in ${c.tools.length > 1 ? 'any of your harnesses' : c.tools[0]!.name} and ask me: "What do you know about me?"`);

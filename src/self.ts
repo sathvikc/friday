@@ -167,6 +167,12 @@ export function otherFriday(ctx: Ctx): string | undefined {
   return [named(ctx), launcherPath(ctx)].find((f): f is string => !!f && readText(f) !== null && !isFriday(f));
 }
 
+/** What a person has to know when another program has the name. */
+export function otherNote(ctx: Ctx): string | undefined {
+  const other = otherFriday(ctx);
+  return other && `Another program here is called friday too: ${pretty(other, ctx)}. I left it alone, and that name starts it, not me.\n    Wherever I say \`friday\`, type this instead: ${ownCommand(ctx)}`;
+}
+
 /** What starts this Friday whatever else is called that. */
 export function ownCommand(ctx: Ctx): string {
   if (!isOurLauncher(ctx)) return `node "${cliPath()}"`;

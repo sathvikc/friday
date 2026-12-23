@@ -297,7 +297,7 @@ export function installHooks(ctx: Ctx, cfg: Config, adapter: AdapterSpec): HookR
   const next = render(ctx, adapter, existing, events, user);
   if (next === null) return { file, events: [], user: [], status: 'unreadable' };
   const changed = apply(ctx, file, existing, next);
-  if (changed) noteHooks(ctx, adapter.id, 'added');
+  if (changed || !readJson<HookTimes>(hookTimes(ctx), {})[adapter.id]?.added) noteHooks(ctx, adapter.id, 'added');
   return { file, events: events.map(([e]) => e), user: user.map((h) => h.name), status: changed ? 'written' : 'current', notice: changed ? adapter.hooks.notice : undefined };
 }
 

@@ -472,6 +472,8 @@ test('another program called friday: setup and doctor name it and say how to sta
     ctx.env.PATH = path.join(home, path.dirname(at));
     put(path.join(home, at), '#!/bin/sh\necho someone else\n');
     fs.chmodSync(path.join(home, at), 0o755);
+    const one = (await runOut(ctx, 'install', 'codex', '--anyway')).join('\n');
+    assert.match(one, /Another program here is called friday too/);
     const said = (await runOut(ctx, 'install', '--yes', '--all', '--anyway')).join('\n');
     assert.match(said, new RegExp(`Another program here is called friday too: ~/${at.replace(/\./g, '\\.')}`));
     const own = at.startsWith('.local') ? /node ".*cli\.js"/ : /~\/\.local\/bin\/friday/;

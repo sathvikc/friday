@@ -26,7 +26,7 @@ import { confirm, pickOne } from '../prompts.js';
 import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
 import { applySchedule, removeSchedule, scheduleProblem } from '../schedule.js';
-import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
+import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, otherNote, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
 import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
 import { ago, list, plural, step, style, title } from '../ui.js';
 
@@ -83,7 +83,9 @@ const install: Handler = async (c) => {
     if (c.flag('import')) for (const a of tools) describeImport(c, a);
     applySchedule(ctx, cfg);
     if (cfg.git && !ctx.dryRun) gitCommit(ctx, `friday: install ${tools.map((a) => a.id).join(', ')}`);
-    const path = pathCommand(ctx);
+    const other = otherNote(ctx);
+    const path = other ? undefined : pathCommand(ctx);
+    if (other) c.say(`\n  ! ${other}`);
     if (path) c.say(`\nTo run \`friday\` from any terminal, add its folder to your PATH:\n      ${path}`);
     if (!ctx.dryRun) c.say(`\nStart a new chat in ${list(tools.map((a) => a.name))} to use it. \`friday install\` alone walks through the other settings.`);
     return 0;
