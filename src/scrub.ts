@@ -5,7 +5,7 @@
  *
  * The patterns favour precision over recall: a false positive corrupts a code sample in a transcript,
  * so key=value secrets need a value that looks like a secret (a digit, or 20+ characters). This is a
- * safety net, not a guarantee: `docs/local-testing.md` asks for a scan of a real archive.
+ * safety net, not a guarantee: `docs/contributing/testing.md` asks for a scan of a real archive.
  */
 interface Rule {
   kind: string;

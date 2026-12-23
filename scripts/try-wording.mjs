@@ -8,7 +8,7 @@
 //
 // Your own Friday stays out of it. Every question gets a new folder with made-up memory in it, `friday` there is a stand-in
 // that only writes down what it was asked, and the harness is started so that it reads that folder and not your own
-// instructions, hooks or servers. What it can't show is in docs/prompting.md.
+// instructions, hooks or servers. What it can't show is in docs/contributing/prompting.md.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

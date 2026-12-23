@@ -4,11 +4,11 @@ Friday turns the AI coding tools a company already approves (Devin, GitHub Copil
 
 ## Read first
 - `PENDING.md` if present: local-only handoff notes (gitignored, never pushed). What is left, in order, including what needs the user.
-- `README.md`: what users see. `docs/how-it-works.md`: files, what each tool gets, what runs when.
-- `docs/roadmap.md`: what to build next, in order.
-- `docs/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
-- `docs/harnesses.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
-- `docs/prompting.md`: how instructions are worded per tool, and why.
+- `README.md`: what users see. `docs/contributing/how-it-works.md`: files, what each tool gets, what runs when.
+- `docs/contributing/roadmap.md`: what to build next, in order.
+- `docs/contributing/decisions.md`: every product and design decision so far and **why**. Don't relitigate these without new information.
+- `docs/contributing/harness-facts.md`: verified facts per tool (paths, hooks, MCP, transcripts, headless flags). Re-verify before relying on anything marked unverified.
+- `docs/contributing/prompting.md`: how instructions are worded per tool, and why.
 
 ## Commands
 ```
@@ -35,10 +35,6 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 | `src/config.ts` | `friday.json`: defaults, `SETTINGS` (every setting, described once), checking, upgrading an older file. |
 | `src/upgrade.ts` | What an older `~/.friday` needs on the first command of a new version; shipped skills the user didn't edit are refreshed. |
 | `src/learned.ts` | The "Learned from your chats" part of USER, MEMORY and SOUL: the user's own lines always win. |
-| `src/handout.ts` | Jobs handed to a chat (`friday job next`, `job done`, MCP `next_job`, `finish_job`): what waits, parts, the code at the end, checking and saving by kind. |
-| `src/tickets.ts` | What is handed out, questions a round leaves for a chat, when an app's schedule last asked. Run state in `.cache/`. |
-| `src/catchup.ts` | Keeping a catch-up out of what Friday learns and saves: the stamp, and cutting that part out of a chat. Every transcript reader goes through `withoutCatchUps`. |
-| `src/app-schedule.ts` | The message to paste into an app that can start chats by itself, waiting for its first job, noticing that it stopped. |
 | `src/runner.ts` | Who does a background call: `job.runners` in order or in turns, the daily budget, running a tool headless. |
 | `src/self.ts`, `src/notice.ts` | The build in use, the launcher, the PATH line, `friday update`; the daily look for a new version. |
 | `src/context.ts` | `Ctx`: home, env, platform, dry-run, output, clock, prompt. **All I/O goes through it**, so tests run against fake homes and fake platforms. `resolvePath` handles `~`, `${VAR:-default}` and per-OS `PathSpec`. |
@@ -95,8 +91,8 @@ Node ≥ 22. CI runs on macOS, Windows and Linux (`.github/workflows/ci.yml`).
 - **Name everything Friday installs `friday*`** (skills `friday-*`, files `friday.*`, markers `friday:start`/`friday:end`) and make `friday files` find it.
 - **Never clobber user content.** Shared files get a managed block (prepended, replaced in place, removed cleanly, backed up first). Prefer a file Friday owns when the tool reads a folder. Skills Friday didn't install are never overwritten (`.friday-managed` marker).
 - **Harnesses are data.** A new tool, or a tool that moved its config, should need only an `HarnessSpec`, built-in or user JSON. If you need code for a tool, add a capability to the spec, not an `if (id === 'x')`.
-- **Verify tool facts** against official docs or the shipped CLI and record them in `docs/harnesses.md` with the source. Several things in this space change monthly.
-- **Wording follows `docs/prompting.md`**: no "You are X" (every tool's system prompt already says who it is), inline for tools that can't import, no instructions about plans, preambles or status updates.
+- **Verify tool facts** against official docs or the shipped CLI and record them in `docs/contributing/harness-facts.md` with the source. Several things in this space change monthly.
+- **Wording follows `docs/contributing/prompting.md`**: no "You are X" (every tool's system prompt already says who it is), inline for tools that can't import, no instructions about plans, preambles or status updates.
 - **Don't duplicate what tools already do** (security rules, permission prompts, secret scanning, generic coding advice). Friday adds identity, memory and continuity only.
 - **Mac and Windows matter.** Every path goes through `resolvePath` with per-OS variants where tools differ (Devin uses `%APPDATA%` on Windows). Add a test with `platform: 'win32'` when you add a path.
 - Every behaviour change gets a test in the file for its area: `test/install`, `memory`, `job`, `agents` or `setup` `.test.ts` (sandboxed `Ctx` from `test/helpers.ts`, `interactive: false`, fixed clock).
@@ -126,7 +122,7 @@ FRIDAY_HOME=$FH node dist/src/cli.js init
 FRIDAY_HOME=$FH node dist/src/cli.js recall "<phrase>" --deep
 node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns(process.argv[1]))console.log(t.line,t.role,t.text.slice(0,100).replace(/\n/g," "))})' <transcript.jsonl>
 ```
-Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/harnesses.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
+Expect only things you typed and the agent's visible replies: no tool calls, tool output, environment blocks, AGENTS.md or Friday's own block. Paths: Claude `~/.claude/projects/*/*.jsonl`, Codex `~/.codex/sessions/**/rollout-*.jsonl`, Copilot `~/.copilot/session-state/*/events.jsonl` (Copilot's shape is the least verified). Fix `turnFromLine`, add the shape to the transcripts test, and record it in `docs/contributing/harness-facts.md`. Never commit a real transcript (`*.jsonl` is gitignored); build fixtures by hand.
 
 ## Current state and next steps
-Shipped: core, source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation`, `friday files`, session hooks (project notes, capture), BM25 recall, import at install, the background job with `friday review`, the activity log and programs with the digest, saved tools and the tool queue (no tracker or code host assumed), memory by scope (global, project, topic) with the layout under `memory/`, and `friday status`. Which fact goes in which file is in `docs/memory-files.md`. **What's next is `docs/roadmap.md`**, in order, with stable IDs (R1…). Work it top to bottom; when you finish an item, tick it, add the decision to `docs/decisions.md` and verified facts to `docs/harnesses.md`. `friday job next` and `job done` work whoever is picked. Things that need a logged-in tool or the user are in `PENDING.md` (local only, if present).
+Shipped: core, source auto-detection, install backups, the MCP server (registered in all four tools), the Codex sandbox writable root, the transcript fallback for `recall`, `save-conversation`, `friday files`, session hooks (project notes, capture), BM25 recall, import at install, the background job with `friday review`, the activity log and programs with the digest, saved tools and the tool queue (no tracker or code host assumed), memory by scope (global, project, topic) with the layout under `memory/`, and `friday status`. Which fact goes in which file is in `docs/memory.md`. **What's next is `docs/contributing/roadmap.md`**, in order, with stable IDs (R1…). Work it top to bottom; when you finish an item, tick it, add the decision to `docs/contributing/decisions.md` and verified facts to `docs/contributing/harness-facts.md`. Things that need a logged-in tool or the user are in `PENDING.md` (local only, if present).

@@ -3,8 +3,8 @@ import type { HarnessSpec, TranscriptInput } from './types.js';
 
 /**
  * Built-in harnesses, in priority order: Devin, Copilot, Codex, Claude Code, then the ones shown only where they are used.
- * Every path was checked against official docs and the shipped CLIs (see docs/harnesses.md);
- * the per-tool overlays follow docs/prompting.md.
+ * Every path was checked against official docs and the shipped CLIs (see docs/contributing/harness-facts.md);
+ * the per-tool overlays follow docs/contributing/prompting.md.
  *
  * Shared skills: Devin, Copilot and Codex all read ~/.agents/skills, so Friday installs skills there
  * once instead of copying them into three tool-specific folders (which would show up as duplicates).
@@ -503,7 +503,7 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
   },
   {
     // The app, the editor and the command `agy` share everything here but their chats. From Google's docs and a run of
-    // their engine on its own; docs/harnesses.md says which part is from where.
+    // their engine on its own; docs/contributing/harness-facts.md says which part is from where.
     id: 'antigravity',
     name: 'Antigravity',
     priority: 49,

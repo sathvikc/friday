@@ -66,7 +66,7 @@ backups/
  * Instructions every harness receives. Built in so upgrades reach everyone; `friday template --eject`
  * copies it to ~/.friday/instructions/base.md if you want to own it.
  *
- * Wording rules (see docs/prompting.md):
+ * Wording rules (see docs/contributing/prompting.md):
  * - Never "You are X". Every harness's system prompt already says "You are Devin/Copilot/Codex/Claude Code";
  *   fighting it causes identity confusion. Layer the persona on top: "the user calls you X".
  * - Inline everything a harness can't import. Only Claude Code resolves @imports, so other harnesses get the content.
