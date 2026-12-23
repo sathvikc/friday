@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="779" height="436" viewBox="0 0 779 436" role="img"><title>What Friday is doing in the background, what waits for an answer, and where a project stands</title><style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;fill:#d1d7e0;white-space:pre}.b{fill:#ffffff}.d{fill:#8b949e}.r{fill:#ff7b72}.g{fill:#56d364}.y{fill:#e3b341}.c{fill:#76e3ea}.b{font-weight:600}</style>
+<rect x=".5" y=".5" width="778" height="435" rx="10" fill="#0d1117" stroke="#3d444d"/>
+<defs><text id="l0" y="31"><tspan x="20.0" class="g">$</tspan><tspan x="36.8" textLength="109.2" class="b">friday status</tspan></text>
+<text id="l1" y="31"><tspan x="20.0" textLength="50.4" class="b">Friday</tspan><tspan x="87.2" textLength="50.4" class="d">0.10.0</tspan></text>
+<text id="l2" y="31"><tspan x="36.8" textLength="75.6" class="d">Harnesses</tspan><tspan x="146.0" textLength="285.6">GitHub Copilot, Codex, Claude Code</tspan></text>
+<text id="l3" y="31"><tspan x="20.0" textLength="142.8" class="b">In the background</tspan></text>
+<text id="l4" y="31"><tspan x="36.8" textLength="67.2" class="d">Learning</tspan><tspan x="146.0" textLength="512.4">on, starts with the next background run, nothing left to read</tspan></text>
+<text id="l5" y="31"><tspan x="36.8" textLength="58.8" class="d">Done by</tspan><tspan x="146.0" textLength="436.8">Claude Code (haiku, low effort); 0 of 40 calls today</tspan></text>
+<text id="l6" y="31"><tspan x="36.8" textLength="50.4" class="d">Agents</tspan><tspan x="146.0" textLength="218.4">late-orders, weekly-report</tspan></text>
+<text id="l7" y="31"><tspan x="20.0" textLength="126.0" class="b">Waiting for you</tspan></text>
+<text id="l8" y="31"><tspan x="36.8" textLength="42.0" class="d">Rules</tspan><tspan x="146.0" textLength="193.2">2 rules to keep or drop</tspan></text>
+<text id="l9" y="31"><tspan x="36.8" textLength="42.0" class="d">Found</tspan><tspan x="146.0" textLength="184.8">1 thing by your agents</tspan></text>
+<text id="l10" y="31"><tspan x="36.8" textLength="50.4" class="d">Answer</tspan><tspan x="146.0" textLength="92.4">one by one:</tspan><tspan x="246.8" textLength="109.2" class="c">friday review</tspan></text>
+<text id="l11" y="31"><tspan x="20.0" textLength="67.2" class="b">Projects</tspan></text>
+<text id="l12" y="31"><tspan x="36.8" textLength="84.0" class="b">price-list</tspan></text>
+<text id="l13" y="31"><tspan x="53.6" textLength="604.8">2026-12-16: March prices are in, except for cakes. Sam checks them next.</tspan></text>
+<text id="l14" y="31"><tspan x="20.0" textLength="42.0" class="b">Yours</tspan></text>
+<text id="l15" y="31"><tspan x="36.8" textLength="50.4" class="d">Topics</tspan><tspan x="146.0" textLength="84.0">newsletter</tspan></text></defs>
+<g class="f" id="f0"><use href="#l0" y="0"/><use href="#l1" y="20"/><use href="#l2" y="40"/><use href="#l3" y="80"/><use href="#l4" y="100"/><use href="#l5" y="120"/><use href="#l6" y="140"/><use href="#l7" y="180"/><use href="#l8" y="200"/><use href="#l9" y="220"/><use href="#l10" y="240"/><use href="#l11" y="280"/><use href="#l12" y="300"/><use href="#l13" y="320"/><use href="#l14" y="360"/><use href="#l15" y="380"/></g>
+</svg>
