@@ -498,6 +498,13 @@ test('a ~/.friday folder Friday did not make is left as it is', async () => {
   assert.deepEqual([fs.readdirSync(path.join(home, '.friday')).sort(), read('.codex/AGENTS.md')], [['core', 'friday.yaml'], null]);
   await cli({ ...ctx, fridayHome: path.join(home, '.friday-memory') }, 'install', 'codex');
   assert.ok(read('.friday-memory/friday.json') && read('.codex/AGENTS.md'));
+  // What Friday itself puts there before setup is Friday's.
+  for (const first of [['harness', 'new', 'acme'], ['template', '--eject']]) {
+    const own = sandbox();
+    await cli(own.ctx, ...first);
+    await cli(own.ctx, 'init');
+    assert.ok(own.read('.friday/friday.json'), first.join(' '));
+  }
 });
 
 test('doctor: chats without a single hook run mean the hooks are not working, and it says what to do', async () => {
