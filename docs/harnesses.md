@@ -217,24 +217,29 @@ Real CLIs with a throwaway HOME against a stand-in model server, reading what ea
 
 Not tried: a signed-in run, Windows and Mac by hand.
 
-## Antigravity (read 2026-12-23, not run)
+## Antigravity (its engine run 2026-12-23; the command `agy`, the app and the editor not)
 
-Google's app, its editor and the command `agy` (Antigravity CLI). From antigravity.google/docs only: `agy` is in no package registry, just Google's own installer, so nothing here has been run.
+Google's app, its editor and the command `agy` (Antigravity CLI) are one engine. `agy` comes only from Google's own site, which the machine this was built on can't reach. Google also publishes the engine by itself, inside its Python package `google-antigravity` on PyPI (0.1.24, `localharness`). That was run in throwaway homes against a stand-in model, reading what each request held. The package turns on less than `agy` does, so the last column says how each part is known.
 
-| | Antigravity |
-|---|---|
-| Global instructions | `~/.gemini/GEMINI.md` and `AGENTS.md`, the same two in `~/.gemini/config/`, and `~/.gemini/config/rules/*.md`. Each file is cut at 24,000 bytes, and all of them share 20,000 tokens |
-| Beside Gemini CLI | both read `~/.gemini/GEMINI.md`, so Friday writes one part for both. `~/.gemini` alone says neither is there: Gemini CLI is `projects.json` or `gemini`, Antigravity is `antigravity*` folders or `agy` |
-| Skills | `~/.agents/skills` |
-| Subagents | `~/.gemini/config/agents/<name>.md`, `name` and `description` required |
-| MCP | `agy mcp add <name> -- <command>`, `agy mcp remove <name>`; `~/.gemini/config/mcp_config.json` |
-| Hooks | `~/.gemini/config/hooks.json`: `{"<name>": {"<event>": [...]}}`. A plain list of handlers for `SessionStart`, `PreInvocation`, `PostInvocation` and `Stop`, with `matcher` around them for `PreToolUse` and `PostToolUse`. Timeouts are seconds, 30 by default. No event for the end of a chat |
-| What a hook is given | `conversationId`, `workspacePaths`, `modelName`, `lastUserInput`, `invocationNum`; `PreInvocation` runs before every model call, so Friday answers only the first (0) |
-| What it takes back | JSON only: `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` adds text, `{"decision": "deny", "reason"}` stops a tool call, `{"decision": "continue", "reason"}` keeps it going at `Stop`. Exit 2 blocks nothing, so Friday turns it into those |
-| Chats | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`, and the same under `antigravity` (app) and `antigravity-ide` (editor). They hold no folder, so Friday keeps the one its hook saw (`.cache/chat-folders.json`) |
-| A line in one | `type` `USER_INPUT` (the words inside `<USER_REQUEST>`) or `PLANNER_RESPONSE`, `content`, `status`. **From two other projects that read them, not from Google** (thedotmack/claude-mem PR 4058, jazzyalex agent-sessions) |
-| Background work | `agy -p` exists; not used, because its saved chats wouldn't tell Friday's own runs from the user's |
+| | Antigravity | Known from |
+|---|---|---|
+| Global instructions | `~/.gemini/GEMINI.md` reaches the model whole, as the user's global rule. Also `AGENTS.md` there, the same two in `~/.gemini/config/`, and `~/.gemini/config/rules/*.md`. Each file is cut at 24,000 bytes; all share 20,000 tokens | run, with rules turned on; the rest from docs |
+| Beside Gemini CLI | both read that file. Gemini CLI 0.74.1 and the engine in one home each got one part, worded for both. `~/.gemini` alone says neither is there: Gemini CLI is `projects.json` or `gemini`, Antigravity is `antigravity*` folders or `agy` | run |
+| Skills | `~/.agents/skills`: Friday's skills are listed to the model | the format run; that `agy` looks there, docs |
+| MCP | the engine starts `friday mcp`, lists its tools by name only, and `remember` works through `call_mcp_tool`. `agy mcp add <name> -- <command>` writes `~/.gemini/config/mcp_config.json` | the server run; the command, docs |
+| Subagents | `~/.gemini/config/agents/<name>.md` with `name`, `description`, `subagent: true`, `mainAgent: false` and `tools`. Without `tools` one can only read, so Friday writes them unless the file has `antigravity.tools` | docs, and the guide inside the engine |
+| Hooks | `~/.gemini/config/hooks.json`: `{"<name>": {"<event>": [...]}}`. A plain list of handlers for `SessionStart`, `PreInvocation`, `PostInvocation` and `Stop`, with `matcher` around them for `PreToolUse` and `PostToolUse`. Timeouts are seconds, 30 by default. No event for the end of a chat. A matcher has to match the whole name | docs, and the guide inside the engine; the Python package doesn't load the file |
+| What a hook is given | `conversationId`, `cwd`, `workspacePaths`, `modelName`, `lastUserInput`, `invocationNum`; `PreInvocation` runs before every model call, so Friday answers only the first (0) | same |
+| What it takes back | JSON: `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` adds text, `{"decision": "deny", "reason"}` stops a tool call, `{"decision": "continue", "reason"}` keeps it going at `Stop`. `{}` before a tool means the usual permission checks. Exit 2 blocks nothing, so Friday turns it into those | same |
+| Chats | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/`, and the same under `antigravity` (app, and the Python package) and `antigravity-ide` (editor). `transcript.jsonl` **cuts long messages** (`truncated_fields`); `transcript_full.jsonl` beside it doesn't, so Friday reads that | run |
+| A line in one | `type` `USER_INPUT` (the words inside `<USER_REQUEST>`) or `PLANNER_RESPONSE`, `content`, `status` | run |
+| A subagent's chat | has a folder of its own and starts with a `SYSTEM_MESSAGE` from the chat that sent it. Not the user's, so Friday skips it | run |
+| The folder of a chat | in no line except a command's `Cwd`. Friday keeps the one its hook saw (`.cache/chat-folders.json`), else takes the first command's | run |
+| Inside a command it runs | `ANTIGRAVITY_AGENT=1`, `ANTIGRAVITY_CONVERSATION_ID=<id>`; `save-conversation --session` finds the chat by it | run |
+| Background work | `agy -p` exists. Not used: its chats don't say which are Friday's own | docs |
+
+People reported in August 2026 that the app (2.5.0) and the editor (2.1.1) ran no hooks at all, only `agy` did (discuss.ai.google.dev, topics 176814 and 178288). Without hooks Friday's instructions, skills, MCP and saved chats still work; project notes at the start don't.
 
 On its first run `agy` offers to bring over Gemini CLI's settings, which can copy Friday's hooks for Gemini CLI. Friday takes those out of Antigravity's file on the next sync.
 
-To check once it runs: the first message of a chat gets project notes, `recall --deep` finds a phrase typed there, `agy mcp list` shows friday, and a `pre-tool` hook with exit 2 stops a command.
+Only `agy` itself, signed in, can show: that it finds the skills, subagents, MCP server and hooks where the docs say; that the first message of a chat gets project notes; and that a `pre-tool` hook with exit 2 stops a command.
