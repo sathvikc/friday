@@ -146,11 +146,11 @@ function projectHead(project: string | undefined, confirmAfter: number): string[
   return [
     `# Project: ${project ?? '(no project)'}`,
     '',
-    `What Friday knows about this repo, shown at the start of every session in it. Summary: where work stands, rewritten by the background job. Preferences: how you want work done here, in your words. Learned: what sessions showed, used once ${confirmAfter} sessions show it ([x]); when a later session shows it no longer holds, it is fixed in place (was: …) if that session shows what holds now, dropped ([-]) if removing it affects little, and otherwise kept in doubt ([?]) until a session settles it. Counted: commands run in several sessions. Edit or delete lines freely.`,
+    `What Friday knows about this project, shown at the start of every session in it. Summary: where work stands, rewritten by the background job. Preferences: how you want work done here, in your words. Learned: what sessions showed, used once ${confirmAfter} sessions show it ([x]); when a later session shows it no longer holds, it is fixed in place (was: …) if that session shows what holds now, dropped ([-]) if removing it affects little, and otherwise kept in doubt ([?]) until a session settles it. Counted: commands run in several sessions. Edit or delete lines freely.`,
   ];
 }
 
-const GENERATED = /^(# (Facts|Project): |Learned from your sessions\. |What Friday knows about this repo, )/;
+const GENERATED = /^(# (Facts|Project): |Learned from your sessions\. |What Friday knows about this (repo|project), )/;
 
 export function writeFacts(ctx: Ctx, project: string | undefined, f: ProjectFacts & { rest?: string[] }, confirmAfter: number): void {
   // The title and the explanation are Friday's and rewritten; anything else the user wrote stays.
@@ -468,8 +468,8 @@ export function toolCalls(file: string): ToolCall[] {
 
 /** Commands that only look around: they repeat in every session and teach nothing. */
 const LOOKING = /^(ls|ll|cat|less|more|head|tail|pwd|cd|echo|printf|grep|rg|ag|find|fd|sed|awk|wc|which|type|true|false|sleep|tree|file|stat|date|env|printenv|export|set|source|clear|history|man|diff|sort|uniq|cut|tr|xargs|jq|code|open|nl|test|\[)$/;
-/** Queries to a system: repeated, they're a tool to write, not a fact. */
-const QUERY = /^(curl|wget|http|https|xh|gh api|az|aws|gcloud|kubectl|oc|argocd|jira|glab api)\b/;
+/** Queries to a system (an address, or a command that reads one): repeated, they're a tool to write, not a fact. */
+const QUERY = /https?:\/\/|^\S+(?: [\w-]+){0,2} (?:api|get|describe|query|search)\b/;
 
 /** One comparable line per command: no `cd x &&`, no env prefixes, ids and numbers as placeholders. */
 export function normalizeCommand(cmd: string): string | undefined {
@@ -481,7 +481,7 @@ export function normalizeCommand(cmd: string): string | undefined {
   if (!c) return undefined;
   const first = c.split(' ')[0]!;
   if (LOOKING.test(first)) return undefined;
-  if (first === 'git' && !/^git (bisect|lfs)/.test(c)) return undefined; // git is always repeated; it says nothing about this repo
+  if (first === 'git' && !/^git (bisect|lfs)/.test(c)) return undefined; // git is always repeated; it says nothing about this project
   c = c
     .replace(/(-H|--header|-u|--user|--cookie|-b)\s+("[^"]*"|'[^']*'|\S+)/g, '$1 <…>')
     .replace(/\b[0-9a-f]{7,40}\b/gi, '<id>')

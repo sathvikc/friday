@@ -89,12 +89,12 @@ const teachAny: Handler = (c) => {
   }
   if (c.flag('project')) {
     const project = projectInfo(ctx.cwd, ctx.home)?.name;
-    if (!project) throw new FridayError("This folder isn't in a repo. Run it from the repo it's for, or use --topic.");
+    if (!project) throw new FridayError("This isn't a project's folder. Run it from the repo or folder it's for, or use --topic.");
     const r = teachProject(ctx, cfg.facts.confirmAfter, project, c.text());
     if (r.status === 'exists') c.say(`Friday already knows that, in ${pretty(r.file, ctx)}`);
     else {
       if (cfg.git) gitCommit(ctx, `friday: teach ${project}`);
-      c.say(`✓ Added for ${project}. Every chat in this repo starts with it.`);
+      c.say(`✓ Added for ${project}. Every chat there starts with it.`);
     }
     return 0;
   }

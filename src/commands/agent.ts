@@ -7,6 +7,7 @@ import { lastTidy } from '../curator.js';
 import { callsToday } from '../job.js';
 import { describeRunner } from '../models.js';
 import { digestLines, getProgram, programState, type Program, readPrograms, schedule } from '../programs.js';
+import { goneFromFriday } from '../gone.js';
 import { jobRunners, jobState } from '../runner.js';
 import { ago, list, plural, rows, style, table, title } from '../ui.js';
 import { backgroundCommands } from './background.js';
@@ -30,6 +31,7 @@ function listAgents(c: Call, cfg: Config): void {
   const { ctx } = c;
   const { programs, broken } = readPrograms(ctx);
   const st = programState(ctx);
+  const gone = goneFromFriday(ctx, cfg);
   c.say(title(ctx, 'Agents', 'what works in the background'));
   const open = digestLines(ctx).filter((d) => !d.done);
   const own = programs.map((p) => [p.name, state(ctx, p.enabled), schedule(p), ago(ctx, st[p.name]?.lastRun), 'yours']);
@@ -37,10 +39,11 @@ function listAgents(c: Call, cfg: Config): void {
   for (const l of table(ctx, ['Name', '', 'Runs', 'Last run', ''], [
     ['learning', state(ctx, cfg.job.enabled), `every ${plural(cfg.job.every, 'minute')}`, ago(ctx, jobState(ctx).lastRun), style(ctx, 'dim', 'learns from your chats')],
     ['tidy', state(ctx, cfg.curator.enabled), `every ${plural(cfg.curator.everyDays, 'day')}`, ago(ctx, lastTidy(ctx)), style(ctx, 'dim', 'sets aside what nobody uses')],
-    ...(activitySources(cfg).length ? [['activity', state(ctx, cfg.activity.enabled), `every ${plural(cfg.activity.every, 'minute')}`, ago(ctx, activityState(ctx).lastPoll), style(ctx, 'dim', 'logs your trackers and code hosts')]] : []),
+    ...(activitySources(cfg).length ? [['activity', state(ctx, cfg.activity.enabled), `every ${plural(cfg.activity.every, 'minute')}`, ago(ctx, activityState(ctx).lastPoll), style(ctx, 'dim', 'logs what your own tools report')]] : []),
     ...own,
   ])) c.say(l);
-  for (const p of programs) if (st[p.name]?.lastError) c.say(`  ! ${p.name}: ${st[p.name]!.lastError}`);
+  for (const p of programs) if (st[p.name]?.lastError && !gone.some((g) => g.key === `gone:agent.${p.name}`)) c.say(`  ! ${p.name}: ${st[p.name]!.lastError}`);
+  for (const g of gone) c.say(`  ! ${g.text}`);
   for (const b of broken) c.say(`  ! ${b.name} can't be read, so it doesn't run: ${b.error}`);
   const runners = jobRunners(ctx, cfg);
   c.say();

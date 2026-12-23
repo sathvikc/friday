@@ -99,7 +99,7 @@ function modelFromEnv(tool: string, env: NodeJS.ProcessEnv): string | undefined 
 }
 
 export interface ProjectInfo {
-  /** The key memory is filed under: the repo's remote as `owner/repo` (path after the host), else the main checkout's folder name. */
+  /** The key memory is filed under: the repo's remote as `owner/repo` (path after the host), else the main checkout's folder name, else the folder's. */
   name: string;
   /** What Friday called it before remotes were used (the checkout's folder name), for notes written then. */
   legacy?: string;
@@ -153,17 +153,18 @@ function remotes(config: string): Map<string, string> {
 }
 
 /**
- * Which repo a directory belongs to, read from git's own files (no git process, so hooks stay fast).
+ * Which project a directory belongs to: its repo, read from git's own files (no git process, so hooks stay fast).
  * One repo gets one key however it is checked out: every clone, worktree and fork of it shares memory.
  * - `upstream` remote first: a fork is worked on as the project it forks, so its facts, commands and
  *   conventions are the upstream's.
  * - then `origin`, then the only remote there is.
  * - no remote: the main checkout's folder name, so a linked worktree shares its clone's notes.
+ * - no repo: the folder's own name, so work that isn't in git has a project too.
  */
 export function projectInfo(cwd: string, home: string): ProjectInfo | undefined {
   let dir = path.resolve(cwd);
   for (let i = 0; i < 40; i++) {
-    if (dir === home) return undefined;
+    if (dir === home) break;
     const dotGit = path.join(dir, '.git');
     if (fs.existsSync(dotGit)) {
       const legacy = path.basename(dir);
@@ -186,10 +187,12 @@ export function projectInfo(cwd: string, home: string): ProjectInfo | undefined 
       return { name: path.basename(main), legacy };
     }
     const parent = path.dirname(dir);
-    if (parent === dir) return undefined;
+    if (parent === dir) break;
     dir = parent;
   }
-  return undefined;
+  // Not a repo: the folder itself, when it is one of the user's (not the system's, or a temporary one).
+  const at = path.resolve(cwd);
+  return at.startsWith(path.resolve(home) + path.sep) ? { name: path.basename(at) } : undefined;
 }
 
 /** The key the directory's notes are filed under (see `projectInfo`). */

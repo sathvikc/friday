@@ -10,15 +10,15 @@ import { ago, style } from './ui.js';
 /**
  * Tools: small scripts the user's agents write once and reuse, in `~/.friday/tools/<name>/`.
  *
- * Friday doesn't ship connectors for GitHub, GitLab, Bitbucket, Jira, Rally or a company's internal
- * apps: every enterprise has its own mix, and some have no tokens at all. Instead an agent explores a
+ * Friday ships no connector for any system: everyone works with their own mix, and some systems have no
+ * tokens at all. Instead an agent explores a
  * system once (skill `friday-create-tool`), then saves a script that returns only what's needed, so the
  * next question costs one call and a few hundred characters instead of pages of raw API output.
  *
  * `TOOL.md` describes the tool in front matter:
  *   description   what it returns and its arguments (shown to every tool's agent)
- *   run           the command, run from the tool's folder: `node pr-threads.mjs`
- *   system        what it talks to (free text: "GitLab", "Argo CD")
+ *   run           the command, run from the tool's folder: `node late-orders.mjs`
+ *   system        what it talks to (free text: "Orders", "Room booking")
  *   auth          token | cookie | cli | none
  *   secretEnv     the name of the token or cookie, set in ~/.friday/.env (read every run) or the environment, or
  *   secretCommand a command that prints it (a keychain lookup); either reaches the script as FRIDAY_SECRET
@@ -257,7 +257,7 @@ for (const x of data.items ?? []) console.log(JSON.stringify({ key: x.id, title:
 `;
 
 export function scaffoldTool(ctx: Ctx, name: string, o: { description?: string; system?: string; auth?: string; secretEnv?: string }): string {
-  if (!NAME_RE.test(name)) throw new FridayError('A tool name is lowercase letters, digits and dashes, like gitlab-mrs.');
+  if (!NAME_RE.test(name)) throw new FridayError('A tool name is lowercase letters, digits and dashes, like late-orders.');
   const dir = path.join(toolsDir(ctx), name);
   if (exists(path.join(dir, 'TOOL.md'))) throw new FridayError(`Tool ${name} already exists in ${dir}.`);
   const auth = (o.auth ?? 'none').toLowerCase();

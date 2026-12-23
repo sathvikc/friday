@@ -2,18 +2,18 @@
  * Memory by scope. Each is a file, applied only where it fits:
  *
  *   global    SOUL.md USER.md RULES.md MEMORY.md   in every harness's instructions, every session
- *   project   memory/projects/<repo>.md            at the start of every session in that repo
+ *   project   memory/projects/<name>.md            at the start of every session in that project
  *   topic     memory/topics/<name>.md              when a prompt mentions it, or at the start of a
- *                                                  session in a repo the topic names
+ *                                                  session in a project the topic names
  *
- * A topic is any subject or concept that cuts across repos (a system, a library, a practice):
+ * A topic is any subject or concept that cuts across projects (a system, a client, a way of working):
  *
  *   ---
- *   description: Kafka at Acme: consumers, lag, offsets
- *   when: kafka, consumer lag, offsets        # words in a prompt that bring it in
- *   projects: acme/ledger                     # optional: repos whose sessions start with it
+ *   description: The monthly newsletter: tone, length, who signs off
+ *   when: newsletter, monthly mail            # words in a prompt that bring it in
+ *   projects: acme/website                    # optional: projects whose sessions start with it
  *   ---
- *   # Kafka
+ *   # Newsletter
  *   Notes in any shape.
  *   ## Preferences                            # how the user wants this done, in their words
  *   ## Learned                                # what sessions showed, confirmed like a project's facts
@@ -38,7 +38,7 @@ export interface Topic {
   description: string;
   /** Words or phrases that bring the topic into a session when a prompt has one. */
   when: string[];
-  /** Repos whose sessions start with it. */
+  /** Projects whose sessions start with it. */
   projects: string[];
   /** The notes: everything but front matter and Friday's sections. */
   notes: string;
@@ -52,7 +52,7 @@ export const topicFile = (ctx: Ctx, name: string) => path.join(topicsDir(ctx), `
 
 export function topicName(raw: string): string {
   const name = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  if (!TOPIC_NAME.test(name)) throw new FridayError(`Not a topic name: "${raw}". Use a few words, like kafka or release-process.`);
+  if (!TOPIC_NAME.test(name)) throw new FridayError(`Not a topic name: "${raw}". Use a few words, like email or month-end.`);
   return name;
 }
 
@@ -176,7 +176,7 @@ export function topicsForPrompt(ctx: Ctx, prompt: string, max = 2): Topic[] {
     .map((x) => x.t);
 }
 
-/** Topics that name this repo (any of its names), for session start. */
+/** Topics that name this project (any of its names), for session start. */
 export function topicsForProject(ctx: Ctx, names: string[]): Topic[] {
   return listTopics(ctx).filter((t) => t.projects.some((p) => names.includes(p)));
 }

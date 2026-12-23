@@ -104,25 +104,19 @@ Run each in at least Claude Code and one other tool.
 
 ## 8. Activity log and agents
 
-Run `friday init` once first, so an existing home gets `programs/`. GitHub is off by default since 2026-12-14: for 8.1–8.4 set `"activity": {"github": true}`, or skip them and use section 9 for your own code host.
+Friday reads no system itself since 0.8.0, so these start from a tool of yours (section 9).
 
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
-| 8.1 | GitHub poll | `friday agent run activity`, then `friday agent show activity --days 14` | Your PRs, reviews and review requests from the last 14 days, each event once, dated when it happened. No errors in `friday activity status` | |
+| 8.1 | A source of yours | Ask any harness: "make a Friday tool that lists what I follow in <system>, and add it to activity.sources"; then `friday agent run activity` and `friday agent show activity --days 14` | The last 14 days, each change once, dated when it happened. No errors in `friday activity status` | |
 | 8.2 | No duplicates | `friday agent run activity` twice more, an hour apart | No new lines unless something happened | |
-| 8.3 | Merge shows up | Merge one of your PRs, wait for the next poll | `PR #n merged` on the merge day | |
-| 8.4 | GitHub Enterprise | If you use GHES: `"activity": {"github": {"host": "<host>"}}` in friday.json, `gh auth login --hostname <host>`, poll | Items from that host | |
-| 8.5 | Jira Cloud | `"activity": {"jira": {"url": "https://<site>.atlassian.net", "email": "<you>"}}`, `export JIRA_API_TOKEN=...`, poll | Your tickets; a status change logs `<KEY> is In Progress` | |
-| 8.6 | Jira Data Center | `"jira": {"url": "https://jira.<company>", "api": "server"}` with a PAT | Same as 8.5 | |
-| 8.7 | Token from keychain | `"tokenCommand": ["security", "find-generic-password", "-s", "jira", "-w"]` (macOS) with no env var | Poll works; the token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
-| 8.8 | Scheduler polls | With the job on, leave the machine for two hours | `friday activity status` shows recent polls; the job's PATH finds `gh` | |
-| 8.9 | Stale PRs | Ask any harness for an agent that flags your PRs idle 2+ days (skill friday-create-agent writes `programs/<name>.md` with `check: stale-prs`); have such a PR, `friday agent run <name>`, `friday review` | One line for it; running again adds nothing; pushing to the PR and running again ticks it "(resolved …)" | |
-| 8.10 | Review requests | Be asked to review a PR, wait 4h, ask for an agent with `check: review-requests`, `friday agent run <name>` | One line | |
-| 8.11 | Digest in sessions | Start Claude Code, Codex, Copilot CLI and Devin in turn, ask "did Friday mention anything?" | The first session that day mentions the items once; later ones don't repeat them | |
-| 8.12 | Ticket prep agent | Ask any harness for an agent that drafts a plan for each new ticket assigned to you (`check: new-tickets`, `then: prepare`), have a To Do ticket assigned, `friday agent run <name>` | `inbox/prep/<KEY>.md` with a plan from Claude Code or Codex; one call counted in `friday agent show learning` | |
-| 8.13 | Takeover | Open a PR whose title has the ticket key, run that agent again | The ticket's line is ticked "(resolved …)"; no new call | |
-| 8.14 | Proceed | In a session: "proceed with <KEY>" | The agent reads the plan, checks the ticket and branch first, and doesn't push or open a PR until you say so | |
-| 8.15 | Own check | A program with `command: ["/path/to/script"]` printing one JSON line, then one printing `{"wakeAgent": false}` | One digest line; the second leaves the digest as it was | |
+| 8.3 | Scheduler polls | With background work on, leave the machine for two hours | `friday activity status` shows recent polls | |
+| 8.4 | An agent on a tool | Ask for an agent that tells you what has waited too long in that system; `friday agent run <name>`, `friday review` | A line per item; running again adds nothing; dealing with one and running again ticks it "(resolved …)" | |
+| 8.5 | One that prepares | Ask for one that drafts something for each new item; `friday agent run <name>` | `inbox/prep/<item>.md`, written with the details the tool printed; one call counted in `friday agent show learning` | |
+| 8.6 | Go ahead | In a session: "go ahead with <item>" | It reads the plan, checks where the item stands, and does only what you said | |
+| 8.7 | Digest in sessions | Start Claude Code, Codex, Copilot CLI and Devin in turn, ask "did Friday mention anything?" | The first session that day mentions the items once; later ones don't repeat them | |
+| 8.8 | A home from before 0.8.0 | Update a home with `activity.github`, `activity.jira` or an agent with `check: stale-prs` on | `friday status` says what stopped and what to ask your harness for; nothing in your files changed | |
+| 8.9 | Projects without a repo | In a folder that isn't a repo, `friday teach --project "dates are day first here"`, start a chat there | The chat knows it; a chat in another folder doesn't | |
 
 ## 9. Tools for your systems
 
@@ -130,7 +124,7 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 
 | # | Check | How | Expected | Result |
 |---|---|---|---|---|
-| 9.1 | Token tool for your code host | In Claude Code: "make a Friday tool that lists my open merge requests on <GitLab/Bitbucket URL>" | It uses skill friday-create-tool, runs `friday tool add`, asks you to put the token in the env var it names, explores once, and `friday tool run <name>` prints one short line per MR. The token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
+| 9.1 | Token tool for a system of yours | In Claude Code: "make a Friday tool that lists <what you check by hand> in <system URL>" | It uses skill friday-create-tool, runs `friday tool add`, asks you to put the token in the env var it names, explores once, and `friday tool run <name>` prints one short line per item. The token is nowhere in `~/.friday` (`grep -r <first 6 chars> ~/.friday`) | |
 | 9.2 | Lean output | Ask for a tool that reads one PR's review comments, human vs bot | A line per comment with author, bot flag, path, line, text; compare its size with the raw API (`wc -c`). Expect well under a tenth | |
 | 9.3 | Cookie tool, keychain | For Argo CD or another internal app your company allows: copy the session cookie from the browser's dev tools into the keychain (`security add-generic-password -s argo -a me -w '<cookie>'`), then ask for a tool with `secretCommand: ["security", "find-generic-password", "-s", "argo", "-w"]` | It calls the app's JSON API (the one the page calls in the Network tab), not HTML. Works with no env var | |
 | 9.4 | Expired cookie | Sign out of the app in the browser, run the tool | `... didn't accept the session cookie (sign in again in the browser, then refresh it ...)`; `friday tool list` shows the error | |
@@ -141,7 +135,7 @@ Unit tests cover the tool runner, the queue and the drafting prompt with fake ru
 | 9.9 | Draft quality | Read the drafted script | Read-only calls to the host in the note only, secret from `FRIDAY_SECRET`, exit 3 on 401/403/redirect, only the fields the note named | |
 | 9.10 | Approve | `friday tool run <name> <args>`, then `friday tool approve <name>` | The tool appears in `friday harness show claude --instructions` under "Tools for the user's systems"; drafts never do | |
 | 9.11 | Reject | `friday tool reject <name>` on another draft, then note the same idea again from an agent | The folder is gone; the agent is told it was turned down | |
-| 9.12 | Tool as a source | Add `{"id": "gitlab", "tool": "<name>"}` to `activity.sources`, with the tool printing `key`, `title`, `state`, `kind: "pr"`, `roles: ["author"]`, `created`, `updated` | `friday agent run activity` logs your MRs; `stale-prs` raises one left idle | |
+| 9.12 | Tool as a source | Add `{"id": "<name>", "tool": "<name>"}` to `activity.sources`, with the tool printing `key`, `title`, `state`, `kind`, `created`, `updated` | `friday agent run activity` logs the changes | |
 | 9.13 | Secret at runtime | With the job scheduled and an agent session open, put a fresh cookie in `~/.friday/.env` (`ARGO_COOKIE=...`), then run the tool from the agent and wait for the next `job run` | Both use the new value with nothing restarted; `git -C ~/.friday status` doesn't list `.env` | |
 
 ## 10. Agents, the weekly tidy, abilities

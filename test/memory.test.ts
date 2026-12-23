@@ -111,16 +111,15 @@ test('search: stems word forms, expands abbreviations, ranks by coverage then BM
   const docs = [
     { text: 'ledger ledger ledger notes' },
     { text: 'Ledger API keeps a 50 connection pool' },
-    { text: 'Payments deployment runs on k8s' },
+    { text: 'Payments deployment docs' },
     { text: 'The db is Postgres 16' },
   ];
   assert.deepEqual(rank(docs, 'ledger pool').map((r) => r.index), [1, 0], 'both terms beat one term repeated');
   assert.deepEqual(rank(docs, 'deploying payments').map((r) => r.index), [2]);
-  assert.deepEqual(rank(docs, 'kubernetes').map((r) => r.index), [2], 'synonym');
-  assert.deepEqual(rank(docs, 'database').map((r) => r.index), [3], 'synonym');
+  assert.deepEqual(rank(docs, 'documentation').map((r) => r.index), [2], 'abbreviation');
   assert.deepEqual(rank(docs, 'conn').map((r) => r.index), [1], 'prefix');
   assert.deepEqual(rank(docs, 'conn', { exact: true }), [], 'exact mode: no prefixes');
-  assert.deepEqual(rank(docs, 'kubernetes', { exact: true }), [], 'exact mode: no synonyms');
+  assert.deepEqual(rank(docs, 'documentation', { exact: true }), [], 'exact mode: no abbreviations');
   assert.deepEqual(rank([{ text: 'pool A', weight: 1 }, { text: 'pool B', weight: 1.3 }], 'pool').map((r) => r.index), [1, 0], 'weight breaks ties');
 });
 
@@ -134,11 +133,11 @@ test('recall: newer journal entries outrank older ones; forget only deletes exac
   assert.ok(found[0]!.includes('now 50'), found.join('\n'));
   assert.ok(found[1]!.includes('was 20'));
 
-  put(path.join(home, '.friday/memory/journal/2026-12-05.md'), '# 2026-12-05\n\n- 10:00 [cli] k8s cluster upgraded\n');
-  await cli(ctx, 'forget', 'kubernetes', '--yes');
-  assert.ok(read('.friday/memory/journal/2026-12-05.md')!.includes('k8s cluster'), 'synonyms never delete');
+  put(path.join(home, '.friday/memory/journal/2026-12-05.md'), '# 2026-12-05\n\n- 10:00 [cli] docs cluster upgraded\n');
+  await cli(ctx, 'forget', 'documentation', '--yes');
+  assert.ok(read('.friday/memory/journal/2026-12-05.md')!.includes('docs cluster'), 'abbreviations never delete');
   await cli(ctx, 'forget', 'clusters', '--yes');
-  assert.ok(!read('.friday/memory/journal/2026-12-05.md')!.includes('k8s cluster'), 'stems do');
+  assert.ok(!read('.friday/memory/journal/2026-12-05.md')!.includes('docs cluster'), 'stems do');
 });
 
 test('git history: every change is committed and undo reverts it', async (t) => {
@@ -1078,7 +1077,10 @@ test('projects: one key per repo from its remote, shared by clones, worktrees an
   fs.mkdirSync(path.join(home, 'hotfix'));
   fs.writeFileSync(path.join(home, 'hotfix', '.git'), 'gitdir: ../work/ledger/.git/worktrees/hotfix\n');
   assert.equal(projectInfo(path.join(home, 'hotfix'), home)!.name, 'acme/ledger-api');
-  assert.equal(projectInfo(path.join(home, 'nowhere'), home), undefined);
+  // Work that isn't in git has a project too: the folder. Home itself and folders outside it have none.
+  assert.deepEqual(projectInfo(path.join(home, 'Clients', 'Harbor Cafe'), home), { name: 'Harbor Cafe' });
+  assert.equal(projectInfo(home, home), undefined);
+  assert.equal(projectInfo(path.join(path.dirname(home), 'elsewhere'), home), undefined);
 });
 
 test('projects: notes kept under the old folder name move to the repo key and still reach sessions', async () => {
@@ -1194,7 +1196,7 @@ test('scopes: a project preference reaches sessions in that repo only', async ()
   assert.match(file, /^# Project: ledger$/m);
   assert.match(file, /## Preferences\n- Use pnpm here, never npm\n/);
   assert.ok(!read('.friday/RULES.md')!.includes('pnpm'), 'not global');
-  await assert.rejects(cli({ ...ctx, cwd: home }, 'teach', '--project', 'x'), /isn't in a repo/);
+  await assert.rejects(cli({ ...ctx, cwd: home }, 'teach', '--project', 'x'), /isn't a project's folder/);
 
   const cfg = loadConfig(ctx);
   setSummary(ctx, cfg.facts.confirmAfter, 'ledger', 'Pool raised to 50; the migration PR waits on review.', '2026-12-07');

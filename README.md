@@ -62,7 +62,7 @@ friday harness add codex                   # put Friday in another harness
 friday agent add "every Friday at 4, remind me to write my report"
 friday agent                               # what works in the background, and when it last ran
 friday agent update learning               # who does background work: harness, model, effort
-friday skill remove deploy                 # kept aside, and `friday undo` brings it back
+friday skill remove month-end              # kept aside, and `friday undo` brings it back
 ```
 
 The same goes for `tool`, `server`, `topic`, `project` and `backup`.

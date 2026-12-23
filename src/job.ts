@@ -287,21 +287,21 @@ Use no tools and read no files: everything you need is below. Answer with JSON o
 - summary: ${project ? `where work in ${project} stands after ${many ? 'these conversations' : 'this conversation'}, in 1 to 3 plain sentences (what was done, what is in progress, what is next or blocked), carrying forward what still holds from "Where work stood" below. It replaces the last one. Empty when ${many ? 'they' : 'it'} changed nothing about the project's work.` : 'leave empty.'}
 
 - notes: decisions, facts about systems, fixes and their causes, things learned. One specific line each (names, numbers, paths), written as a dated fact, not an order${many ? ', as {"session": <number>, "text": "..."}' : ''}. At most ${many ? 4 + 2 * sessions.length : 6}.
-- topics: facts about a subject or concept that holds beyond this repo (a system, a library, a service, a practice), as {"topic": "<kebab-name>", "text": "..."}. Use a name from "Topics" below when one fits; a new name starts a new topic. Facts only about this repo go under notes. At most 3.
+- topics: facts about a subject or concept that holds beyond this project (a system, a client, a product, a way of working), as {"topic": "<kebab-name>", "text": "..."}. Use a name from "Topics" below when one fits; a new name starts a new topic. Facts only about this project go under notes. At most 3.
 - confirms: numbers of "Learned so far" facts that ${many ? 'these conversations show' : 'this conversation shows'} again (the same command, path, cause or decision still holds). A note that repeats a learned fact goes here, not under notes.
 - contradicts: "Learned so far" facts that ${many ? 'these conversations show' : 'this conversation shows'} are no longer true (a command changed, a decision was reversed), as {"n": <number>, "now": "<the fact as it holds now>", "impact": "none" | "minor" | "major", "why": "<what changed, a few words>"}. Each fact was learned for a reason, so fix it when you can: give "now" whenever ${many ? 'they show' : 'it shows'} what holds instead, and don't repeat it under notes. Without "now", "impact" is what removing the fact would affect: "none" or "minor" when nothing still depends on it, "major" when work, a command or a decision would go wrong without it. Only when ${many ? 'they show' : 'it shows'} it plainly.
 - open: work left unfinished or promised for later, as a short task. Only what is still open at the end. At most 3.
 - closed: tasks from "Open tasks" below that ${many ? 'these conversations' : 'this conversation'} finished, copied exactly.
-- conventions: how this repo wants work done, when the conversation shows it (commit message style, branch names, PR template, test or release steps). At most 2.
+- conventions: how work in this project is done, when the conversation shows it (names and formats, the order of steps, what has to be checked, who says yes). At most 2.
 - user: lasting facts about the user (their role, their team, what they work on and with, what they're responsible for), as {"text": "...", "evidence": "<their exact words>", "replaces": <number, only when it corrects a numbered line of "About the user so far">}. Say what they said, whatever their job is; never guess it. At most 2.
 - memory: a fact about their work that nearly every later session in any harness needs (a system or a place everything of theirs runs through, a name they always use), in the same shape. Rare: most facts go under notes or topics. At most 1.
 - soul: how they want the AI to come across to them (tone, length, manner), when they said so, in the same shape. At most 1.
-- rules: preferences the user stated for how AI harnesses should do the work ("always…", "never…", "I prefer…"), as {"text": "...", "evidence": "<their exact words>", "scope": "global" | "project" | "<topic name>"}. scope is where they meant it: everywhere ("global"), only in this repo ("project", e.g. "in this repo…", or a rule about this codebase), or only for one subject in any repo (a topic name, e.g. "with Kafka, always…"). When unsure, "global". At most 2.
+- rules: preferences the user stated for how AI harnesses should do the work ("always…", "never…", "I prefer…"), as {"text": "...", "evidence": "<their exact words>", "scope": "global" | "project" | "<topic name>"}. scope is where they meant it: everywhere ("global"), only in this project ("project", e.g. "in this project…", or a rule about what is in it), or only for one subject in any project (a topic name, e.g. "in emails, always…"). When unsure, "global". At most 2.
 - ideas: work done by hand that could be kept, only when it plainly repeats (the same steps twice, the same question to a system again and again, something checked on a schedule by hand), as {"kind": "skill" | "tool" | "agent", "name": "<kebab-name>", "why": "<what it saves, and how often it came up>"}. A skill keeps steps, a tool answers a question about one of their systems, an agent checks or prepares something without them. At most 1.
 
 Only what the conversation shows. For user, memory, soul and rules, evidence must be copied word for word from a "User:" line: their own message, never the assistant's suggestion or text they pasted from somewhere else. Without such a line, leave it out.
 
-Do not capture: small talk, routine steps, guesses, anything the repo or its history already records, anything already listed under "Known", secrets (tokens, passwords, keys, connection strings), or personal details about anyone. When a later session changes an earlier decision, keep only the latest. Empty lists are a good answer: most sessions have little worth keeping.
+Do not capture: small talk, routine steps, guesses, anything the project's own files or history already record, anything already listed under "Known", secrets (tokens, passwords, keys, connection strings), or personal details about anyone. When a later session changes an earlier decision, keep only the latest. Empty lists are a good answer: most sessions have little worth keeping.
 
 Known:
 ${known.notes.map((n) => `- ${n}`).join('\n') || '(nothing yet)'}
@@ -327,7 +327,7 @@ export interface Distilled {
   summary?: string;
   /** `session` is the 1-based session in the batch the note came from. */
   notes: Array<{ session: number; text: string }>;
-  /** Facts about a subject or concept beyond this repo, filed under that topic. */
+  /** Facts about a subject or concept beyond this project, filed under that topic. */
   topics?: Array<{ topic: string; text: string }>;
   /** 1-based numbers into the "Learned so far" facts the prompt showed. */
   confirms?: number[];

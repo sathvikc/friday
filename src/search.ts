@@ -70,28 +70,18 @@ export function queryTerms(query: string): string[] {
   return [...new Set(tokenize(query))];
 }
 
-// Common abbreviations in engineering notes. Kept small: every group widens recall for everyone.
+// Everyday abbreviations only: every group widens recall for everyone, and the words of one trade belong to nobody else.
 const SYNONYM_GROUPS = [
-  ['auth', 'authentication', 'authn', 'login'],
-  ['authz', 'authorization', 'permission'],
-  ['db', 'database'],
-  ['pg', 'postgres', 'postgresql'],
-  ['k8s', 'kubernetes', 'kube'],
   ['config', 'configuration'],
-  ['repo', 'repository'],
-  ['env', 'environment'],
-  ['deps', 'dependency'],
-  ['perf', 'performance', 'latency'],
-  ['prod', 'production'],
-  ['ts', 'typescript'],
-  ['js', 'javascript'],
-  ['py', 'python'],
-  ['err', 'error'],
-  ['msg', 'message'],
   ['docs', 'documentation'],
-  ['infra', 'infrastructure'],
-  ['deploy', 'deployment'],
-  ['test', 'testing'],
+  ['info', 'information'],
+  ['msg', 'message'],
+  ['mtg', 'meeting'],
+  ['appt', 'appointment'],
+  ['dept', 'department'],
+  ['approx', 'approximately'],
+  ['admin', 'administrator'],
+  ['photo', 'photograph'],
 ];
 
 const SYNONYMS = new Map<string, string[]>();

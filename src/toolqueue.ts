@@ -67,7 +67,7 @@ function writeQueue(ctx: Ctx, items: QueueItem[]): void {
 
 /** Note an idea. The same name again adds to its note and count; a rejected or existing tool isn't proposed again. */
 export function wantTool(ctx: Ctx, name: string, note: string): { item: QueueItem; added: boolean; message: string } {
-  if (!NAME_RE.test(name)) throw new FridayError('A tool name is lowercase letters, digits and dashes, like gitlab-mr-threads.');
+  if (!NAME_RE.test(name)) throw new FridayError('A tool name is lowercase letters, digits and dashes, like late-orders.');
   const scrubbed = scrubSecrets(note);
   if (scrubbed.count) throw new FridayError('The note looks like it holds a token, cookie or password. Describe the call without it.');
   const text = clean(note);
@@ -126,15 +126,15 @@ or, when the note doesn't name the system's address, the calls or the fields nee
 {"skip": "<what is missing, in one line>"}
 
 The script:
-- A Node 22 ES module, no packages: built-in fetch for HTTP, or child_process to call a CLI the note says the user already uses (gh, glab, az, kubectl).
+- A Node 22 ES module, no packages: built-in fetch for HTTP, or child_process to call a command the note says the user already uses.
 - Read only: GET requests or read commands. Nothing that creates, changes, approves or deletes.
 - The address comes from the note. Never invent hosts, tokens or field names the note doesn't show.
 - A token or session cookie arrives in process.env.FRIDAY_SECRET; never write one into the script. For a token send it as the system expects (usually Authorization: Bearer); for a cookie send it as the Cookie header. Use redirect: "manual"; on 401, 403 or a redirect, print why to stderr and exit with code 3.
-- Arguments come from process.argv.slice(2), as the note's question needs (an id, a repo, a date).
+- Arguments come from process.argv.slice(2), as the note's question needs (an id, a name, a date).
 - Print only what answers the question: one compact JSON object per line with just the needed fields, or short text lines. No raw responses, no pretty printing, no bot noise the note says to drop.
 - Short: under 80 lines.
 
-description: what it prints and its arguments, in one line. system: what it talks to. secretEnv: an UPPER_SNAKE environment variable name for the secret, empty for cli or none. args: a usage line like "<project> <mr-number>".`;
+description: what it prints and its arguments, in one line. system: what it talks to. secretEnv: an UPPER_SNAKE environment variable name for the secret, empty for cli or none. args: a usage line like "<client> <days>".`;
 }
 
 export interface Drafted {

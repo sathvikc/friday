@@ -1,3 +1,4 @@
+import { goneFromFriday } from './gone.js';
 import { type Ctx, pretty } from './context.js';
 import { type Config, configPath, configProblems, editedByHand } from './config.js';
 import { loadAdapters } from './adapters/registry.js';
@@ -45,6 +46,7 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   for (const p of wrong) bad(p);
   if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
   if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
+  for (const g of goneFromFriday(ctx, cfg)) bad(g.text);
   if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday agent update learning`');
 
   for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.adapter, true)) bad(howToInstall(ctx, r.adapter));

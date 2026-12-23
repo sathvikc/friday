@@ -43,7 +43,6 @@ or, when it needs something that isn't listed under "look", or has to change or 
 - hours: the hours it may start in, like 8-10 for "in the morning", or empty for any time.
 - days: like mon-fri or fri, or empty for every day.
 - look: what it checks first. One of:${tools.map((t) => `\n  - "tool:${t.name}": ${quote(t.description)}`).join('')}
-  - "stale-prs", "review-requests", "new-tickets": the user's own open pull requests nobody touched, ones waiting for their review, tickets assigned to them and not started
   - "": nothing. The agent is a standing job, like a reminder, or a text to prepare from what is in "steps" alone. It can't look anything up.
 - args: words to pass to the tool, usually none.
 - then: "digest" lists what it found, or reminds. "prepare" also has an AI write something for each item by following "steps"; that AI has no tools and sees only the item.
@@ -74,7 +73,7 @@ export function parseDraftAgent(ctx: Ctx, answer: string, current?: Program): Ag
   const look = line(a.look, 80);
   const tool = look.startsWith('tool:') ? look.slice(5).trim() : '';
   if (tool && !activeTools(ctx).some((t) => t.name === tool && !t.writes)) throw new FridayError(`The model named a tool that isn't there: ${tool}`);
-  if (look && !tool && !['stale-prs', 'review-requests', 'new-tickets'].includes(look)) throw new FridayError(`The model named a check that isn't there: ${look}`);
+  if (look && !tool) throw new FridayError(`The model named a check that isn't there: ${look}`);
   const prepare = a.then === 'prepare';
   const steps = String(a.steps ?? '').replace(/^---$/gm, '').trim().slice(0, 4000);
   // An agent with a command of its own keeps it: only the user changes what runs.
@@ -86,7 +85,7 @@ export function parseDraftAgent(ctx: Ctx, answer: string, current?: Program): Ag
     `every: ${every}`,
     ...(hours ? [`hours: ${hours}`] : []),
     ...(days ? [`days: ${days}`] : []),
-    ...(tool ? [`tool: ${tool}`, ...(args.length ? [`args: ${JSON.stringify(args)}`] : [])] : look ? [`check: ${look}`] : command ? [`command: ${command}`] : []),
+    ...(tool ? [`tool: ${tool}`, ...(args.length ? [`args: ${JSON.stringify(args)}`] : [])] : command ? [`command: ${command}`] : []),
     `then: ${prepare ? 'prepare' : 'digest'}`,
     ...(!look && !command && line(a.title) ? [`title: ${line(a.title).replace(/\s#/g, ' ')}`] : []),
     ...Object.entries(current?.options ?? {}).filter(([k]) => !ASKED.includes(k)).map(([k, v]) => `${k}: ${v}`),

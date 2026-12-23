@@ -20,6 +20,7 @@ import { statusLines } from '../status.js';
 import { buildQueuedTools } from '../toolqueue.js';
 import { list, plural, style, title } from '../ui.js';
 import { filesWritten } from './build.js';
+import { goneFromFriday, tellOnce } from '../gone.js';
 import { afterChange, findTool, parseRunner } from './shared.js';
 
 const status: Handler = (c) => {
@@ -165,14 +166,16 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
   if (scheduled) c.say(`\n${ctx.now().toISOString()}`);
   else c.say(title(ctx, 'Background round'));
   try {
-    await part('Activity', async () => {
-      const a = await pollActivity(ctx, cfg);
+    await part('Activity', () => {
+      const a = pollActivity(ctx, cfg);
       if (a.polled) c.say(`  ✓ Activity: ${plural(a.logged, 'new event')} in ${plural(a.items, 'item')}`);
       for (const [k, v] of Object.entries(a.errors)) c.say(`  ! ${k}: ${v}`);
+      // An agent's own line below says why it stopped.
+      for (const g of goneFromFriday(ctx, cfg)) if (tellOnce(ctx, g) && g.key.startsWith('gone:activity.')) c.say(`  ! ${g.text}`);
     });
-    await part('Programs', () => {
+    await part('Agents', () => {
       for (const r of runPrograms(ctx, cfg).filter((x) => x.ran || x.error)) {
-        if (r.ran) c.say(`  ✓ ${r.name}${r.late ? ', late' : ''}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
+        if (r.ran && (!r.error || r.raised.length)) c.say(`  ✓ ${r.name}${r.late ? ', late' : ''}: ${r.raised.length ? `found ${plural(r.raised.length, 'thing')}` : 'nothing new'}${r.resolved ? `, ${r.resolved} solved` : ''}${r.prepared ? `, ${plural(r.prepared, 'plan')} ready` : ''}`);
         if (!r.error) continue;
         failed = true;
         c.say(`  ! ${r.name}: ${r.error}`);
@@ -265,7 +268,7 @@ const activity: Handler = async (c) => {
   const cfg = loadConfig(ctx);
   const part = c.part(['log', 'poll', 'status'], 'log');
   if (part === 'poll') {
-    const a = await pollActivity(ctx, cfg, { force: true });
+    const a = pollActivity(ctx, cfg, { force: true });
     c.say(`✓ ${plural(a.logged, 'new event')} in ${plural(a.items, 'item')}`);
     for (const [k, v] of Object.entries(a.errors)) c.say(`! ${k}: ${v}`);
     return Object.keys(a.errors).length ? 1 : 0;
@@ -291,7 +294,7 @@ const program: Handler = async (c) => {
     return 0;
   }
   // The check reads what the last look at the sources found, so look first.
-  await pollActivity(ctx, cfg, { force: true });
+  pollActivity(ctx, cfg, { force: true });
   if (!takeLock(ctx, 'run')) throw new FridayError('A background round is running. Try again when it ends.');
   let r: ReturnType<typeof runProgram>;
   try {
@@ -300,7 +303,7 @@ const program: Handler = async (c) => {
     releaseLock(ctx, 'run');
   }
   if (r.error) c.say(`! ${r.error}`);
-  c.say(r.raised.length ? `✓ Found ${plural(r.raised.length, 'thing')}:` : `✓ Nothing new${r.resolved ? `, ${r.resolved} solved` : ''}`);
+  if (!r.error || r.raised.length) c.say(r.raised.length ? `✓ Found ${plural(r.raised.length, 'thing')}:` : `✓ Nothing new${r.resolved ? `, ${r.resolved} solved` : ''}`);
   for (const t of r.raised) c.say(`  - ${t}`);
   if (cfg.git && (r.raised.length || r.resolved)) gitCommit(ctx, `friday: agent ${p.name}`);
   return r.error ? 1 : 0;

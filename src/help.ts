@@ -110,7 +110,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         about: 'Add a note to today\'s journal',
         usage: ['remember "<note>"', 'remember -'],
         options: [['--tag <tag>', 'Tag the note; repeat it for more']],
-        examples: [['remember "Ledger moves to Postgres 17 in March"', '']],
+        examples: [['remember "Prices go up in March"', '']],
         see: ['teach', 'recall'],
       },
       {
@@ -121,7 +121,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
           ['--deep', 'Search past chats even when memory has an answer'],
           ['--limit <n>', 'Most results to show (20)'],
         ],
-        examples: [['recall "ledger postgres"', 'Two to four keywords work best']],
+        examples: [['recall "march prices"', 'Two to four keywords work best']],
         see: ['remember', 'forget'],
       },
       {
@@ -131,7 +131,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         usage: ['teach "<what>"', 'teach --project "<what>"', 'teach --topic <name> "<what>"', 'teach --skill <name> --description "<when>" -'],
         options: [
           ['--as user|rule|memory', 'About you, how to work, or a fact; worked out from the words when left out'],
-          ['--project', 'Only in the repo you are in'],
+          ['--project', 'Only in the project you are in: its repo, or else the folder'],
           ['--topic <name>', 'Only when a prompt is about this subject'],
           ['--skill <name>', 'Keep steps as a skill every harness can follow'],
           ['--description <when>', 'With --skill: when to use it'],
@@ -140,7 +140,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         examples: [
           ['teach "I lead the support team"', ''],
           ['teach "always answer in short paragraphs"', ''],
-          ['teach --topic kafka "use the shared consumer settings"', ''],
+          ['teach --topic email "sign with my first name"', ''],
         ],
         see: ['edit', 'topic', 'forget'],
       },
@@ -180,7 +180,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
         options: [
           ['--description <text>', 'With add: what it covers'],
           ['--when "<a, b>"', 'With add: words that bring it in'],
-          ['--projects <owner/repo,...>', 'With add: repos whose sessions always start with it'],
+          ['--projects <name,...>', 'With add: projects whose sessions always start with it'],
           ['--yes', "With remove: don't ask first"],
         ],
         see: ['teach'],
@@ -201,7 +201,7 @@ export const GROUPS: Array<{ name: string; commands: Command[] }> = [
           ['--all', 'With show: also what it dropped'],
           ['--yes', "With remove: don't ask first"],
         ],
-        examples: [['teach --project "tests run with npm run check"', 'Add to the one you are in']],
+        examples: [['teach --project "dates are day first"', 'Add to the one you are in']],
         see: ['teach', 'topic'],
       },
     ],
@@ -442,7 +442,7 @@ const UNLISTED: Command[] = [
   {
     name: 'activity',
     now: (p) => (p[0] === 'poll' ? 'agent run activity' : 'agent show activity'),
-    about: 'What happened in your trackers and code hosts',
+    about: 'What happened in your systems, as your own tools report it',
     usage: ['activity', 'activity poll', 'activity status'],
     parts: [
       ['poll', 'Look now'],

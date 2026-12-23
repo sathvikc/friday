@@ -38,7 +38,7 @@ const MARK = 'friday-managed';
 
 export function parseSubagent(file: string, raw: string): Subagent {
   const name = path.basename(file, '.md');
-  if (!NAME_RE.test(name)) throw new FridayError(`${file}: name it in lower case with dashes (like security-review.md)`);
+  if (!NAME_RE.test(name)) throw new FridayError(`${file}: name it in lower case with dashes (like fact-checker.md)`);
   const { opts, body } = parseFrontMatter(raw);
   if (!opts.description) throw new FridayError(`${file}: add a description (when the tool should hand this agent work)`);
   if (!body) throw new FridayError(`${file}: write the agent's instructions under the front matter`);

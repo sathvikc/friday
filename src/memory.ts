@@ -175,7 +175,7 @@ export function skillName(name: string): string {
 
 export function teachSkill(ctx: Ctx, rawName: string, description: string, body: string): { name: string; file: string } {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(rawName)) {
-    throw new FridayError('Skill names must be lowercase letters, digits and single dashes, e.g. deploy-payments.');
+    throw new FridayError('Skill names must be lowercase letters, digits and single dashes, like weekly-report.');
   }
   const name = skillName(rawName);
   if (name.length > 64) throw new FridayError(`"${name}" is longer than 64 characters (the skill name limit).`);
@@ -249,11 +249,11 @@ function searchableFiles(ctx: Ctx, includeSoul: boolean): string[] {
   const files = keys.map((k) => curatedPath(ctx, k));
   const topics = topicsDir(ctx);
   for (const f of listDir(topics)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(topics, f));
-  // Project files: preferences taught for one repo and what its sessions showed, so recall finds them and forget reaches them.
+  // Project files: preferences taught for one project and what its sessions showed, so recall finds them and forget reaches them.
   const projects = projectsDir(ctx);
   for (const f of listDir(projects)) if (f.endsWith('.md') && f !== 'README.md') files.push(path.join(projects, f));
   for (const f of listDir(journalDir(ctx)).reverse()) if (f.endsWith('.md')) files.push(path.join(journalDir(ctx), f));
-  // The activity log (GitHub, Jira): what the user did, dated, written without a model.
+  // The activity log: what the user's own tools reported, dated, written without a model.
   const activity = activityDir(ctx);
   for (const f of listDir(activity).reverse()) if (/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) files.push(path.join(activity, f));
   if (includeSoul) {

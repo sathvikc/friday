@@ -49,66 +49,25 @@ export const appendTo = (file: string, body: string) => {
   fs.appendFileSync(file, body);
 };
 
-/** The programs Friday used to ship, now examples a user's agent would write (skill friday-create-agent). */
-export const EXAMPLE_PROGRAMS: Record<string, string> = {
-  'programs/stale-prs.md': `---
-enabled: true
-every: 4h
-hours: 9-18
-days: mon-fri
-check: stale-prs
-stale: 2
-ignore: 60
-then: digest
-remind: 24
----
-<!-- Your open PRs that nobody touched for \`stale\` days, most recent first. PRs idle for \`ignore\` days or
-     more count as left on purpose (0 keeps them all). Add \`drafts: true\` to include drafts. -->
-`,
-
-  'programs/review-requests.md': `---
-enabled: true
-every: 2h
-hours: 9-18
-days: mon-fri
-check: review-requests
-wait: 4
-ignore: 60
-then: digest
-remind: 24
----
-<!-- Open PRs waiting on your review for \`wait\` hours; requests idle for \`ignore\` days or more are skipped. -->
-`,
-
-  'programs/sprint-start.md': `---
-enabled: false
-every: 1h
-hours: 8-18
-days: mon-fri
-check: new-tickets
-then: prepare
-max: 3
-remind: 72
----
-<!-- Tickets assigned to you that nobody started (needs a tracker in activity.sources: items with kind "ticket",
-     phase "new" and a ref like ABC-12). Turning this on spends
-     model calls from the job's daily budget: one per ticket. A ticket you move or open a PR for resolves. -->
-For each ticket, write:
-1. What it asks for, in two or three sentences, and the acceptance criteria if it has them.
-2. Questions to settle before starting, if any (vague requirements, missing designs, dependencies).
-3. A plan: the likely repo and area, the steps, the tests to add, and a branch name in the repo's convention if the ticket shows one.
-4. Risks and what to check first.
-End with: "Reply proceed, open a PR, or ask for approval."
-`,
-
-};
-
-export function writeExamplePrograms(home: string): void {
-  for (const [rel, body] of Object.entries(EXAMPLE_PROGRAMS)) {
-    fs.mkdirSync(path.dirname(path.join(home, '.friday', rel)), { recursive: true });
-    put(path.join(home, '.friday', rel), body);
+/**
+ * Two agents as a user's AI would write them (skill friday-create-agent), each with a tool of its own. The tool prints
+ * what `open.json` in its folder holds, so a test changes what it finds by writing that file (`finds`).
+ */
+export function writeExampleAgents(home: string): void {
+  const f = path.join(home, '.friday');
+  for (const tool of ['late-orders', 'new-requests']) {
+    makeTool(home, tool, '', "import fs from 'node:fs'; for (const x of JSON.parse(fs.readFileSync('open.json', 'utf8'))) console.log(JSON.stringify(x));\n");
+    finds(home, tool, []);
   }
+  put(path.join(f, 'programs/late-orders.md'), '---\nenabled: true\nevery: 4h\nhours: 9-18\ndays: mon-fri\ntool: late-orders\nremind: 24\n---\n');
+  put(
+    path.join(f, 'programs/new-requests.md'),
+    '---\nenabled: false\nevery: 1h\nhours: 8-18\ndays: mon-fri\ntool: new-requests\nthen: prepare\nmax: 3\nremind: 72\n---\nFor each request, write what it asks for and a first reply.\n',
+  );
 }
+
+/** What an example agent's tool finds from now on. */
+export const finds = (home: string, tool: string, items: object[]): void => put(path.join(home, '.friday/tools', tool, 'open.json'), JSON.stringify(items));
 
 export const SNAP_DIR = path.join(process.cwd(), 'test', 'snapshots');
 
@@ -135,19 +94,18 @@ export async function snapshotHome(): Promise<{ ctx: Ctx }> {
   return { ctx };
 }
 
-export const pr = (over: Partial<Item> = {}): Item => ({
-  key: 'github:acme/ledger#12',
-  source: 'github',
-  kind: 'pr',
-  scope: 'acme/ledger',
+/** One thing a source of the user's follows. */
+export const order = (over: Partial<Item> = {}): Item => ({
+  key: 'shop:12',
+  source: 'shop',
+  kind: 'order',
+  scope: 'Harbor Cafe',
   ref: '#12',
-  title: 'feat(pool): raise pgbouncer to 50',
+  title: 'Forty chairs',
   state: 'open',
-  phase: 'active',
-  url: 'https://github.com/acme/ledger/pull/12',
+  url: 'https://shop.example/orders/12',
   created: '2026-12-01T10:00:00Z',
   updated: '2026-12-02T10:00:00Z',
-  roles: ['author'],
   ...over,
 });
 

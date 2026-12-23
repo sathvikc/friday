@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
+import { goneFromFriday } from './gone.js';
 import { loadAdapters } from './adapters/registry.js';
 import { activitySources, activityState } from './activity.js';
 import { listFacts } from './facts.js';
@@ -84,8 +85,9 @@ function background(ctx: Ctx, cfg: Config): Row[] {
   }
   const { programs, broken } = safe(() => readPrograms(ctx), { programs: [], broken: [] });
   const on = programs.filter((p) => p.enabled).map((p) => p.name);
-  if (on.length) items.push(['Programs', list(on)]);
+  if (on.length) items.push(['Agents', list(on)]);
   if (broken.length) items.push(['Problem', `${list(broken.map((b) => b.name))} can't be read: \`friday agent\``]);
+  for (const g of safe(() => goneFromFriday(ctx, cfg), [])) items.push(['Problem', g.text]);
   if (needsSchedule(ctx, cfg) && scheduleActive(ctx) === false) items.push(['Problem', `${SCHEDULER_OFF}: \`friday sync\` turns it on`]);
   if (cfg.activity.enabled && activitySources(cfg).length) items.push(['Activity', `${list(activitySources(cfg))}, last looked ${ago(ctx, activityState(ctx).lastPoll)}`]);
   return items;

@@ -90,8 +90,8 @@ export interface Config {
     path?: string;
   };
   /**
-   * The activity log (activity.ts): the user's GitHub and Jira work polled without a model into
-   * activity/<day>.md, and the snapshot programs check before they act.
+   * The activity log (activity.ts): what the user's own tools report, polled without a model into
+   * activity/<day>.md.
    */
   activity: {
     enabled: boolean;
@@ -100,19 +100,8 @@ export interface Config {
     /** How far back a poll reads, in days. */
     days: number;
     /**
-     * Built-in GitHub through `gh` (its own login); `{ "host": "github.example.com" }` for Enterprise. Off by
-     * default: every company has its own mix of systems, so sources are normally tools (see tools.ts).
-     */
-    github: boolean | { host?: string };
-    /**
-     * Jira, when set. `api`: "cloud" (default; needs `email`) or "server" (Data Center, personal access token).
-     * The token comes from `tokenEnv` (default JIRA_API_TOKEN) or `tokenCommand` (e.g. a keychain lookup),
-     * never from this file. `jql` overrides the default (assigned to you, open or updated recently).
-     */
-    jira?: { url: string; api?: 'cloud' | 'server'; email?: string; tokenEnv?: string; tokenCommand?: string[]; jql?: string };
-    /**
-     * Where activity comes from: a saved tool (`{ "id": "gitlab", "tool": "gitlab-activity" }`, its secret handled
-     * by Friday) or any command (`argv`). Each prints items as JSON lines (key, title, state, kind, url, updated, roles).
+     * Where activity comes from: a saved tool (`{ "id": "orders", "tool": "my-orders" }`, its secret handled
+     * by Friday) or any command (`argv`). Each prints items as JSON lines (key, title, state, kind, url, created, updated, closed).
      */
     sources: ActivitySource[];
   };
@@ -180,7 +169,7 @@ export const DEFAULT_CONFIG: Config = {
     minUserTurns: 2,
     minUserChars: 200,
   },
-  activity: { enabled: true, every: 60, days: 14, github: false, sources: [] },
+  activity: { enabled: true, every: 60, days: 14, sources: [] },
   curator: { enabled: true, everyDays: 7, idleHours: 2, staleDays: 60, archiveDays: 120, merge: true, pinned: [], runners: [] },
   update: { channel: 'release', check: true },
 };
@@ -225,9 +214,9 @@ export const SETTINGS: Setting[] = [
   { group: 'Weekly tidy', key: 'curator.enabled', kind: 'on/off', about: 'Set aside skills, tools and topics nobody uses, once a week' },
   { group: 'Weekly tidy', key: 'curator.staleDays', kind: 'number', about: 'Days unused before one is called stale' },
   { group: 'Weekly tidy', key: 'curator.archiveDays', kind: 'number', about: 'Days unused before one is set aside' },
-  { group: 'Trackers and code hosts', key: 'activity.enabled', kind: 'on/off', about: 'Log what happens in your trackers and code hosts' },
-  { group: 'Trackers and code hosts', key: 'activity.every', kind: 'number', about: 'Minutes between looks at them' },
-  { group: 'Trackers and code hosts', key: 'activity.sources', kind: 'other', about: 'The saved tools or commands that report it', command: 'friday config edit' },
+  { group: 'Activity log', key: 'activity.enabled', kind: 'on/off', about: 'Log what happens in your systems, as your own tools report it' },
+  { group: 'Activity log', key: 'activity.every', kind: 'number', about: 'Minutes between looks' },
+  { group: 'Activity log', key: 'activity.sources', kind: 'other', about: 'The saved tools or commands it reads', command: 'friday config edit' },
   { group: 'What each chat starts with', key: 'facts.confirmAfter', kind: 'number', about: 'Chats that must show a project fact before it is used' },
   { group: 'What each chat starts with', key: 'recent.days', kind: 'number', about: 'Days of notes every session starts with' },
   { group: 'What each chat starts with', key: 'context.maxChars', kind: 'number', about: 'Characters of project notes a session starts with' },

@@ -11,16 +11,16 @@ Friday keeps everything in `~/.friday`: four files at the top that every harness
 | `RULES.md` | How the AI should work, in your words: "always", "never", "I prefer" | `friday teach --as rule`, accepted `friday review` proposals, you | In every harness's instructions (capped) |
 | `MEMORY.md` | The few facts nearly every session needs | You, `friday teach --as memory`; background learning adds to its learned part | In every harness's instructions (capped, small on purpose) |
 | `memory/journal/<day>.md` | Everything else learned along the way: decisions, causes, how a system works, where work stands. One dated line each, tagged with harness and project | `friday remember` (agents, unasked), the background job (`#distilled`), hooks | Last 3 days in every harness (what agents wrote on purpose); the current project's older notes at session start; the rest through `recall` |
-| `memory/projects/<repo>.md` | One repo (keyed by its git remote, so clones, worktrees and forks share it). **Summary**: where work stood at the last sessions, rewritten by the job. **Preferences**: how you want work done in this repo, in your words. **Learned**: the job's notes, pending until 3 sessions confirm them (`[x]`); when a later one says a note no longer holds it is fixed in place (`was: …`) when that session shows what holds now, dropped (`[-]`) when removing it affects little, otherwise kept in doubt (`[?]`, still shown, marked). **Counted**: commands run in 3 sessions, or failed in 2. Lines you add yourself are kept | `friday teach --project`, the background job (summary, learned, preferences it heard in your words; `friday facts scan` for counts), you | At session start in that repo: preferences, the summary, then confirmed and counted facts; `friday project show` |
-| `memory/topics/<name>.md` | One subject or concept that crosses repos (Kafka, release notes, a team's on-call). Front matter: `description`, `when` (phrases that bring it in), optionally `projects` (repos it always applies to). Then your notes, **Preferences** and **Learned** | `friday topic add`, `friday teach --topic`, the background job (learned notes and preferences it heard, a new topic for a subject that holds beyond one repo), you | Added to the prompt when what you type names it (`when` or its name, whole words, at most 2 per prompt, once per session); at session start in a repo it lists; a one-line index of topics at every start; `recall`, `friday topic show` |
-| `memory/activity/<day>.md` | What happened in your trackers and code hosts: PRs opened, merged, reviewed; tickets assigned and moved; whatever your sources report | The background job, model-free (`friday agent show activity`), from `activity.sources` | Through `recall` and `friday agent show activity` |
-| `skills/<name>/` | Steps you repeat: a deploy, a release, a triage | `friday teach --skill`, you | Installed into every harness's skills folder |
+| `memory/projects/<name>.md` | One project: a repo (keyed by its git remote, so clones, worktrees and forks share it), or else the folder you work in. **Summary**: where work stood at the last sessions, rewritten by the job. **Preferences**: how you want work done in it, in your words. **Learned**: the job's notes, pending until 3 sessions confirm them (`[x]`); when a later one says a note no longer holds it is fixed in place (`was: …`) when that session shows what holds now, dropped (`[-]`) when removing it affects little, otherwise kept in doubt (`[?]`, still shown, marked). **Counted**: commands run in 3 sessions, or failed in 2. Lines you add yourself are kept | `friday teach --project`, the background job (summary, learned, preferences it heard in your words; `friday facts scan` for counts), you | At session start there: preferences, the summary, then confirmed and counted facts; `friday project show` |
+| `memory/topics/<name>.md` | One subject or concept that crosses projects (email, the monthly newsletter, a client). Front matter: `description`, `when` (phrases that bring it in), optionally `projects` (projects it always applies to). Then your notes, **Preferences** and **Learned** | `friday topic add`, `friday teach --topic`, the background job (learned notes and preferences it heard, a new topic for a subject that holds beyond one project), you | Added to the prompt when what you type names it (`when` or its name, whole words, at most 2 per prompt, once per session); at session start in a project it lists; a one-line index of topics at every start; `recall`, `friday topic show` |
+| `memory/activity/<day>.md` | What happened in the systems you follow, as your own tools report it | The background job, model-free (`friday agent show activity`), from `activity.sources` | Through `recall` and `friday agent show activity` |
+| `skills/<name>/` | Steps you repeat: a weekly report, a month-end close, setting up a new client | `friday teach --skill`, you | Installed into every harness's skills folder |
 | `archived/<kind>/` | What you removed, and skills, tools and topics the weekly tidy set aside after 120 days unused or merged into another skill. Never deleted | `friday <thing> remove`, the weekly tidy | `friday undo` right after, or `friday curator restore <name>`; archived topics are still recalled |
-| `tools/<name>/` | A script that answers one question about one of your systems (GitLab MR threads, Argo CD apps out of sync), printing only the needed fields. Never a token or cookie: those come from an env var or keychain command | Agents with skill `friday-create-tool` when you ask; background work drafts from `inbox/tools.md`; you keep a draft with `friday tool approve` | Kept tools are listed in every harness's instructions; agents run them with `friday tool run` or MCP `run_tool` |
+| `tools/<name>/` | A script that answers one question about one of your systems (orders that are late, rooms free on Friday), printing only the needed fields. Never a token or cookie: those come from an env var or keychain command | Agents with skill `friday-create-tool` when you ask; background work drafts from `inbox/tools.md`; you keep a draft with `friday tool approve` | Kept tools are listed in every harness's instructions; agents run them with `friday tool run` or MCP `run_tool` |
 | `programs/*.md` | Agents you asked for: what to look at, when (on a schedule or once), what to prepare. None ship | Agents with skill `friday-create-agent` when you ask, `friday agent add`, or you | Run by the background job; results in `inbox/digest.md` |
 | `agents/<name>.md` | Subagents: a role a harness can hand a piece of work to (a reviewer, a release-notes writer) | Agents with skill `friday-create-agent` when you ask, or you | Written into each harness's agents folder as `friday-<name>` |
 | `hooks/<name>/HOOK.md` | A script a harness runs on an event: session start, each prompt, before or after a tool call | Agents with skill `friday-create-hook` when you ask, or you | Registered in each harness's hooks under its own event name |
-| `inbox/prep/*.md` | Plans an agent drafted for you to review, one per ticket. Nothing is started | Agents with `then: prepare` | Named in the digest line; the agent reads it when you say proceed |
+| `inbox/prep/*.md` | Plans an agent drafted for you to review, one per item. Nothing is started | Agents with `then: prepare` | Named in the digest line; the agent reads it when you say to go ahead |
 | `inbox/agent.md` | Open work from earlier sessions | The background job | The next session in that project starts with it |
 | `inbox/user.md` | Rules proposed from your chats, with your own words as evidence | The background job | `friday review` |
 | `inbox/digest.md` | What agents found, and what the weekly tidy marked or set aside | Agents, the weekly tidy | Session start (a few new items a day), `friday review` |
@@ -28,7 +28,7 @@ Friday keeps everything in `~/.friday`: four files at the top that every harness
 | `inbox/tools.md` | Tool ideas agents noted mid-task, one line each, with a status (proposed, drafted, approved, blocked, rejected) | `friday tool want` (agents, unasked), the background job, `approve`/`reject` | `friday tool queue`; a ready draft is announced in the digest |
 | `memory/sessions/` | Every harness's sessions as plain conversation; `saved/` holds conversations an agent saved | Hooks, `friday archive`, `friday save-conversation` | Through `recall` |
 | `memory/imports/<harness>/` | Copies of what each harness already knew | `friday harness import` | Through `recall` |
-| `.env` | Tokens and session cookies for tools and Jira, `NAME=value` per line. Read on every run, so edits need no restart. Git-ignored | You | Never shown to agents; a tool's script gets its one value as `FRIDAY_SECRET` |
+| `.env` | Tokens and session cookies for your tools, `NAME=value` per line. Read on every run, so edits need no restart. Git-ignored | You | Never shown to agents; a tool's script gets its one value as `FRIDAY_SECRET` |
 | `instructions/` | Your own additions per harness and per model, or the whole template | You | Rendered into each harness, or added at session start for a model |
 
 ## Scopes
@@ -38,27 +38,27 @@ Memory applies by context, narrowest first when they differ:
 | Scope | Where | Applies |
 |---|---|---|
 | Global | `USER.md`, `RULES.md`, `MEMORY.md` | Every session in every harness |
-| Project | `memory/projects/<repo>.md` | Sessions in that repo (any clone or fork) |
-| Topic | `memory/topics/<name>.md` | When a prompt names it, or in the repos it lists |
+| Project | `memory/projects/<name>.md` | Sessions in that repo (any clone or fork) or folder |
+| Topic | `memory/topics/<name>.md` | When a prompt names it, or in the projects it lists |
 | Dated | `memory/journal/`, `memory/activity/`, `memory/sessions/` | When searched (`recall`); the last 3 days of the journal everywhere |
 
-A repo's own rules beat all three for that repo's code. A preference the background job hears for one repo or one topic, in your own words, is saved there directly and noted in the journal; one meant for everywhere waits in `friday review`, because it changes every session.
+A shared project's own rules beat all three for the work in it. A preference the background job hears for one project or one topic, in your own words, is saved there directly and noted in the journal; one meant for everywhere waits in `friday review`, because it changes every session.
 
 `friday status` shows what runs in the background, what waits on you, what you built, and where your recent projects stand.
 
 ## Deciding where something goes
 
 - **Is it about the AI's personality or tone?** `SOUL.md`, and only you write it. If you ask an agent "be blunter from now on", it saves that as a rule; edit the soul when you want the personality itself to change.
-- **Is it about you?** `USER.md`. "I'm on the payments team", "I own the ledger service".
-- **Is it how you want work done?** In your words, at the narrowest scope that fits: one repo (`teach --project`), one subject (`teach --topic <name>`), or everywhere (`RULES.md`). A repo's own conventions still win for that repo's code, commits, branches and PRs; your rules fill the gaps.
-- **Is it knowledge about one subject you come back to across repos?** A topic.
+- **Is it about you?** `USER.md`. "I lead the support team", "I look after billing".
+- **Is it how you want work done?** In your words, at the narrowest scope that fits: one project (`teach --project`), one subject (`teach --topic <name>`), or everywhere (`RULES.md`). A shared project's own conventions still win for the work in it; your rules fill the gaps.
+- **Is it knowledge about one subject you come back to across projects?** A topic.
 - **Does nearly every session in every harness need it?** `MEMORY.md`, and only when you ask to keep it for good. Everything in it costs tokens in every session, so it stays small.
 - **Anything else worth knowing later?** The journal, through `remember`. It is dated, tagged with the harness and project, and `recall` finds it.
 - **Steps?** A skill.
 - **A role a harness should hand work to?** A subagent (`agents/`).
 - **Something to check on every prompt, tool call or session?** A hook (`hooks/`).
 - **A script that fetches something from one of your systems?** A tool. Mid-task, an agent only notes the idea (`tool want`); the tool is drafted later.
-- **Already in the repo, its docs or the ticket?** Leave it there. Friday is personal memory; it never writes project files.
+- **Already in the project, its documents or another system?** Leave it there. Friday is personal memory; it never writes project files.
 
 ## Why it's split this way
 

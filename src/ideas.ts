@@ -15,7 +15,7 @@ import { arrived } from './presence.js';
  * and from the background job, which sees the same work done by hand across sessions. Session start
  * lists them, and the agent asks once; it builds one only when the user says yes.
  *
- * inbox/ideas.md, one line each: `- [ ] 2026-12-15 skill deploy-staging: why (from claude)`.
+ * inbox/ideas.md, one line each: `- [ ] 2026-12-15 skill weekly-report: why (from claude)`.
  * `[x]` built, `[-]` declined (never suggested again).
  */
 
@@ -74,7 +74,7 @@ function built(ctx: Ctx, kind: IdeaKind, name: string): boolean {
 /** Keep an idea for the user. A tool idea goes to the tool queue, which drafts it in the background. */
 export function suggest(ctx: Ctx, kind: string, name: string, why: string, from?: string): { added: boolean; message: string } {
   if (!(IDEA_KINDS as readonly string[]).includes(kind)) throw new FridayError(`friday suggest <${IDEA_KINDS.join('|')}> <name> "<why>"`);
-  if (!NAME_RE.test(name)) throw new FridayError('A name is lowercase letters, digits and dashes, like deploy-staging.');
+  if (!NAME_RE.test(name)) throw new FridayError('A name is lowercase letters, digits and dashes, like weekly-report.');
   if (kind === 'tool') {
     const r = wantTool(ctx, name, why);
     return { added: r.added, message: r.message };

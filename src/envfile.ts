@@ -4,7 +4,7 @@ import type { Ctx } from './context.js';
 
 /**
  * ~/.friday/.env: secrets the user can set or change at any time, without restarting a tool, the MCP
- * server or the scheduled job. It is read fresh on every use (a tool run, a Jira poll), so an edit takes
+ * server or the scheduled job. It is read fresh on every use (a tool run, a poll), so an edit takes
  * effect on the next run. Where a name is set both here and in the environment, the file wins: the
  * environment is a snapshot from when the process started, the file is what the user changed last.
  * It is in ~/.friday's .gitignore. Further hardening (owner-only mode, refusing to commit it if the
@@ -14,10 +14,10 @@ import type { Ctx } from './context.js';
 export const envPath = (ctx: Ctx) => path.join(ctx.fridayHome, '.env');
 
 export const ENV_TEMPLATE = `# Secrets for Friday's tools and sources, read fresh on every run: edit and save, nothing to restart.
-# One NAME=value per line. A tool names its variable in TOOL.md (secretEnv: NAME); Jira reads JIRA_API_TOKEN.
+# One NAME=value per line. A tool names its variable in TOOL.md (secretEnv: NAME).
 # Kept out of ~/.friday's git by .gitignore.
-# GITLAB_TOKEN=glpat-...
-# ARGO_COOKIE="argocd.token=..."
+# ORDERS_TOKEN=...
+# BOOKING_COOKIE="session=..."
 `;
 
 /** Parse dotenv lines: `NAME=value`, `export NAME=value`, quotes, `#` comments, `\n` in double quotes. */

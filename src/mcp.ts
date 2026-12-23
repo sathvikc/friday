@@ -49,7 +49,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'teach',
     description:
-      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI harness they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". Pick the scope from what they said: everywhere (default; `as` picks the file, or leave it out to route automatically), only this repo (`project: true`), or only one subject or concept, across repos (`topic`, a short name like kafka). To keep a repeatable procedure (a deploy, a release) as a skill every harness gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
+      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI harness they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". Pick the scope from what they said: everywhere (default; `as` picks the file, or leave it out to route automatically), only this project (`project: true`), or only one subject or concept, across projects (`topic`, a short name like email). To keep steps they repeat (a weekly report, a month-end close) as a skill every harness gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -57,9 +57,9 @@ export const TOOLS: ToolDef[] = [
         as: {
           type: 'string',
           enum: ['user', 'rule', 'memory'],
-          description: 'user: facts about the user (role, team, stack, what they own). rule: how to work, in their words. memory: a fact nearly every session needs, only when they ask to keep it for good (loaded everywhere, capped). Most facts belong in `remember` instead.',
+          description: 'user: facts about the user (role, team, what they work on). rule: how to work, in their words. memory: a fact nearly every session needs, only when they ask to keep it for good (loaded everywhere, capped). Most facts belong in `remember` instead.',
         },
-        project: { type: 'boolean', description: 'Only for the repo of the current directory: shown at the start of its sessions.' },
+        project: { type: 'boolean', description: 'Only for the project of the current directory (its repo, or else the folder): shown at the start of its sessions.' },
         topic: { type: 'string', description: 'Only for this subject or concept (kebab-case name): brought in when a prompt names it.' },
         skill: { type: 'string', description: 'Save as a skill with this kebab-case name.' },
         description: { type: 'string', description: 'With skill: when to use it.' },
@@ -83,7 +83,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'topic',
-    description: 'Read what the user keeps about a subject or concept (a system, a library, a practice): their preferences, notes and what sessions showed. Without a name, lists the topics.',
+    description: 'Read what the user keeps about a subject or concept (a system, a client, a way of working): their preferences, notes and what sessions showed. Without a name, lists the topics.',
     inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The topic, as listed.' } } },
     argv: (a) => (typeof a.name === 'string' && a.name.trim() ? ['topic', 'show', a.name] : ['topic', 'list']),
   },
@@ -115,7 +115,7 @@ export const TOOLS: ToolDef[] = [
       'Note an idea for a saved tool, then carry on with your task: background work drafts it for the user to try. Use when you query a system the user works with and the same kind of question is likely again, or the raw output was far bigger than the answer. The note says the system and its address, the calls you made, the arguments, the fields that answered the question, and how sign-in works. Never a token or cookie.',
     inputSchema: {
       type: 'object',
-      properties: { name: { type: 'string', description: 'kebab-case, like gitlab-mr-threads.' }, note: { type: 'string' } },
+      properties: { name: { type: 'string', description: 'kebab-case, like late-orders.' }, note: { type: 'string' } },
       required: ['name', 'note'],
     },
     argv: (a) => ['tool', 'want', str(a.name, 'name'), '--', str(a.note, 'note')],
@@ -128,7 +128,7 @@ export const TOOLS: ToolDef[] = [
       type: 'object',
       properties: {
         kind: { type: 'string', enum: ['skill', 'tool', 'agent', 'subagent', 'hook'] },
-        name: { type: 'string', description: 'kebab-case, like deploy-staging.' },
+        name: { type: 'string', description: 'kebab-case, like weekly-report.' },
         why: { type: 'string', description: 'The work it would save, and how often it came up.' },
       },
       required: ['kind', 'name', 'why'],
