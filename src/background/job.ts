@@ -10,7 +10,8 @@ import { isJobRun, type TranscriptSource, transcriptSources } from '../memory/tr
 import { askRunners, doneBy, jobRunners, type JobState, jobState, promptLimit, type Runner } from './runner.js';
 import { heldNow } from './tickets.js';
 import { gitCommit } from '../lib/git.js';
-import { adoptLegacyFacts, PROJECT_KEYS, scanRepeats } from '../memory/facts.js';
+import { adoptLegacyFacts, PROJECT_KEYS } from '../memory/facts.js';
+import { scanRepeats } from '../memory/repeats.js';
 import type { NewLine } from '../memory/learned.js';
 import { proposals } from '../memory/inbox.js';
 import { applyDistilled, conversationText, distillPrompt, grounded, knownFor, parseDistilled } from './distill.js';
