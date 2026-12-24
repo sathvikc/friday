@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import { type Handler } from '../args.js';
-import { FridayError } from '../context.js';
-import { configPath, loadConfig } from '../config.js';
+import { type Handler } from '../ui/args.js';
+import { FridayError } from '../lib/context.js';
+import { configPath, loadConfig } from '../home/config.js';
 import type { HookEvent } from '../harnesses/types.js';
-import { answersInJson, HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from '../hooks.js';
+import { answersInJson, HOOK_EVENTS, type HookInput, logHookError, runHook, runUserHook } from '../install/hooks.js';
 
 /**
  * A hook's input from stdin. Read as a stream, not with readFileSync(0): a tool that hands over a non-blocking pipe

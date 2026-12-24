@@ -6,12 +6,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { run } from '../src/cli.js';
-import { parseArgs } from '../src/args.js';
-import { upsertBlock, removeBlock, hasBlock } from '../src/block.js';
-import { gitEnv, gitLastError, gitLog } from '../src/git.js';
-import { ensureWritableRoot, removeWritableRoot } from '../src/codex-sandbox.js';
-import { runHook, runUserHook } from '../src/hooks.js';
-import { loadConfig } from '../src/config.js';
+import { parseArgs } from '../src/ui/args.js';
+import { upsertBlock, removeBlock, hasBlock } from '../src/lib/block.js';
+import { gitEnv, gitLastError, gitLog } from '../src/lib/git.js';
+import { ensureWritableRoot, removeWritableRoot } from '../src/install/codex-sandbox.js';
+import { runHook, runUserHook } from '../src/install/hooks.js';
+import { loadConfig } from '../src/home/config.js';
 import { sandbox, cli, put, runOut } from './helpers.js';
 
 test('managed block: prepend, replace in place, remove cleanly', () => {
@@ -862,7 +862,7 @@ test('sync lists what changed per kind, --diff shows the lines, and friday diff 
 });
 
 test('launcher: runs Friday with any Node, is never written over a foreign file, and goes with uninstall', { skip: process.platform === 'win32' }, async () => {
-  const { launcherText, ensureLauncher, launcherPath, staleBuild, checkoutCommit } = await import('../src/self.js');
+  const { launcherText, ensureLauncher, launcherPath, staleBuild, checkoutCommit } = await import('../src/app/self.js');
   const { ctx, read, lines } = sandbox();
   await cli(ctx, 'init');
   await cli(ctx, 'install', 'claude', '--no-mcp', '--no-import');

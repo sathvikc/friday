@@ -1,4 +1,4 @@
-import type { PathSpec } from '../context.js';
+import type { PathSpec } from '../lib/context.js';
 import type { HarnessSpec, TranscriptInput } from './types.js';
 
 /**

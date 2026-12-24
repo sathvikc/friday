@@ -17,13 +17,15 @@ const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const build = path.resolve(opt('--build') ?? path.join(root, 'dist'));
 const sets = args.filter((a) => a === 'dev' || a === 'held');
-const load = (f) => import(pathToFileURL(path.join(build, 'src', f)).href);
+// Builds from before 0.12 have all files in one folder.
+const fileOf = (f) => [f, path.basename(f)].map((x) => path.join(build, 'src', x)).find((x) => fs.existsSync(x));
+const load = (f) => import(pathToFileURL(fileOf(f)).href);
 const { run } = await load('cli.js');
-const { createCtx } = await load('context.js');
-const { runHook } = await load('hooks.js');
-const { loadConfig } = await load('config.js');
+const { createCtx } = await load('lib/context.js');
+const { runHook } = await load('install/hooks.js');
+const { loadConfig } = await load('home/config.js');
 // A build from before other words could be saved with a note doesn't get them.
-const knowsAlso = fs.readFileSync(path.join(build, 'src', 'memory.js'), 'utf8').includes('(also: ');
+const knowsAlso = fs.readFileSync(fileOf('memory/memory.js'), 'utf8').includes('(also: ');
 
 const now = () => new Date(2026, 11, 7, 9, 30);
 

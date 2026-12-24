@@ -1,19 +1,19 @@
 import path from 'node:path';
-import type { Handler } from '../args.js';
-import { FridayError, pretty } from '../context.js';
-import { DEFAULT_CONFIG, loadConfig, saveConfig, tryConfig } from '../config.js';
+import type { Handler } from '../ui/args.js';
+import { FridayError, pretty } from '../lib/context.js';
+import { DEFAULT_CONFIG, loadConfig, saveConfig, tryConfig } from '../home/config.js';
 import { checkHarness, harnessGuide, harnessPrompt, newHarness } from '../harnesses/check.js';
 import { harnessName, loadHarnesses } from '../harnesses/registry.js';
-import { readText, writeText } from '../fsx.js';
-import { gitCommit } from '../git.js';
-import { IDEA_KINDS, markIdeas, readIdeas, suggest } from '../ideas.js';
-import { footprint } from '../install.js';
-import { modelInstructions, renderInstructions } from '../instructions.js';
-import { mcpWarnings, registerMcp, SERVER_PRESETS } from '../mcp-register.js';
-import { BASE_TEMPLATE } from '../templates.js';
-import { approveTool, describeQueue, readQueue, rejectTool, wantTool } from '../toolqueue.js';
-import { describeTools, getTool, runTool, scaffoldTool } from '../tools.js';
-import { list, plural, rows, style, table, title } from '../ui.js';
+import { readText, writeText } from '../lib/fsx.js';
+import { gitCommit } from '../lib/git.js';
+import { IDEA_KINDS, markIdeas, readIdeas, suggest } from '../memory/ideas.js';
+import { footprint } from '../install/install.js';
+import { modelInstructions, renderInstructions } from '../install/instructions.js';
+import { mcpWarnings, registerMcp, SERVER_PRESETS } from '../install/mcp-register.js';
+import { BASE_TEMPLATE } from '../install/templates.js';
+import { approveTool, describeQueue, readQueue, rejectTool, wantTool } from '../tools/toolqueue.js';
+import { describeTools, getTool, runTool, scaffoldTool } from '../tools/tools.js';
+import { list, plural, rows, style, table, title } from '../ui/ui.js';
 import { afterChange, editFile, findTool, takeAway } from './shared.js';
 
 const tool: Handler = async (c) => {

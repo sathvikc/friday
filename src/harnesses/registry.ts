@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { type Ctx, FridayError, pretty } from '../context.js';
-import { listDir, readText } from '../fsx.js';
+import { type Ctx, FridayError, pretty } from '../lib/context.js';
+import { listDir, readText } from '../lib/fsx.js';
 import { BUILTIN_HARNESSES } from './builtin.js';
 import type { HarnessSpec } from './types.js';
 

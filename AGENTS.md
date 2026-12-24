@@ -44,11 +44,11 @@ node scripts/pictures.mjs                # draw docs/images again, after a build
 
 **How the code is written**
 
-- All reading and writing goes through `Ctx` (`src/context.ts`), so tests can use a made-up home, clock and system. Print Friday's words with `say`, content with `ctx.out`.
+- All reading and writing goes through `Ctx` (`src/lib/context.ts`), so tests can use a made-up home, clock and system. Print Friday's words with `say`, content with `ctx.out`.
 - A harness is data. If one needs something new, add a field to `HarnessSpec`, never `if (id === 'x')`.
 - Paths go through `resolvePath`, with a Windows form where it differs and a test with `platform: 'win32'`.
-- A new command goes in `src/help.ts` and `src/commands/`. A new setting is a default and a line in `SETTINGS`. Never rename a setting: an older Friday may read the same file.
-- `dist/src/cli.js` must keep its place. Links, hooks, schedules and MCP entries on people's computers point to it.
+- A new command goes in `src/ui/help.ts` and `src/commands/`. A new setting is a default and a line in `SETTINGS`. Never rename a setting: an older Friday may read the same file.
+- `dist/src/cli.js` must keep its place. Links, hooks, schedules and MCP entries on people's computers point to it. `harnesses/builtin.ts` stays too: older versions look for it to know a Friday.
 - Each change in behavior gets a test in the file for its area.
 
 **Words**
@@ -65,18 +65,20 @@ node scripts/pictures.mjs                # draw docs/images again, after a build
 
 ## Where things are
 
-`src/cli.ts` finds the handler for a command. `src/commands/` has the handlers, `src/harnesses/` all that is known about each harness. The rest of `src/`:
+`src/cli.ts` finds the handler for a command. Everything else is in a folder:
 
-| About | Files |
+| Folder | What's in it |
 |---|---|
-| The outside world | `context` (home, clock, output), `fsx` (files), `git`, `block` (the marked part of a file), `frontmatter`, `envfile` (`.env`), `scrub` (secrets) |
-| What people see | `ui` (one look), `prompts` (questions), `args`, `help`, `status`, `doctor`, `setup`, `editor` |
-| Settings and home | `config`, `home`, `layout` (where things are in `~/.friday`), `upgrade`, `gone` (what an older home used) |
-| Memory | `memory` (remember, teach, forget), `scopes` (projects, topics), `facts`, `learned`, `corrections`, `soul`, `review`, `ideas`, `search`, `archive`, `transcripts` |
-| Into a harness | `install`, `instructions`, `templates`, `render`, `hooks`, `mcp-register`, `codex-sandbox`, `subagents`, `backup`, `pullback`, `import`, `presence`, `source` |
-| Background | `job`, `runner`, `models`, `hello`, `clis`, `schedule`, `app-schedule` (an app's own schedule), `handout` (jobs given to a chat), `tickets` (which are out), `catchup` (keeps them out of what is learned), `programs` (agents), `agent-draft`, `activity`, `curator` (the tidy), `usage` |
-| Tools | `tools`, `toolqueue` |
-| Friday itself | `self` (the build, the launcher, `update`), `notice`, `changes`, `mcp` |
+| `commands/` | a handler for each command, by group |
+| `app/` | what those do as a whole: `setup`, `status`, `doctor`, the MCP server (`mcp`), Friday's own build and updates (`self`), the new-version line (`notice`) |
+| `memory/` | saving and finding: `memory` (remember, teach, forget), `scopes` (projects, topics), `facts`, `learned`, `corrections`, `soul`, `review`, `ideas`, `search`, `archive` and `transcripts` (chats), `import` |
+| `harnesses/` | all that is known about each harness (`builtin`, `types`), and finding one: `presence` (is it here), `source` (which one called), `clis` (its command), `models`, `hello` |
+| `install/` | writing into a harness: `install`, `instructions`, `templates`, `hooks`, `mcp-register`, `codex-sandbox`, `subagents`, `backup`, `pullback` (lines somebody wrote into Friday's part), `changes` |
+| `background/` | the round: `schedule`, `job` (learning), `runner` (calls a harness), `programs` (agents), `agent-draft`, `activity`, `curator` (the weekly tidy), `usage`. Without a command: `handout` (jobs given to a chat), `tickets` (which are out), `catchup` (keeps them out of what is learned), `app-schedule` |
+| `tools/` | the user's own scripts (`tools`), and the ones to be written (`toolqueue`) |
+| `home/` | `~/.friday` itself: `config`, `layout` (where things are), `home`, `upgrade` and `gone` (older homes) |
+| `ui/` | what people see: `ui` (one look), `prompts` (questions), `args`, `help`, `editor` |
+| `lib/` | the outside world: `context` (home, clock, output), `fsx` (files), `git`, `block` (the marked part of a file), `frontmatter`, `render`, `envfile` (`.env`), `scrub` (secrets) |
 
 Each file starts with a comment that says what it owns.
 

@@ -1,4 +1,4 @@
-import type { PathSpec, PerOs } from '../context.js';
+import type { PathSpec, PerOs } from '../lib/context.js';
 
 export type HookEvent = 'start' | 'prompt' | 'end' | 'compact';
 

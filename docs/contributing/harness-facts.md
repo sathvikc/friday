@@ -219,7 +219,7 @@ Run: 1.19.6 on December 23. **Open:** a signed-in chat, Mac and Windows.
 
 **Is it on this computer?** A folder alone doesn't say so. On a Mac without Claude Code and Codex, `~/.claude` and `~/.codex` existed, because VS Code and Devin use them. Friday looks for `~/.claude/projects`, `~/.codex/sessions` or the command.
 
-**Which harness called `friday`?** `src/source.ts` looks at `--from` or `FRIDAY_SOURCE`, then the nearest known parent process (not on Windows, where asking takes a second), then these variables:
+**Which harness called `friday`?** `src/harnesses/source.ts` looks at `--from` or `FRIDAY_SOURCE`, then the nearest known parent process (not on Windows, where asking takes a second), then these variables:
 
 | | Process | Variables | Model |
 |---|---|---|---|
@@ -231,7 +231,7 @@ Run: 1.19.6 on December 23. **Open:** a signed-in chat, Mac and Windows.
 
 Run: a Codex sandbox started from Claude Code inherits its variables and is still recorded as Codex.
 
-**Commands in chats,** which `src/facts.ts` counts. Claude Code: `tool_use` with `input.command`, and `is_error` on the result. Codex: `function_call` named `shell` or `exec_command`, whose `arguments` hold `command` or `cmd`, with an exit code in the output; also `local_shell_call`. Copilot: anything shaped like a shell call. Devin's aren't read yet. Built from made-up examples; real chats are **open**.
+**Commands in chats,** which `src/memory/facts.ts` counts. Claude Code: `tool_use` with `input.command`, and `is_error` on the result. Codex: `function_call` named `shell` or `exec_command`, whose `arguments` hold `command` or `cmd`, with an exit code in the output; also `local_shell_call`. Copilot: anything shaped like a shell call. Devin's aren't read yet. Built from made-up examples; real chats are **open**.
 
 **Browser use.** `@playwright/mcp` from Microsoft, 0.0.87 on December 15, started with `npx -y @playwright/mcp@latest`. **Open:** starting it inside each harness. Apps with windows need `npx` on the PATH they start with.
 

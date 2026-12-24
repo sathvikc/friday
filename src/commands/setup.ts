@@ -1,35 +1,35 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import type { Call, Handler } from '../args.js';
-import { type Ctx, FridayError, pretty } from '../context.js';
+import type { Call, Handler } from '../ui/args.js';
+import { type Ctx, FridayError, pretty } from '../lib/context.js';
 import {
   appliedConfig, configPath, configProblems, DEFAULT_CONFIG, editedByHand, getSetting, loadConfig, markApplied, parseSetting, saveConfig,
   setSetting, SETTINGS, tryConfig,
-} from '../config.js';
+} from '../home/config.js';
 import type { HarnessSpec } from '../harnesses/types.js';
 import { brokenHarnesses, harnessName, loadHarnesses } from '../harnesses/registry.js';
-import { findBackup, listBackups, removeBackup, restoreBackup, withBackup } from '../backup.js';
-import { describeChanges } from '../changes.js';
-import { openEditor } from '../editor.js';
-import { isDir, removeMadeFolders, removePath } from '../fsx.js';
-import { gitCommit } from '../git.js';
-import { closest } from '../help.js';
-import { initHome } from '../home.js';
-import { importFrom } from '../import.js';
-import { installWarnings, syncAll } from '../install.js';
-import { purposeState, updateSoul } from '../soul.js';
-import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../mcp-register.js';
-import { dayKey } from '../memory.js';
-import { newer, noteUpdate } from '../notice.js';
-import { detectHarness, listed } from '../presence.js';
-import { confirm, pickOne } from '../prompts.js';
-import { runnerName } from '../runner.js';
+import { findBackup, listBackups, removeBackup, restoreBackup, withBackup } from '../install/backup.js';
+import { describeChanges } from '../install/changes.js';
+import { openEditor } from '../ui/editor.js';
+import { isDir, removeMadeFolders, removePath } from '../lib/fsx.js';
+import { gitCommit } from '../lib/git.js';
+import { closest } from '../ui/help.js';
+import { initHome } from '../home/home.js';
+import { importFrom } from '../memory/import.js';
+import { installWarnings, syncAll } from '../install/install.js';
+import { purposeState, updateSoul } from '../memory/soul.js';
+import { mcpChanges, mcpWarnings, registerMcp, restoreMcp } from '../install/mcp-register.js';
+import { dayKey } from '../memory/memory.js';
+import { newer, noteUpdate } from '../app/notice.js';
+import { detectHarness, listed } from '../harnesses/presence.js';
+import { confirm, pickOne } from '../ui/prompts.js';
+import { runnerName } from '../background/runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
-import { applySchedule, removeSchedule, scheduleProblem } from '../schedule.js';
-import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, otherNote, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
-import { addSchedules } from '../app-schedule.js';
-import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
-import { ago, list, plural, step, style, title } from '../ui.js';
+import { applySchedule, removeSchedule, scheduleProblem } from '../background/schedule.js';
+import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, otherNote, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../app/self.js';
+import { addSchedules } from '../background/app-schedule.js';
+import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../app/setup.js';
+import { ago, list, plural, step, style, title } from '../ui/ui.js';
 
 // ---------- install ----------
 

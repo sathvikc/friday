@@ -3,21 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { type Ctx } from '../src/context.js';
+import { type Ctx } from '../src/lib/context.js';
 import { run } from '../src/cli.js';
-import { recall } from '../src/memory.js';
-import { draftAgent, parseDraftAgent, saveAgent } from '../src/agent-draft.js';
-import { listBackups } from '../src/backup.js';
-import { COMMANDS, findCommand, nowCalled } from '../src/help.js';
-import { curatorDue, parseMerges, runCurator } from '../src/curator.js';
-import { handleMessage } from '../src/mcp.js';
-import { runHook } from '../src/hooks.js';
-import { loadConfig, saveConfig } from '../src/config.js';
-import { eventsOf, parseItems, pollActivity, type Item } from '../src/activity.js';
-import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, digestLines, loadPrograms, runCheck, schedule } from '../src/programs.js';
-import { activeTools, errorLines, getTool, loadTools, runTool, secretsIn, toolsForInstructions } from '../src/tools.js';
-import { approveTool, buildPrompt, buildQueuedTools, parseDraft, readQueue, rejectTool, wantTool } from '../src/toolqueue.js';
-import { parseFrontMatter } from '../src/frontmatter.js';
+import { recall } from '../src/memory/memory.js';
+import { draftAgent, parseDraftAgent, saveAgent } from '../src/background/agent-draft.js';
+import { listBackups } from '../src/install/backup.js';
+import { COMMANDS, findCommand, nowCalled } from '../src/ui/help.js';
+import { curatorDue, parseMerges, runCurator } from '../src/background/curator.js';
+import { handleMessage } from '../src/app/mcp.js';
+import { runHook } from '../src/install/hooks.js';
+import { loadConfig, saveConfig } from '../src/home/config.js';
+import { eventsOf, parseItems, pollActivity, type Item } from '../src/background/activity.js';
+import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, digestLines, loadPrograms, runCheck, schedule } from '../src/background/programs.js';
+import { activeTools, errorLines, getTool, loadTools, runTool, secretsIn, toolsForInstructions } from '../src/tools/tools.js';
+import { approveTool, buildPrompt, buildQueuedTools, parseDraft, readQueue, rejectTool, wantTool } from '../src/tools/toolqueue.js';
+import { parseFrontMatter } from '../src/lib/frontmatter.js';
 import { sandbox, cli, put, writeExampleAgents, finds, order, makeTool, runOut } from './helpers.js';
 
 test('mcp server: initialize, list tools, calls run the same commands as the CLI', async () => {
@@ -932,7 +932,7 @@ test('user hooks: one HOOK.md runs in every tool, under each tool\'s event and t
   assert.equal(JSON.parse(read('.codex/hooks.json')!).hooks.PreToolUse[0].matcher, 'Bash');
 
   // The script gets the event and FRIDAY_TOOL, and its output and exit code pass through.
-  const { runUserHook } = await import('../src/hooks.js');
+  const { runUserHook } = await import('../src/install/hooks.js');
   const live = { ...ctx, env: { ...ctx.env, PATH: process.env.PATH ?? '' } };
   assert.deepEqual(runUserHook(live, 'no-force-push', 'claude', JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })), { code: 0, stdout: 'ok claude pre-tool\n', stderr: '' });
   const blocked = runUserHook(live, 'no-force-push', 'copilot', JSON.stringify({ toolName: 'bash', toolArgs: { command: 'git push --force' } }));

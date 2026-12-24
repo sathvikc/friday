@@ -4,14 +4,14 @@
  * anything. The `friday-add-harness` skill walks an agent through filling it in from the harness's docs.
  */
 import path from 'node:path';
-import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../context.js';
-import type { Config } from '../config.js';
-import { exists, findBin, localCommand, readText, writeText } from '../fsx.js';
-import { tryHookScript } from '../hooks.js';
-import { renderInstructions, renderSkill } from '../instructions.js';
-import { isOurLauncher, launcherPath, otherFriday, ownCommand } from '../self.js';
-import { SKILLS } from '../templates.js';
-import { harnessSources } from '../transcripts.js';
+import { type Ctx, FridayError, type PathSpec, pretty, resolvePath } from '../lib/context.js';
+import type { Config } from '../home/config.js';
+import { exists, findBin, localCommand, readText, writeText } from '../lib/fsx.js';
+import { tryHookScript } from '../install/hooks.js';
+import { renderInstructions, renderSkill } from '../install/instructions.js';
+import { isOurLauncher, launcherPath, otherFriday, ownCommand } from '../app/self.js';
+import { SKILLS } from '../install/templates.js';
+import { harnessSources } from '../memory/transcripts.js';
 import { BUILTIN_HARNESSES } from './builtin.js';
 import { harnessesDir, harnessFile, harnessProblems, loadHarnesses } from './registry.js';
 import { scriptChats, scriptMessages } from './script.js';
