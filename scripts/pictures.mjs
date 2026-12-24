@@ -258,7 +258,7 @@ for (const [theme, c] of Object.entries(THEMES)) {
 <style>text{font:14px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;fill:${c.text}}.b{font-weight:600}.d{fill:${c.dim}}.f{font-size:12px;font-weight:700}</style>
 ${chat(1, 'Copilot', 'Monday', ['The report goes to Sam on', 'Thursdays now, not Fridays.'], ['Got it, Thursdays.'])}
 ${chat(302, 'Claude Code', 'Wednesday', ['When is the report due?'], ['Tomorrow. It goes to Sam', 'on Thursdays now.'])}
-${chat(603, 'Codex', 'Thursday', ['Close the month for me.'], ['I know your steps for that.', 'First, the open invoices.'])}
+${chat(603, 'Codex', 'Thursday', ['Write my weekly status', 'update.'], ['The way you like it: three', 'lines, what\'s done first.'])}
 <rect x="1" y="193" width="878" height="56" rx="12" fill="${c.file}" stroke="${c.fileEdge}"/>
 <text x="440" y="217" class="b" text-anchor="middle">Friday: who you are, your rules, what you decided, your skills</text>
 <text x="440" y="237" class="d" text-anchor="middle">a folder of text on your computer</text>

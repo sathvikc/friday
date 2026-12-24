@@ -86,7 +86,7 @@ export const TOOLS: ToolDef[] = [
     name: 'teach',
     annotations: TEACHES,
     description:
-      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI harness they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". Pick the scope from what they said: everywhere (default; `as` picks the file, or leave it out to route automatically), only this project (`project: true`), or only one subject or concept, across projects (`topic`, a short name like email). To keep steps they repeat (a weekly report, a month-end close) as a skill every harness gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
+      'Teach a lasting preference, rule or fact, in the user\'s own words, that every AI harness they work with should follow. Use when the user says "from now on", "always", "never", "I prefer". Pick the scope from what they said: everywhere (default; `as` picks the file, or leave it out to route automatically), only this project (`project: true`), or only one subject or concept, across projects (`topic`, a short name like email). To keep steps they repeat (a weekly report, preparing for a meeting) as a skill every harness gets, pass `skill` (kebab-case name) and `description` (when to use it), with the steps as markdown in `text`.',
     inputSchema: {
       type: 'object',
       properties: {
