@@ -68,6 +68,10 @@ Everything Friday knows about a harness is one `HarnessSpec` (`src/harnesses/typ
 
 What each value rests on is in [harness facts](harness-facts.md), and how the instructions are worded is in [wording](prompting.md).
 
+## The code
+
+`src/` has a folder for each part above: `install/` writes into harnesses, `memory/` saves and finds, `background/` does the round, `harnesses/` holds the specs. [AGENTS.md](../../AGENTS.md#where-things-are) has the whole map.
+
 ## Leaving no mess
 
 Everything Friday puts outside `~/.friday` is called `friday*` or carries its markers, so `friday doctor --files` can list it. Each install, sync and uninstall first backs up what it may touch. Uninstalling gives a shared file back byte for byte and removes empty folders that Friday made.

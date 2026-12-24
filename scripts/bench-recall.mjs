@@ -17,7 +17,7 @@ const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const build = path.resolve(opt('--build') ?? path.join(root, 'dist'));
 const sets = args.filter((a) => a === 'dev' || a === 'held');
-// Builds from before 0.12 have all files in one folder.
+// Builds from before 0.11.2 have all files in one folder.
 const fileOf = (f) => [f, path.basename(f)].map((x) => path.join(build, 'src', x)).find((x) => fs.existsSync(x));
 const load = (f) => import(pathToFileURL(fileOf(f)).href);
 const { run } = await load('cli.js');

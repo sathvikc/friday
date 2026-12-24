@@ -14,7 +14,11 @@ import { type HookReport, hasOurHooks, installHooks, uninstallHooks } from './ho
 import { pullBack, pulledWords } from './pullback.js';
 import { type SubagentReport, installSubagents, installedSubagents, removeSubagents } from './subagents.js';
 
-export const MANAGED_MARKER = '.friday-managed';
+/**
+ * Putting Friday into a harness, taking it out, and bringing every harness up to date (`friday sync`).
+ */
+
+const MANAGED_MARKER = '.friday-managed';
 
 export interface InstallReport {
   id: string;
@@ -40,7 +44,7 @@ function walk(dir: string, rel = ''): string[] {
   return out;
 }
 
-export function sourceSkills(ctx: Ctx): string[] {
+function sourceSkills(ctx: Ctx): string[] {
   const dir = skillsSourceDir(ctx);
   return listDir(dir).filter((n) => exists(path.join(dir, n, 'SKILL.md')));
 }
@@ -175,7 +179,7 @@ export function removeHarness(ctx: Ctx, cfg: Config, id: string): void {
   saveConfig(ctx, cfg);
 }
 
-export const PENDING_SYNC = '.pending-sync';
+const PENDING_SYNC = '.pending-sync';
 
 /**
  * Re-render every installed harness. Called after any memory change so all tools stay current.

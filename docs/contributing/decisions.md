@@ -221,6 +221,7 @@ Add yours when you decide something another person might undo: under its subject
 - **`--version` names the build** (Dec 22), so it's plain whether a change is in.
 - **`update` follows releases, and main until there is one** (Dec 22). A branch can be followed for testing, and every switch prints the way back. A clone with local changes isn't moved. The look for a new version runs once a day, for a person at a terminal.
 - **`status` shows the work, `doctor` checks the setup** (Dec 16). They were one command before.
+- **Source files are in folders by what they do** (Dec 24, 0.11.2). "fix the readme and docs and src folder", "Organize nicely". `cli.ts` stays at the top, because links, hooks, schedules and MCP entries on people's computers name `dist/src/cli.js`. `harnesses/builtin.ts` stays, because older versions look for it before they trust a command called friday. An update leaves the old files in `dist/`; nothing reads them.
 
 ## Looked at and left out
 

@@ -3,6 +3,10 @@ import { type Ctx, FridayError } from '../lib/context.js';
 import { closest, COMMANDS, type Command, findCommand, optionsOf } from './help.js';
 import { say } from './ui.js';
 
+/**
+ * Reading a command line, and what a handler gets from it.
+ */
+
 export interface Args {
   /** The command as typed; '' for `friday` alone. */
   cmd: string;

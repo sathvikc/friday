@@ -85,7 +85,7 @@ export function activitySnapshotPath(ctx: Ctx): string {
 // ---------- sources ----------
 
 /** A command that prints items as a JSON array or one JSON object per line: {key, title, state, url, ...}. */
-export const fetchSource: Fetch = (ctx, source) => {
+const fetchSource: Fetch = (ctx, source) => {
   if (source.tool) {
     // A saved tool: Friday passes its secret and refuses tools that write.
     const r = runTool(ctx, getTool(ctx, source.tool), source.args ?? [], { background: true });
@@ -130,7 +130,7 @@ export function eventsOf(i: Item): Array<Event & { id: string }> {
   return out;
 }
 
-export function eventLine(i: Item, e: Event): string {
+function eventLine(i: Item, e: Event): string {
   const where = `[${i.source}${i.scope ? ` · ${i.scope}` : ''}]`;
   const what = e.what.startsWith('status ') ? `${label(i)} ${e.what.replace('status ', 'is ')}` : `${label(i)} ${e.what}`;
   return `${where} ${what}: ${i.title}${i.url ? ` ${i.url}` : ''}`;

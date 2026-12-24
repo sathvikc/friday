@@ -29,6 +29,11 @@ import { filesWritten } from './build.js';
 import { goneFromFriday, tellOnce } from '../home/gone.js';
 import { afterChange, findTool, parseRunner } from './shared.js';
 
+/**
+ * What runs when nobody asks: `friday status`, `doctor`, `job` and a round itself, `models`, `activity`, `digest`
+ * and `curator`.
+ */
+
 const status: Handler = (c) => {
   for (const l of statusLines(c.ctx, loadConfig(c.ctx))) c.say(l);
   return 0;

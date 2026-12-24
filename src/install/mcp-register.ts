@@ -7,7 +7,11 @@ import { findBin } from '../lib/fsx.js';
 import { selfArgv } from '../app/self.js';
 import type { HarnessSpec } from '../harnesses/types.js';
 
-export const MCP_NAME = 'friday';
+/**
+ * Adding Friday's MCP server, and the user's own servers, to a harness with that harness's own command.
+ */
+
+const MCP_NAME = 'friday';
 
 export interface McpReport {
   id: string;

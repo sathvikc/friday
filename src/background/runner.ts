@@ -69,16 +69,16 @@ export type Runner = (ctx: Ctx, harness: HarnessSpec, prompt: string, choice?: O
 const ARG_PROMPT_MAX_WIN32 = 30_000;
 
 /** A prompt longer than the tool can take: the batch's fault, not the tool's. */
-export class PromptTooLong extends FridayError {}
+class PromptTooLong extends FridayError {}
 
 /** How long one headless run may take: 3 minutes, or FRIDAY_RUNNER_TIMEOUT seconds. */
-export function runnerTimeout(ctx: Ctx): number {
+function runnerTimeout(ctx: Ctx): number {
   const s = Number(ctx.env.FRIDAY_RUNNER_TIMEOUT);
   return (Number.isFinite(s) && s > 0 ? s : 180) * 1000;
 }
 
 /** The tool couldn't be started at all (not on PATH): no model was called, so no call is counted. */
-export class ToolMissing extends FridayError {}
+class ToolMissing extends FridayError {}
 
 /**
  * The context background work runs tools in. Schedulers start jobs with a bare PATH, so the PATH captured when
@@ -223,7 +223,7 @@ export function spendCall(ctx: Ctx, cfg: Config): boolean {
 }
 
 /** Give back a call counted by `spendCall` when no tool could be started, so a missing tool doesn't use up the day. */
-export function refundCall(ctx: Ctx): void {
+function refundCall(ctx: Ctx): void {
   const state = jobState(ctx);
   if (state.day !== dayKey(ctx.now()) || !state.calls) return;
   state.calls -= 1;

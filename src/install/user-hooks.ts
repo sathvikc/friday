@@ -27,8 +27,8 @@ import type { HarnessSpec, UserHookEvent } from '../harnesses/types.js';
  * on stdin and passes back its output and exit code, so the same script serves every harness. FRIDAY_TOOL
  * says which tool called, because what a hook prints to block or add context differs per tool.
  */
-export const USER_HOOK_EVENTS: UserHookEvent[] = ['start', 'prompt', 'pre-tool', 'post-tool', 'stop', 'end', 'compact'];
-export const hooksDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'hooks');
+const USER_HOOK_EVENTS: UserHookEvent[] = ['start', 'prompt', 'pre-tool', 'post-tool', 'stop', 'end', 'compact'];
+const hooksDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'hooks');
 const HOOK_NAME_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
 
 export interface UserHook {
@@ -43,7 +43,7 @@ export interface UserHook {
   enabled: boolean;
 }
 
-export function parseUserHook(name: string, dir: string, raw: string): UserHook {
+function parseUserHook(name: string, dir: string, raw: string): UserHook {
   const { opts } = parseFrontMatter(raw);
   const on = opts.on as UserHookEvent;
   if (!USER_HOOK_EVENTS.includes(on)) throw new FridayError(`hook ${name}: \`on\` must be one of ${USER_HOOK_EVENTS.join(', ')}`);

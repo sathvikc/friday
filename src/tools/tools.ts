@@ -45,7 +45,7 @@ export interface Tool {
 }
 
 /** Exit code a tool uses to say its token or session cookie is no longer accepted. */
-export const EXIT_AUTH = 3;
+const EXIT_AUTH = 3;
 
 export const toolsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'tools');
 const statePath = (ctx: Ctx) => path.join(ctx.fridayHome, '.cache', 'tools.json');

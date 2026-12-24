@@ -46,7 +46,7 @@ function git(ctx: Ctx, args: string[]): string | null {
   return r.ok ? r.out : null;
 }
 
-export function gitAvailable(ctx: Ctx): boolean {
+function gitAvailable(ctx: Ctx): boolean {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore', cwd: ctx.home });
     return true;

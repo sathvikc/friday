@@ -25,12 +25,12 @@ export const HOOK_EVENTS: HookEvent[] = ['start', 'prompt', 'end', 'compact'];
 /** Matches the commands Friday writes, so its handlers can be found among the user's own. */
 const OURS = /\bhook (?:start|prompt|end|compact|run [\w-]+) --tool [\w-]+/;
 
-export function isFridayHook(command: unknown): boolean {
+function isFridayHook(command: unknown): boolean {
   return typeof command === 'string' && OURS.test(command);
 }
 
 /** The argv a hook runs: absolute node and script, since tools may start hooks without the user's PATH. */
-export function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string): string[] {
+function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string): string[] {
   const self = selfArgv(ctx);
   const argv = [...self, 'hook', event, '--tool', tool, ...(on ? ['--on', on] : [])];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.splice(self.length, 0, '--home', ctx.fridayHome);
@@ -40,11 +40,11 @@ export function hookArgv(ctx: Ctx, event: HookEvent, tool: string, on?: string):
 const q = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `"${a.replace(/(["\\$`])/g, '\\$1')}"`);
 const qPs = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `'${a.replace(/'/g, "''")}'`);
 
-export function bashCommand(argv: string[]): string {
+function bashCommand(argv: string[]): string {
   return argv.map(q).join(' ');
 }
 
-export function powershellCommand(argv: string[]): string {
+function powershellCommand(argv: string[]): string {
   return `& ${argv.map(qPs).join(' ')}`;
 }
 

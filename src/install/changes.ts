@@ -15,7 +15,7 @@ const DIFF_CELLS = 4_000_000;
 const lines = (t: string | null) => (t === null || t === '' ? [] : t.replace(/\n$/, '').split('\n'));
 
 /** A line diff by longest common subsequence: each line kept (' '), removed ('-') or added ('+'), in order. */
-export function lineDiff(before: string | null, after: string | null): Array<[' ' | '-' | '+', string]> | null {
+function lineDiff(before: string | null, after: string | null): Array<[' ' | '-' | '+', string]> | null {
   const a = lines(before);
   const b = lines(after);
   if (a.length * b.length > DIFF_CELLS) return null;
@@ -52,7 +52,7 @@ export function counts(c: FileChange): { added: number; removed: number } {
 }
 
 /** The changed lines with `context` unchanged lines around each run, `@@` between runs. */
-export function hunks(c: FileChange, context = 2): string[] {
+function hunks(c: FileChange, context = 2): string[] {
   const d = lineDiff(c.before, c.after);
   if (!d) return [`  (too large to show: ${lines(c.before).length} lines before, ${lines(c.after).length} after)`];
   const keep = new Set<number>();

@@ -42,7 +42,7 @@ function places(ctx: Ctx): { projects: string[]; topics: string[]; here?: string
 
 const quote = (t: string) => t.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 
-export function replyPrompt(replies: Reply[], at: ReturnType<typeof places>): string {
+function replyPrompt(replies: Reply[], at: ReturnType<typeof places>): string {
   return `A user is reviewing rules their AI assistant picked up from their chats. For each rule below they answered yes or no and added words. Work out what they want. The words count for more than the yes or no: "no, only in emails" means keep it, for emails.
 
 Answer with JSON only, no prose and no code fence:

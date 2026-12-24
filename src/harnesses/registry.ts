@@ -93,7 +93,7 @@ export interface BrokenHarness {
 }
 
 /** Every harness: the built-ins, then each JSON file of the user's own. A file with a built-in's id replaces that one. */
-export function readHarnesses(ctx: Ctx): { harnesses: HarnessSpec[]; broken: BrokenHarness[] } {
+function readHarnesses(ctx: Ctx): { harnesses: HarnessSpec[]; broken: BrokenHarness[] } {
   const byId = new Map<string, HarnessSpec>(BUILTIN_HARNESSES.map((a) => [a.id, a]));
   const broken = new Map<string, BrokenHarness>();
   for (const dir of [olderHarnessesDir(ctx), harnessesDir(ctx)]) {

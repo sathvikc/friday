@@ -29,7 +29,7 @@ export interface Correction {
   seen: Array<{ day: string; tool: string; said: string }>;
 }
 
-export const correctionsPath = (ctx: Ctx) => path.join(memoryDir(ctx), 'corrections.md');
+const correctionsPath = (ctx: Ctx) => path.join(memoryDir(ctx), 'corrections.md');
 const HEADER = ['# Corrections', '<!-- What you had to put right, and how often. The second chat makes it a rule for you to review. Delete what is wrong. -->'];
 const SEEN_RE = /^- (\d{4}-\d{2}-\d{2}) \(([\w-]+)\) "(.*)"$/;
 

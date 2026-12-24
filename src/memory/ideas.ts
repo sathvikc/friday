@@ -39,7 +39,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
 const LINE_RE = /^- \[( |x|-)\] (\d{4}-\d{2}-\d{2}) (skill|tool|agent|subagent|hook) ([a-z0-9-]+): (.*?)(?: \(from ([^)]+)\))?$/;
 /** Part of the line's text, so an older Friday that rewrites the file keeps it. */
 const ANSWER_RE = / · they said (yes|no)(?:: "(.*)")?$/;
-export const ideasPath = (ctx: Ctx) => path.join(ctx.fridayHome, 'inbox', 'ideas.md');
+const ideasPath = (ctx: Ctx) => path.join(ctx.fridayHome, 'inbox', 'ideas.md');
 const HEADER = ['# Ideas', '<!-- What could be kept as a skill, tool, agent, subagent or hook. Agents ask you about open ones at session start. [x] built, [-] declined (not suggested again). -->', ''];
 
 export function readIdeas(ctx: Ctx): Idea[] {

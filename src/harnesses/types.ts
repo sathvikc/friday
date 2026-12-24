@@ -1,5 +1,9 @@
 import type { PathSpec, PerOs } from '../lib/context.js';
 
+/**
+ * What Friday can know about a harness. A new need of one is a new field here, never a check on its name.
+ */
+
 export type HookEvent = 'start' | 'prompt' | 'end' | 'compact';
 
 /** Events a user's own hook (`~/.friday/hooks/<name>/HOOK.md`) can run on, named the same in every harness. */
@@ -12,7 +16,7 @@ export interface Capabilities {
   hooks: boolean;
   /** Reads SKILL.md skills. */
   skills: boolean;
-  /** Can run non-interactively (used later by the background daemon). */
+  /** Can run without a terminal, for background work. */
   headless: boolean;
   /** Keeps local transcripts Friday can mine. */
   transcripts: boolean;

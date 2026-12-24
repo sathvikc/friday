@@ -26,7 +26,7 @@ export interface Hello {
 }
 
 /** What kind of failure the harness's own words describe. The model comes before the sign-in: "you may not have access to this model" is about the model. */
-export function troubleIn(message: string): Trouble {
+function troubleIn(message: string): Trouble {
   if (/didn't answer within/.test(message)) return 'slow';
   if (/quota|rate.?limit|usage limit|too many requests|\b429\b|out of credits|insufficient credit|billing/i.test(message)) return 'quota';
   if (/reasoning.?effort|\beffort\b/i.test(message)) return 'effort';

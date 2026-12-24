@@ -80,7 +80,7 @@ export function signedIn(ctx: Ctx, a: HarnessSpec): boolean | undefined {
   return r.error ? undefined : r.status === 0;
 }
 
-export const installCommand = (ctx: Ctx, a: HarnessSpec): string | undefined => {
+const installCommand = (ctx: Ctx, a: HarnessSpec): string | undefined => {
   const how = a.headless?.cli?.install;
   return typeof how === 'string' ? how : how?.[ctx.platform === 'win32' ? 'win32' : 'default'];
 };
@@ -100,7 +100,7 @@ export function howToInstall(ctx: Ctx, a: HarnessSpec): string {
 }
 
 /** Whether the app is on this computer, as far as its usual places say. With no place known for this system it counts as there. */
-export function canSchedule(ctx: Ctx, a: HarnessSpec): boolean {
+function canSchedule(ctx: Ctx, a: HarnessSpec): boolean {
   const places = perOs(a.schedule?.here, ctx);
   return !!a.schedule && (!places || places.some((p) => exists(resolvePath(p, ctx))));
 }

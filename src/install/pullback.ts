@@ -23,7 +23,7 @@ const linesOf = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filte
 const file = (ctx: Ctx, a: HarnessSpec) => cacheFile(ctx, 'written', `${pretty(instructionTarget(ctx, a), ctx).replace(/[^\w.-]+/g, '_')}.json`);
 
 /** The lines in `existing` that Friday never wrote there. None when it hasn't kept count yet. */
-export function writtenThere(ctx: Ctx, a: HarnessSpec, existing: string | null, next = ''): string[] {
+function writtenThere(ctx: Ctx, a: HarnessSpec, existing: string | null, next = ''): string[] {
   const part = a.instructions.mode === 'file' ? existing : extractBlock(existing);
   const known = readJson<string[]>(file(ctx, a), []);
   if (!part || !known.length) return [];

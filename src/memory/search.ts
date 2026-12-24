@@ -98,7 +98,7 @@ export function words(text: string): string[] {
   return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 1);
 }
 
-export function tokenize(text: string, skip: Set<string> = STOP): string[] {
+function tokenize(text: string, skip: Set<string> = STOP): string[] {
   return words(text).filter((t) => !skip.has(t)).map(stem);
 }
 

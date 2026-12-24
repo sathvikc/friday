@@ -48,7 +48,7 @@ export interface Topic {
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
-export const topicFile = (ctx: Ctx, name: string) => path.join(topicsDir(ctx), `${name}.md`);
+const topicFile = (ctx: Ctx, name: string) => path.join(topicsDir(ctx), `${name}.md`);
 
 export function topicName(raw: string): string {
   const name = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);

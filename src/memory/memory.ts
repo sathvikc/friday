@@ -9,6 +9,11 @@ import { noteUse } from '../background/usage.js';
 import { fitLearned, joinLearned, splitLearned } from './learned.js';
 import { activityDir, importsDir, journalDir, projectsDir, savedDir, topicsDir } from '../home/layout.js';
 
+/**
+ * The curated files (SOUL, USER, RULES, MEMORY) and the journal: remember, teach, forget, recall, and skills taught
+ * from a chat.
+ */
+
 export { journalDir };
 
 export const CURATED = {
@@ -134,7 +139,7 @@ export function routeTeaching(text: string): TeachTarget {
   return 'memory';
 }
 
-export function normalizeTarget(as: string | undefined, text: string): TeachTarget {
+function normalizeTarget(as: string | undefined, text: string): TeachTarget {
   if (!as) return routeTeaching(text);
   const a = as.toLowerCase();
   if (a === 'user' || a === 'profile') return 'user';
@@ -185,7 +190,7 @@ export function skillsSourceDir(ctx: Ctx): string {
 /** Skills Friday installs all start with `friday-`, so they're easy to spot (and clean up) among a tool's other skills. */
 export const SKILL_PREFIX = 'friday-';
 
-export function skillName(name: string): string {
+function skillName(name: string): string {
   return name.startsWith(SKILL_PREFIX) ? name : `${SKILL_PREFIX}${name}`;
 }
 
@@ -208,12 +213,12 @@ export function teachSkill(ctx: Ctx, rawName: string, description: string, body:
 
 // ---------- conversations ----------
 
-export function slugify(title: string): string {
+function slugify(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50).replace(/-$/, '') || 'conversation';
 }
 
 /** Saved conversations, by day: memory/sessions/saved/<day>/. */
-export function conversationsDir(ctx: Ctx): string {
+function conversationsDir(ctx: Ctx): string {
   return savedDir(ctx);
 }
 

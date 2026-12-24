@@ -8,7 +8,7 @@ import { readText, writeText } from '../lib/fsx.js';
  */
 export type UsageKind = 'skill' | 'tool' | 'topic';
 
-export const usagePath = (ctx: Ctx) => path.join(ctx.fridayHome, '.cache', 'usage.json');
+const usagePath = (ctx: Ctx) => path.join(ctx.fridayHome, '.cache', 'usage.json');
 
 export function readUsage(ctx: Ctx): Record<string, string> {
   try {

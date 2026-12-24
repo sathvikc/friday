@@ -205,7 +205,7 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-export const PROTOCOL_VERSION = '2025-06-18';
+const PROTOCOL_VERSION = '2025-06-18';
 
 /** Handle one JSON-RPC message. Returns the response, or null for notifications. */
 export async function handleMessage(msg: Json, ctx: Ctx, runCli: RunCli, version: string): Promise<Json | null> {

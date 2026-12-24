@@ -30,7 +30,7 @@ const ASKED = ['enabled', 'every', 'at', 'after', 'hours', 'days', 'check', 'too
 
 const quote = (t: string) => t.replace(/[<>]/g, '').trim();
 
-export function draftPrompt(ctx: Ctx, what: string, current?: Program): string {
+function draftPrompt(ctx: Ctx, what: string, current?: Program): string {
   const tools = activeTools(ctx).filter((t) => !t.writes);
   const others = readPrograms(ctx).programs.map((p) => p.name).filter((n) => n !== current?.name);
   return `A user wants ${current ? `their background agent "${current.name}" changed` : 'a background agent'}: something that runs on their computer without them, on a schedule. Write its settings.

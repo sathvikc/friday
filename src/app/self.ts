@@ -12,7 +12,7 @@ import { closest } from '../ui/help.js';
  */
 
 /** The folder Friday runs from (holds package.json and dist/). */
-export const sourceRoot = (): string => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const sourceRoot = (): string => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export const cliPath = (): string => fileURLToPath(new URL('../cli.js', import.meta.url));
 
@@ -221,7 +221,7 @@ const realExec: Exec = (cmd, args, cwd, env) => {
 };
 
 /** `1.2.3` as numbers, or null for anything else (pre-release tags aren't releases). */
-export function parseVersion(v: string): [number, number, number] | null {
+function parseVersion(v: string): [number, number, number] | null {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }

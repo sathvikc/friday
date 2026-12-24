@@ -22,7 +22,7 @@ export const jobChatsDir = (ctx: Ctx): string => path.join(ctx.fridayHome, 'frid
 export const appName = (a: HarnessSpec): string => a.schedule?.app ?? a.name;
 
 /** The message that makes the scheduled task, in the words all three apps understand. */
-export function scheduleMessage(ctx: Ctx, a: HarnessSpec): string {
+function scheduleMessage(ctx: Ctx, a: HarnessSpec): string {
   const folder = pretty(jobChatsDir(ctx), ctx);
   return (a.schedule?.message ?? 'Make a scheduled task on this computer called friday-jobs. Run it every hour in the folder {folder}. It should say: "Use the friday-catch-up skill, as a scheduled run." Use a small, cheap model.').replace('{folder}', folder);
 }

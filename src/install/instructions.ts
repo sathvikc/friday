@@ -25,7 +25,7 @@ export function resolveCommand(ctx: Ctx, cfg: Config): string {
   return `node "${self}"`;
 }
 
-export function homeLabel(ctx: Ctx): string {
+function homeLabel(ctx: Ctx): string {
   const rel = path.relative(ctx.home, ctx.fridayHome);
   return rel && !rel.startsWith('..') ? `~/${rel.split(path.sep).join('/')}` : ctx.fridayHome;
 }
@@ -117,7 +117,7 @@ export function renderSkill(ctx: Ctx, cfg: Config, raw: string): string {
  * A model id as the tools report it, reduced to what files are matched against:
  * "anthropic/claude-opus-4-5[1m]" → "claude-opus-4-5". Claude Code may send an object.
  */
-export function modelKey(model: unknown): string | undefined {
+function modelKey(model: unknown): string | undefined {
   const raw = typeof model === 'string' ? model : model && typeof model === 'object' ? (model as { id?: unknown }).id : undefined;
   if (typeof raw !== 'string') return undefined;
   const key = raw.trim().toLowerCase().split('/').pop()!.replace(/\[[^\]]*\]$/, '').trim();
@@ -135,7 +135,7 @@ function pickByPrefix(dir: string, key: string): string | undefined {
 }
 
 /** Characters of model instructions a session start may add. Codex honours ~2,500 tokens, Claude Code 10,000 characters. */
-export const MODEL_CONTEXT_MAX = 4000;
+const MODEL_CONTEXT_MAX = 4000;
 
 /**
  * Instructions the user wrote for one model, in any harness (`instructions/model/<prefix>.md`) and in one

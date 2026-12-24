@@ -21,11 +21,11 @@ import { selfArgv } from '../app/self.js';
  * woke up and one whose IT blocks scheduled tasks.
  */
 
-export const LABEL = 'friday.job';
+const LABEL = 'friday.job';
 const UNIT = 'friday-job';
 const CRON_MARK = '# friday-job';
 
-export function jobArgv(ctx: Ctx): string[] {
+function jobArgv(ctx: Ctx): string[] {
   const argv = [...selfArgv(ctx), 'job', 'run', '--scheduled'];
   if (ctx.fridayHome !== path.join(ctx.home, '.friday')) argv.push('--home', ctx.fridayHome);
   return argv;
@@ -62,7 +62,7 @@ function logFile(ctx: Ctx): string {
   return path.join(ctx.fridayHome, '.cache', 'job.log');
 }
 
-export function installSchedule(ctx: Ctx, cfg: Config): ScheduleReport {
+function installSchedule(ctx: Ctx, cfg: Config): ScheduleReport {
   const argv = jobArgv(ctx);
   const every = Math.max(5, Math.round(cfg.job.every));
   if (ctx.platform === 'darwin') {

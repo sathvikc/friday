@@ -13,6 +13,10 @@ import { ago, plural, style, title } from '../ui/ui.js';
 import { memoryCommands } from './memory.js';
 import { editFile, named, takeAway } from './shared.js';
 
+/**
+ * Skills, and what is known about a project.
+ */
+
 // ---------- skills ----------
 
 interface Skill {

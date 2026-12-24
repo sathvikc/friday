@@ -61,7 +61,7 @@ export interface FactDoc extends ProjectFacts {
 
 const NONE = '_none';
 export const slug = (project: string | undefined) => (project ? project.replace(/[^\w.-]+/g, '-').slice(0, 80) : NONE);
-export const factsDir = projectsDir;
+const factsDir = projectsDir;
 export const factsFile = (ctx: Ctx, project: string | undefined) => path.join(factsDir(ctx), `${slug(project)}.md`);
 
 const LEARNED_RE = /^- \[( |x|\?|-)\] (.+) \((?:(\d+) sessions?, last|dropped) (\d{4}-\d{2}-\d{2})((?:, (?:was|doubted|why): .+?)*)\)$/;
@@ -107,7 +107,7 @@ export function parseFactDoc(text: string): FactDoc {
   return doc;
 }
 
-export function readFactDoc(file: string): FactDoc {
+function readFactDoc(file: string): FactDoc {
   return parseFactDoc(readText(file) ?? '');
 }
 

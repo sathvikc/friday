@@ -12,6 +12,11 @@ import { LAYOUT_VERSION } from './layout.js';
 import { settlePurpose } from '../memory/soul.js';
 import { recordSkills } from './upgrade.js';
 
+/**
+ * Making `~/.friday`: its folders and starter files, closed to other users, and never in a folder somebody else
+ * made.
+ */
+
 export interface InitResult {
   created: string[];
   git: boolean;
@@ -35,7 +40,7 @@ export function protectHome(ctx: Ctx): void {
 const ours = () => new Set(['friday.json', ...Object.values(CURATED), 'memory', 'inbox', 'programs', 'harnesses', 'adapters', 'instructions', '.env']);
 
 /** What is in ~/.friday when it is there, not empty, and not Friday's: another program uses the same folder. */
-export function foreignHome(ctx: Ctx): string | undefined {
+function foreignHome(ctx: Ctx): string | undefined {
   const names = listDir(ctx.fridayHome).filter((n) => !['.DS_Store', '.git', '.cache'].includes(n));
   if (!names.length || names.some((n) => ours().has(n))) return undefined;
   return `${list(names.slice(0, 3))}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;

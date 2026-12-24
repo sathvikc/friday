@@ -38,7 +38,7 @@ export interface QueueItem {
 }
 
 /** Unreadable drafts before an idea is blocked, so one idea can't spend a model call on every run. */
-export const DRAFT_TRIES = 2;
+const DRAFT_TRIES = 2;
 
 const queuePath = (ctx: Ctx) => path.join(ctx.fridayHome, 'inbox', 'tools.md');
 const LINE_RE = /^- \[(proposed|drafted|approved|blocked|rejected)\] ([a-z0-9][a-z0-9-]*): (.*?) <!-- (.*?) -->$/;
@@ -162,7 +162,7 @@ export function parseDraft(answer: string): Drafted | { skip: string } {
 }
 
 /** Write a draft tool: status draft, so it neither runs in the background nor reaches agents' instructions. */
-export function writeDraft(ctx: Ctx, item: QueueItem, d: Drafted): string {
+function writeDraft(ctx: Ctx, item: QueueItem, d: Drafted): string {
   const dir = path.join(toolsDir(ctx), item.name);
   const md = `---
 description: ${d.description}${d.args ? ` Args: ${d.args}` : ''}

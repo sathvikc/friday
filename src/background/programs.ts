@@ -398,7 +398,7 @@ function dueAfter(p: Program, state: Record<string, ProgramState>): boolean {
 }
 
 /** Agents in the order they can run: one that works on another's results comes after it. Says so when that can't be. */
-export function inOrder(programs: Program[]): { order: Program[]; stuck: Array<{ p: Program; why: string }> } {
+function inOrder(programs: Program[]): { order: Program[]; stuck: Array<{ p: Program; why: string }> } {
   const order: Program[] = [];
   const stuck: Array<{ p: Program; why: string }> = [];
   let left = programs;

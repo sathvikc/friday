@@ -96,7 +96,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
 }
 
 /** A tool's sandbox refused a write to ~/.friday: say which setting lets it. */
-export function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
+function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
   const lines = [`${e.path ? pretty(e.path, ctx) : 'A file'} can't be written (${e.code}). The tool running this command probably keeps it in a sandbox.`];
   if (e.path && !path.relative(ctx.fridayHome, e.path).startsWith('..')) {
     const home = pretty(ctx.fridayHome, ctx);

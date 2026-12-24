@@ -71,10 +71,10 @@ node scripts/pictures.mjs                # draw docs/images again, after a build
 |---|---|
 | `commands/` | a handler for each command, by group |
 | `app/` | what those do as a whole: `setup`, `status`, `doctor`, the MCP server (`mcp`), Friday's own build and updates (`self`), the new-version line (`notice`) |
-| `memory/` | saving and finding: `memory` (remember, teach, forget), `scopes` (projects, topics), `facts`, `learned`, `corrections`, `soul`, `review`, `ideas`, `search`, `archive` and `transcripts` (chats), `import` |
+| `memory/` | saving and finding: `memory` (remember, teach, forget), `scopes` (projects, topics), `facts` (what is known about a project), `repeats` (commands run again and again), `inbox` (what waits for a yes), `learned`, `corrections`, `soul`, `review`, `ideas`, `search`, `archive` and `transcripts` (chats), `import` |
 | `harnesses/` | all that is known about each harness (`builtin`, `types`), and finding one: `presence` (is it here), `source` (which one called), `clis` (its command), `models`, `hello` |
-| `install/` | writing into a harness: `install`, `instructions`, `templates`, `hooks`, `mcp-register`, `codex-sandbox`, `subagents`, `backup`, `pullback` (lines somebody wrote into Friday's part), `changes` |
-| `background/` | the round: `schedule`, `job` (learning), `runner` (calls a harness), `programs` (agents), `agent-draft`, `activity`, `curator` (the weekly tidy), `usage`. Without a command: `handout` (jobs given to a chat), `tickets` (which are out), `catchup` (keeps them out of what is learned), `app-schedule` |
+| `install/` | writing into a harness: `install`, `instructions`, `templates`, `hooks` (writes them), `run-hook` (what they do), `user-hooks` (the user's own), `mcp-register`, `codex-sandbox`, `subagents`, `backup`, `pullback` (lines somebody wrote into Friday's part), `changes` |
+| `background/` | the round: `schedule`, `job` (plans and runs learning), `distill` (asks the model and checks its answer), `runner` (calls a harness), `programs` (agents), `digest` (what they found), `agent-draft`, `activity`, `curator` (the weekly tidy), `usage`. Without a command: `handout` (jobs given to a chat), `tickets` (which are out), `catchup` (keeps them out of what is learned), `app-schedule` |
 | `tools/` | the user's own scripts (`tools`), and the ones to be written (`toolqueue`) |
 | `home/` | `~/.friday` itself: `config`, `layout` (where things are), `home`, `upgrade` and `gone` (older homes) |
 | `ui/` | what people see: `ui` (one look), `prompts` (questions), `args`, `help`, `editor` |

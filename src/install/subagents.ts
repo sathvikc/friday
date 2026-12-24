@@ -33,10 +33,10 @@ export interface Subagent {
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
-export const agentsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'agents');
+const agentsDir = (ctx: Ctx) => path.join(ctx.fridayHome, 'agents');
 const MARK = 'friday-managed';
 
-export function parseSubagent(file: string, raw: string): Subagent {
+function parseSubagent(file: string, raw: string): Subagent {
   const name = path.basename(file, '.md');
   if (!NAME_RE.test(name)) throw new FridayError(`${file}: name it in lower case with dashes (like fact-checker.md)`);
   const { opts, body } = parseFrontMatter(raw);
@@ -69,7 +69,7 @@ const tomlValue = (v: string) => (/^(true|false|-?\d+(\.\d+)?|\[.*\]|".*")$/.tes
 const yamlValue = (v: string) => (/^[\w .,/@()[\]-]*$/.test(v) && !/^[\s[]/.test(v) ? v : /^\[.*\]$/.test(v) ? v : JSON.stringify(v));
 
 /** The file a tool reads for one subagent. */
-export function renderSubagent(a: Subagent, harness: HarnessSpec): string {
+function renderSubagent(a: Subagent, harness: HarnessSpec): string {
   const spec = harness.agents!;
   const own = { ...spec.defaults, ...a.fields[harness.id] };
   const note = `${MARK}: edit ~/.friday/agents/${a.name}.md, then run friday sync`;

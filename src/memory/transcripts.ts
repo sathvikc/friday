@@ -327,7 +327,7 @@ export interface DevinSession {
   left?: boolean;
 }
 
-export function devinSessions(db: string): DevinSession[] {
+function devinSessions(db: string): DevinSession[] {
   const lib = loadSqlite();
   if (!lib || !fs.existsSync(db)) return [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-devin-'));
@@ -454,7 +454,7 @@ function walkFiles(dir: string, match: RegExp, depth = 0, out: string[] = []): s
  * `{type:"session_meta", payload:{source:{subagent:…}}}`. Only the first 64 KB are read: that line
  * also carries the full base instructions.
  */
-export function isSubagentThread(file: string): boolean {
+function isSubagentThread(file: string): boolean {
   let head = '';
   try {
     const fd = fs.openSync(file, 'r');
@@ -505,7 +505,7 @@ export interface TranscriptSource {
 }
 
 /** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
-export function transcriptCwd(file: string): string | undefined {
+function transcriptCwd(file: string): string | undefined {
   try {
     const fd = fs.openSync(file, 'r');
     const buf = Buffer.alloc(64 * 1024);

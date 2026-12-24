@@ -16,6 +16,10 @@ import { describeTools, getTool, runTool, scaffoldTool } from '../tools/tools.js
 import { list, plural, rows, style, table, title } from '../ui/ui.js';
 import { afterChange, editFile, findTool, takeAway } from './shared.js';
 
+/**
+ * Things the user's AI builds for them: tools and what waits to be written, hooks, subagents and servers.
+ */
+
 const tool: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);

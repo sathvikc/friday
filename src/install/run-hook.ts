@@ -54,7 +54,7 @@ function once(ctx: Ctx, key: string): boolean {
  * (#distilled), which the always-loaded recent notes leave out.
  */
 /** `project` is the project's key, or every name its notes may carry, the key first. */
-export function projectNotes(ctx: Ctx, cfg: Config, project: string | string[]): string[] {
+function projectNotes(ctx: Ctx, cfg: Config, project: string | string[]): string[] {
   const names = typeof project === 'string' ? [project] : project;
   const cutoff = new Date(ctx.now());
   cutoff.setDate(cutoff.getDate() - (cfg.recent.days - 1));
@@ -127,13 +127,13 @@ export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo 
 }
 
 /** The prompt text a tool passes to its prompt hook, under each harness's field name. */
-export function promptOf(input: HookInput): string {
+function promptOf(input: HookInput): string {
   for (const k of ['prompt', 'userPrompt', 'initialPrompt', 'lastUserInput']) if (typeof input[k] === 'string') return typedText(input[k] as string);
   return '';
 }
 
 /** Topics the prompt names that this session hasn't seen yet. */
-export function promptContext(ctx: Ctx, prompt: string, firstTime: (topic: string) => boolean = () => true): string {
+function promptContext(ctx: Ctx, prompt: string, firstTime: (topic: string) => boolean = () => true): string {
   return topicsForPrompt(ctx, prompt)
     .filter((t) => firstTime(t.name))
     .map((t) => topicContext(ctx, t))
@@ -288,7 +288,7 @@ const TRACE_LINES = 200;
  * input's fields and of tool-set variables), so a user can see whether and how a tool runs Friday's hooks. Never the
  * context or any value; never in the way of the session.
  */
-export function traceHook(ctx: Ctx, line: string): void {
+function traceHook(ctx: Ctx, line: string): void {
   try {
     const file = cacheFile(ctx, 'hook-runs.log');
     const lines = (readText(file) ?? '').split('\n').filter(Boolean);

@@ -9,7 +9,7 @@ import { dayKey } from '../memory/memory.js';
 
 const DAY = 86_400_000;
 
-export function digestPath(ctx: Ctx): string {
+function digestPath(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'inbox', 'digest.md');
 }
 

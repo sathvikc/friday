@@ -36,7 +36,7 @@ export interface BackupSet {
 
 const MANIFEST = 'manifest.json';
 
-export function backupsDir(ctx: Ctx): string {
+function backupsDir(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'backups');
 }
 

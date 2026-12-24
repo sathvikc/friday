@@ -11,9 +11,9 @@ import type { Ctx } from './context.js';
  * ignore line is removed, redacting its values from logs and saved chats) is roadmap R32.
  */
 
-export const envPath = (ctx: Ctx) => path.join(ctx.fridayHome, '.env');
+const envPath = (ctx: Ctx) => path.join(ctx.fridayHome, '.env');
 
-export const ENV_TEMPLATE = `# Secrets for Friday's tools and sources, read fresh on every run: edit and save, nothing to restart.
+const ENV_TEMPLATE = `# Secrets for Friday's tools and sources, read fresh on every run: edit and save, nothing to restart.
 # One NAME=value per line. A tool names its variable in TOOL.md (secretEnv: NAME).
 # Kept out of ~/.friday's git by .gitignore.
 # ORDERS_TOKEN=...
@@ -21,7 +21,7 @@ export const ENV_TEMPLATE = `# Secrets for Friday's tools and sources, read fres
 `;
 
 /** Parse dotenv lines: `NAME=value`, `export NAME=value`, quotes, `#` comments, `\n` in double quotes. */
-export function parseEnv(raw: string): Record<string, string> {
+function parseEnv(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
@@ -40,7 +40,7 @@ export function parseEnv(raw: string): Record<string, string> {
 }
 
 /** The file's values, read now. A missing or unreadable file is empty. */
-export function readEnvFile(ctx: Ctx): Record<string, string> {
+function readEnvFile(ctx: Ctx): Record<string, string> {
   try {
     return parseEnv(fs.readFileSync(envPath(ctx), 'utf8'));
   } catch {
