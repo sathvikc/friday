@@ -64,7 +64,7 @@ function likeBuiltin(id: string, name: string, like: HarnessSpec): HarnessSpec &
     ...(like.hooks ? { hooks: { ...like.hooks, file: move(like.hooks.file), notice: undefined } } : {}),
     ...(like.mcp ? { mcp: { add: argv(like.mcp.add), remove: argv(like.mcp.remove), config: move(like.mcp.config) } } : {}),
     ...(like.transcripts ? { transcripts: { ...like.transcripts, dir: move(like.transcripts.dir), sources: undefined } } : {}),
-    ...(like.headless ? { headless: { argv: argv(like.headless.argv), ...(like.headless.model ? { model: like.headless.model } : {}) } } : {}),
+    ...(like.headless ? { headless: { argv: argv(like.headless.argv), ...(like.headless.older ? { older: { ...like.headless.older, argv: argv(like.headless.older.argv) } } : {}), ...(like.headless.model ? { model: like.headless.model } : {}) } } : {}),
     capabilities: { ...like.capabilities },
     sources: [],
     notes: [`Started from ${like.name}'s file; every part is unverified for ${name} until checked.`],

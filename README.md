@@ -94,3 +94,5 @@ Friday lives in the apps your company already allows. There's no new agent to ap
 ## Read more
 
 [Getting started](docs/getting-started.md) is the place to begin, and [the docs page](docs/README.md) lists the rest. To work on Friday itself, read [AGENTS.md](AGENTS.md).
+
+Friday is free to use, change and share under the [MIT license](LICENSE).

@@ -44,6 +44,7 @@ export function harnessProblems(spec: HarnessSpec): string[] {
     ['mcp.remove', spec.mcp && (spec.mcp.remove ?? null), isWords, 'must be a list of words'],
     ['mcp.config', spec.mcp && (spec.mcp.config ?? null), isPath, 'must be a path'],
     ['headless.argv', spec.headless && (spec.headless.argv ?? null), (v) => isWords(v) && (v as string[]).length > 0, 'must be a list of words'],
+    ['headless.older', spec.headless?.older, (v) => !!v && typeof (v as { says?: unknown }).says === 'string' && isWords((v as { argv?: unknown }).argv), 'must have "says" (text) and "argv" (a list of words)'],
     ['headless.cli.inside', spec.headless?.cli?.inside, isPlaces, 'must give a list of paths for each of darwin, win32 and linux it has'],
     ['schedule.app', spec.schedule && (spec.schedule.app ?? null), (v) => typeof v === 'string' && !!v, 'must be what people call the app'],
     ['schedule.here', spec.schedule?.here, isPlaces, 'must give a list of paths for each of darwin, win32 and linux it has'],

@@ -19,7 +19,7 @@ Add yours when you decide something another person might undo: under its subject
 ## What Friday is
 
 - **A personal AI on harnesses the company already approved.** Many companies won't approve OpenClaw, Hermes and the like. They do allow Devin, Copilot, Codex and Claude Code. So Friday brings no runtime, no API key and no vendor.
-- **The pages open with what it is: a personal AI that lives inside the apps you already use** (Dec 24, 0.11.3). "friday is personal ai.. that sits in all your harness, instaed of having a dedicated app". Before, they sold only the shared memory. Harnesses have memory and automations of their own now, so the pages say what Friday adds to those, and that somebody with one app gains little. What people expect of a personal AI and won't find, a phone app and acting for them, stands near the top.
+- **The pages open with what it is: a personal AI that lives inside the apps you already use** (Dec 24, 0.11.4). "friday is personal ai.. that sits in all your harness, instaed of having a dedicated app". Before, they sold only the shared memory. Harnesses have memory and automations of their own now, so the pages say what Friday adds to those, and that somebody with one app gains little. What people expect of a personal AI and won't find, a phone app and acting for them, stands near the top.
 - **No runtime dependencies.** That makes it easy to approve at work.
 - **Four pieces: memory, 24/7, browser use, computer use** (Dec 15). "Keep the checklist simple." Everything else serves one of them.
 - **Nothing tied to one stack, company, system or role** (Dec 23, 0.8.0). "We shouldnt have those as well.. because veerything can be different for every user or team right". It covers examples in help, skills and prompts too, because an AI copies the example it sees. A person teaches such things, or has a tool, skill or agent for them. Harnesses are the exception, as data.
@@ -184,6 +184,8 @@ Add yours when you decide something another person might undo: under its subject
 - **The AI offers a catch-up once a day, and only when nothing else can do the work** (Dec 24). It never starts one by itself in a chat of the user's.
 - **Findings reach the user in chats they open anyway,** three a day at most. Friday has no screen of its own.
 - **An agent can be made from a sentence** (Dec 22, 0.7.0). The model fills in a form that Friday checks. It can't name a command, so a slip can't put a script on a schedule. It stays off until turned on.
+- **What reads old chats gets no tools** (Dec 24, 0.11.3). A chat can hold anybody's text, and a sentence in it could talk the model into saving something nobody reviews. Codex was offered Friday's own tools there, and used them once 0.10.0 told it they were safe. `scripts/check-headless.mjs` lists what each harness really offers, for free.
+- **An older version of a harness gets the older command** (Dec 24, 0.11.3), as data (`headless.older`), so a fix for new versions doesn't stop learning on old ones.
 - **Times of day, an order, and an agent's own last result** (Dec 23, 0.10.0), within 15 minutes. Hermes keeps a gateway running for this.
 - **The activity log is code, not a model.** Tools give the facts exactly. Each change is written once, dated when it happened. A source that fails keeps its last state, so an outage doesn't read as everything closed.
 - **The weekly tidy sets aside and never deletes** (Dec 15). After Hermes' curator. It waits for two idle hours, and the first look only starts the clock. It doesn't ask, because one command brings a thing back.
@@ -235,5 +237,6 @@ Add yours when you decide something another person might undo: under its subject
 - **One fact per subject** (Dec 23). Contradicted facts are fixed already.
 - **Scoring skills as helpful or harmful** (Dec 23). A model's guess about its own work isn't evidence. Friday doesn't judge its own results yet.
 - **Chat apps and webhooks** (Dec 23). They need something always on.
+- **Most of frenemy and C3** (Dec 24), which let one AI app ask another. Workers with their own copy of a project, panels of reviewers and choosing by remaining quota are bigger than all of Friday. A small second opinion is R50. Both bugs above came from reading their issues.
 - **Reaching Friday from a phone, through a private repository, Teams or the like** (Dec 24). "I think maybe we shouldnt go in this route .. if needed they can build there own i guess". It needs something listening all day, anyone who can write to that place could steer the computer, and it ties the core to one company's system.
 - **A skill for front-end taste, and Microsoft's Agensh** (Dec 23). The first is a skill anyone can add. The second runs hundreds of agents and needs Docker, a git server, a chat server and a database.

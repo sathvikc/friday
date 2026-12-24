@@ -276,6 +276,7 @@ test('a harness file with a mistake is left out, and every command goes on and n
     [JSON.stringify({ ...spec, hooks: { format: 'yaml', file: '~/.acme/h.yaml', events: {} } }), /hooks\.format must be/],
     [JSON.stringify({ ...spec, transcripts: { dir: '~/.acme/s', match: '\\.jsonl$', keyNamespace: 42 } }), /keyNamespace must be a non-empty string/],
     [JSON.stringify({ ...spec, detect: { paths: '~/.acme' } }), /detect\.paths must be a list of paths/],
+    [JSON.stringify({ ...spec, headless: { argv: ['acme'], older: { argv: ['acme'] } } }), /headless\.older must have "says"/],
     [JSON.stringify({ ...spec, mcp: { add: 'acme mcp add' } }), /mcp\.add must be a list of words; mcp\.remove must be a list of words; mcp\.config must be a path/],
   ];
   for (const [text, says] of mistakes) {

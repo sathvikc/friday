@@ -210,7 +210,8 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // each request, `--auto-tier` picks the routing profile; `--reasoning-effort` sets effort. The model list
     // is printed by `copilot help config` with no login. Custom instructions are off, so the run sees only the prompt.
     headless: {
-      argv: ['copilot', '-p', '{prompt}', '-s', '--no-custom-instructions', '--disable-builtin-mcps', '--no-auto-update'],
+      // `--available-tools none` names a tool that doesn't exist, so none is offered (run, 1.0.30 and 1.0.129).
+      argv: ['copilot', '-p', '{prompt}', '-s', '--no-custom-instructions', '--disable-builtin-mcps', '--available-tools', 'none', '--no-auto-update'],
       model: ['--model', '{model}'],
       effort: ['--reasoning-effort', '{effort}'],
       tier: ['--auto-tier', '{tier}'],
@@ -299,7 +300,12 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // and a new or changed hook runs only after the user trusts it in /hooks.
     // codex 0.174: `exec` reads the prompt from stdin when none is given; -o writes the last message.
     headless: {
-      argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'],
+      // The chats it reads must not talk it into anything: no Friday, no shell, no web search. An older version ignores a
+      // setting it doesn't know. Codex refuses `enabled` for a server without a command, so one is given (run, 0.132 to 0.180).
+      argv: [
+        'codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}',
+        '-c', 'mcp_servers.friday.command="friday"', '-c', 'mcp_servers.friday.enabled=false', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
+      ],
       model: ['-m', '{model}'],
       effort: ['-c', 'model_reasoning_effort={effort}'],
       recommended: { model: 'gpt-6-luna', effort: 'low' },
@@ -389,7 +395,10 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
     // claude 2.1.340: `--model` takes an alias (haiku, sonnet, opus, fable) or a full name; `--effort` low…max.
     headless: {
-      argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'],
+      // `--safe-mode` leaves out every MCP server. `--strict-mcp-config` did too, but Claude Code refuses it where a company
+      // manages the servers. Before 2.1.169 there is no safe mode (run, 2.1.168, 2.1.169 and 2.1.357).
+      argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--safe-mode', '--output-format', 'text'],
+      older: { says: "unknown option '--safe-mode'", argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'] },
       model: ['--model', '{model}'],
       effort: ['--effort', '{effort}'],
       recommended: { model: 'haiku', effort: 'low' },
