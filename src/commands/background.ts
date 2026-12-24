@@ -125,7 +125,7 @@ const job: Handler = async (c) => {
       cfg.job.enabled = true;
       saveJob(c, cfg, backfill);
       const reach = cfg.job.backfillDays === 'all' ? 'all your chats' : cfg.job.backfillDays ? `chats from the last ${plural(cfg.job.backfillDays, 'day')} on` : 'chats from now on';
-      c.say(`✓ Background learning is on: every ${plural(cfg.job.every, 'minute')}, with ${names(ctx, cfg.job.runners, cfg.job.order)}, reading ${reach}`);
+      c.say(`✓ Background learning is on: ${jobRunners(ctx, cfg).length ? `every ${plural(cfg.job.every, 'minute')}, with ` : ''}${names(ctx, cfg.job.runners, cfg.job.order)}, reading ${reach}`);
       c.say(`  At most ${plural(cfg.job.callsPerDay, 'model call')} a day. See how it goes: \`friday job\``);
       await addSchedules(ctx, cfg);
       return 0;

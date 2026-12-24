@@ -143,7 +143,7 @@ export function split(text: string, max = PART): string[] {
 /**
  * How the chat is told to call Friday: with its MCP tools when it asked with one, else with the command it was given.
  * An answer is JSON, and Claude Code asks about every command with JSON in it, however often it was told "always
- * allow" (seen in 2.1.337). With nobody there to say yes, it goes in a file in the folder of the scheduled chats.
+ * allow" (seen in 2.1.357). With nobody there to say yes, it goes in a file in the folder of the scheduled chats.
  */
 function calls(ctx: Ctx, cfg: Config, scheduled = isJobRun(ctx.cwd)) {
   const cmd = resolveCommand(ctx, cfg);
