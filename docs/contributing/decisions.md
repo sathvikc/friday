@@ -235,4 +235,5 @@ Add yours when you decide something another person might undo: under its subject
 - **One fact per subject** (Dec 23). Contradicted facts are fixed already.
 - **Scoring skills as helpful or harmful** (Dec 23). A model's guess about its own work isn't evidence. Friday doesn't judge its own results yet.
 - **Chat apps and webhooks** (Dec 23). They need something always on.
+- **Reaching Friday from a phone, through a private repository, Teams or the like** (Dec 24). "I think maybe we shouldnt go in this route .. if needed they can build there own i guess". It needs something listening all day, anyone who can write to that place could steer the computer, and it ties the core to one company's system.
 - **A skill for front-end taste, and Microsoft's Agensh** (Dec 23). The first is a skill anyone can add. The second runs hundreds of agents and needs Docker, a git server, a chat server and a database.

@@ -206,7 +206,7 @@ Pick the right kind, and the narrowest scope that fits what they said:
 - **Only in this project** ("in this project we…", "here, always…"): \`{{cmd}} teach --project "<preference>"\`, run from it: the repo you are in, or else the folder. Sessions there start with it; others never see it.
 - **Only for one subject or concept, in any project** ("in emails, always…", "for the newsletter, I prefer…"): \`{{cmd}} teach --topic <name> "<preference>"\`, with a short name like \`email\` or \`newsletter\`. A session gets it when a prompt names the topic; \`{{cmd}} topic\` lists them.
 - **A fact nearly every session needs**, when the user asks to keep it for good: \`{{cmd}} teach --as memory "<fact>"\`. It is loaded into every harness and capped, so most facts belong in \`friday-remember\` (the journal) instead.
-- **A repeatable procedure** ("how we close the month"), as a skill (\`friday-create-skill\` has the details): write the steps as markdown, then pipe them in:
+- **A repeatable procedure** ("how I write my weekly update"), as a skill (\`friday-create-skill\` has the details): write the steps as markdown, then pipe them in:
   \`{{cmd}} teach --skill <kebab-name> --description "<when to use it>" -\` with the steps on stdin.
   The new skill is installed into every harness.
 
@@ -241,7 +241,7 @@ Use the tools \`next_job\` and \`finish_job\` if you have them, or else the comm
 
   'friday-create-skill': `---
 name: friday-create-skill
-description: Keep steps the user will repeat (a weekly report, a month-end close, setting up a new client) as a skill every AI harness they use can follow. Use when the user asks for a skill or a workflow to be kept, or says yes to one you suggested.
+description: Keep steps the user will repeat (a weekly report, preparing for a meeting, setting up a new client) as a skill every AI harness they use can follow. Use when the user asks for a skill or a workflow to be kept, or says yes to one you suggested.
 ---
 # Create a Friday skill
 
@@ -252,7 +252,7 @@ A skill is a folder, \`~/.friday/skills/friday-<name>/\`, with a SKILL.md. Frida
 | Claude Code | \`~/.claude/skills/friday-<name>/\` |
 | Codex, Copilot, Devin | \`~/.agents/skills/friday-<name>/\` (all three read it) |
 
-Each harness picks a skill by its description, so the description says when to use it ("when the user closes the month"), not what's inside.
+Each harness picks a skill by its description, so the description says when to use it ("when the user writes their weekly update"), not what's inside.
 
 1. **Check first:** \`ls ~/.friday/skills\`. Extend one that fits rather than adding a second.
 2. **Write the steps** as numbered markdown: exact commands, what to check after each, where it usually goes wrong. No secrets; name the variable in \`~/.friday/.env\` instead.

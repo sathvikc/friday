@@ -4,7 +4,7 @@ You write each of these once, in `~/.friday`, and Friday puts it into every harn
 
 | | What it is | Example | Folder |
 |---|---|---|---|
-| [Skill](#skills) | steps to follow | how you close the month | `skills/` |
+| [Skill](#skills) | steps to follow | how you write your weekly status update | `skills/` |
 | [Tool](#tools) | a small script that answers one question | which orders are late | `tools/` |
 | [Subagent](#subagents) | a role a harness hands work to | a proofreader | `agents/` |
 | [Hook](#hooks) | a check that runs on every prompt or action | never delete outside this folder | `hooks/` |
@@ -16,10 +16,10 @@ If your AI notices that something is worth keeping, it says so in one line and b
 ## Skills
 
 ```sh
-friday skill add month-end --description "when closing the month" - < steps.md
+friday skill add status-update --description "when writing my weekly status update" - < steps.md
 friday skill                 # list them, with when each was last used
-friday skill update month-end
-friday skill remove month-end
+friday skill update status-update
+friday skill remove status-update
 ```
 
 A harness picks a skill by its description, so say when to use it rather than what's in it. Installed skills are called `friday-<name>`, so you can tell them from your own, which Friday never touches.
