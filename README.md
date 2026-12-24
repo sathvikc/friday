@@ -65,7 +65,7 @@ friday undo                                  # take back the last change
 
 ## Before you install
 
-- Friday is young. The tests pass on all three systems and the harnesses' own commands were run, but [much of it still waits for a try](docs/contributing/testing.md) with somebody signed in.
+- Friday is young. It's tested automatically on Linux and Windows, and on a Mac when GitHub has one free. The harnesses' own commands were run too, but [much of it still waits for a try](docs/contributing/testing.md) with somebody signed in.
 - Learning is off unless you turn it on. Then the text of your chats goes to the model you pick, in a harness you already use, and counts toward that harness's quota.
 - Your memory stays on your computer, as readable text. Passwords and keys that appear in a chat are copied along with it, unless you [turn on scrubbing](docs/privacy.md#keys-and-passwords).
 - If you only use one AI app and its own memory is enough for you, you don't need this.
