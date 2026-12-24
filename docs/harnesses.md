@@ -191,6 +191,34 @@ Background work runs these. Install commands are from each tool's own docs; none
 
 Sources: docs.devin.ai/cli and /cli/reference/commands; docs.github.com "Installing GitHub Copilot CLI"; the README in `@openai/codex` 0.179.0; code.claude.com/docs/en/troubleshoot-install. On enterprise plans with the option on, Devin Desktop adds the command itself ("Install Devin CLI" in its Command Palette). Claude Code's VS Code extension carries a private copy that isn't on the PATH.
 
+## Background work without the command (2026-12-23)
+
+Where the command is inside the app (`headless.cli.inside`). From docs and issues; none was run.
+
+| Harness | Place | Source |
+|---|---|---|
+| Devin Desktop | Mac: `/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin`; Windows and Linux: the same below `resources/app` of the install folder | docs.devin.ai, air-gapped install |
+| ChatGPT app (Codex) | Mac: `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, before 26.924 `…/Resources/codex`; Windows: not documented | codex-host issue 395 |
+| Claude Code | The VS Code extension: `~/.vscode/extensions/anthropic.claude-code-<version>/resources/native-binary/claude`; the docs name the copy, not the folder. The desktop app's isn't documented | code.claude.com/docs/en/vs-code |
+| Copilot | None. VS Code's `copilot` only installs the CLI when it is first used | its own file |
+
+Schedules on the user's computer (`schedule`). All need the app open, and all can be turned off by the user or their company.
+
+| App | How a task is made | Limits | Source |
+|---|---|---|---|
+| Claude Desktop | Asked for in a local session in the Code tab | One missed run is made up. "Always allow" is kept per task | code.claude.com/docs/en/desktop-scheduled-tasks |
+| ChatGPT app | Asked for in a chat | A run follows the chat's sandbox and approvals | learn.chatgpt.com/docs/automations |
+| VS Code | Asked for in agent mode (`configureAutomation`); `chat.automations.enabled` | | code.visualstudio.com/docs/agents/run/automations |
+| Devin | None on the computer: its schedules run in Devin's cloud, where `~/.friday` isn't | | docs.devin.ai |
+
+Handing jobs to a chat, run with the real commands against a stand-in model (Claude Code 2.1.357, Codex 0.180.0, Copilot 1.0.129), each by command and by MCP, in a chat and as a scheduled run:
+
+- All three did two jobs to the end each way, with the exceptions below. Afterwards the catch-up was gone from what Friday reads of the chat, and the messages around it were there.
+- Output passed on whole: 20 KB at least (Copilot cuts first). A part is 15 KB.
+- **Claude Code** asks about a command with `{"` in it, in a heredoc too, whatever is allowed. `Bash(<friday> job:*)` with `--permission-mode acceptEdits`, or the two MCP tools allowed, gets through unattended.
+- **Codex** in `exec` cancels `finish_job` (`destructiveHint`), and runs `friday job done` in `workspace-write`, with the writable root Friday adds.
+- **What each keeps of a command's output:** Claude Code `tool_result` in a user line; Codex `custom_tool_call_output` and `function_call_output`; Copilot `tool.execution_complete.data.result.content`; Antigravity and Devin a line of their own; VS Code nothing, only the command.
+
 ## Running a harness without the person's own instructions (verified 2026-12-23)
 
 For `scripts/try-wording.mjs`. Real CLIs against a fake local model server, reading what each request held; throwaway HOME, no login.

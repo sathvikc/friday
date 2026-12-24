@@ -110,6 +110,7 @@ How others do it, from their public docs and code (2026-12): Hermes runs cron jo
 
 - [x] **R48. A harness of your own, without us.** Built 2026-12-23 at Sathvik's word ("add all these three"): one word everywhere, a broken file skipped, a script for chats and hooks in other formats, and Antigravity beside Gemini CLI. Open: `agy` itself, signed in; its engine has been run.
 - [x] **R47. The rivals' best ideas.** Built 2026-12-23 at Sathvik's word ("if someone else is better ., can we check this and add it to ours and test it"): several wordings per search and other words per note, notes with a chat's first message, counted corrections, agents at a time of day or after another, Gemini CLI and opencode, lines written into a harness file go to review, and doctor sees hooks that never run. Measured with `scripts/bench-recall.mjs`. Not yet: how often a signed-in harness really sends three wordings (`node scripts/try-wording.mjs --search`).
+- [x] **R49. Background work without a command.** Built 2026-12-24 at Sathvik's word ("Build all"): the command inside an app, the app's own schedule, and a catch-up in a chat, which is left out of what Friday learns. To be tried in the signed-in apps: local-testing.md, section 17.
 
 ## Later: polish and reach
 

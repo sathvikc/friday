@@ -246,3 +246,10 @@ Run in a cloud container on Linux, by keyboard, with real Codex, Copilot and Cla
 - [ ] Codex: before you approve the hooks in `/hooks`, have two chats. `friday doctor` says the hooks haven't run. Approve them, chat once, and the line is gone.
 - [ ] Antigravity: `friday harness add antigravity`, a new chat in `agy`, "What do you know about me?"; then the checks at the end of its part of harnesses.md
 - [ ] Gemini CLI or opencode, if you have one: `friday harness add <id>`, then ask it "What do you know about me?"
+
+## 17. Background work without a command (0.11.0)
+
+- [ ] **The command inside an app.** With Devin Desktop or the ChatGPT app, and no `devin` or `codex` in the terminal: `friday agent update learning`, pick it, "Use the one inside the app", test it. It says hello.
+- [ ] **A catch-up.** `friday agent update learning --with claude/chat`, `friday status` says what waits, then "catch up with Friday" in a chat. It does up to three jobs and says what is left. Ask something else in the same chat, wait for it to be saved (`friday archive`), and `friday recall` finds your question and nothing of the catch-up.
+- [ ] **An app's schedule.** `friday agent update learning --with claude/schedule` (or `codex`, `copilot`), paste the message into the app, run the task once, allow Friday always. Setup says it works; an hour later `friday status` says when it last asked.
+- [ ] **Stopped.** Pause that task and use the app for two days: `friday status` and `friday doctor` say so.
