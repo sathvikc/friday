@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'src');
+const dist = (file) => new URL(`../dist/src/${file}`, import.meta.url);
 const self = fileURLToPath(import.meta.url);
 
 // ---------- the stand-in: says "done" the way each harness expects it ----------
@@ -69,9 +69,9 @@ if (process.argv[2] === '--serve') {
   const s = serve(process.argv[3]).listen(0, '127.0.0.1', () => fs.writeFileSync(process.argv[4], String(s.address().port)));
 } else {
   const { spawn } = await import('node:child_process');
-  const { createCtx } = await import(`file://${path.join(dist, 'lib', 'context.js')}`);
-  const { loadHarnesses } = await import(`file://${path.join(dist, 'harnesses', 'registry.js')}`);
-  const { runHeadless } = await import(`file://${path.join(dist, 'background', 'runner.js')}`);
+  const { createCtx } = await import(dist('lib/context.js'));
+  const { loadHarnesses } = await import(dist('harnesses/registry.js'));
+  const { runHeadless } = await import(dist('background/runner.js'));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-check-'));
   const [log, port] = ['asked.jsonl', 'port'].map((f) => path.join(home, f));
   // A process of its own: Friday waits for a harness without letting this one answer.
@@ -93,7 +93,7 @@ if (process.argv[2] === '--serve') {
 
   const asked = process.argv.slice(2);
   const ids = asked.length ? asked : ['claude', 'codex', 'copilot', 'gemini'];
-  const friday = (...args) => spawnSync(process.execPath, [path.join(dist, 'cli.js'), ...args], { env, encoding: 'utf8', cwd: home });
+  const friday = (...args) => spawnSync(process.execPath, [fileURLToPath(dist('cli.js')), ...args], { env, encoding: 'utf8', cwd: home });
   friday('init');
   const installed = friday('install', ...ids, '--anyway', '--yes');
   if (installed.status !== 0) console.log(installed.stdout + installed.stderr);
