@@ -1,6 +1,6 @@
 # Working on Friday
 
-Friday gives the AI apps a person already uses (Devin, GitHub Copilot, Codex, Claude Code and others; "harnesses" here) one memory, one set of rules and one set of skills. All of it is text in `~/.friday`, which Friday writes into each harness's own global settings.
+Friday is a personal AI that lives inside the AI apps a person already uses (Devin, GitHub Copilot, Codex, Claude Code and others; "harnesses" here). It gives them one memory, one set of rules and one set of skills, and works in the background. All of it is text in `~/.friday`, which Friday writes into each harness's own global settings.
 
 This page is for anyone who changes Friday, person or agent. Read it to the end before you start.
 
@@ -33,7 +33,7 @@ node scripts/pictures.mjs                # draw docs/images again, after a build
 - No runtime dependencies. Only `typescript` and `@types/node`, for development.
 - Nothing tied to one stack, company, system or role, examples in help and skills included. Harnesses are the exception, as data.
 - Anyone may use it, not only developers. Messages say what happened and what to do next, in plain words.
-- It adds memory and identity. Permission rules, secret scanning and general coding advice are the harness's job.
+- It is a personal AI, not only a memory: it knows the user, follows their rules, learns, keeps their skills and runs their agents, the same in every harness. Permission rules, secret scanning and general coding advice are the harness's job.
 - Never bundle or download a model.
 
 **What Friday writes**

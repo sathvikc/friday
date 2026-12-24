@@ -414,7 +414,7 @@ export async function askSetup(ctx: Ctx, c: Choices): Promise<Choices | null> {
   const all = steps(ctx);
   const again = !!tryConfig(ctx)?.harnesses.length;
   say(ctx, title(ctx, 'Friday setup'));
-  say(ctx, again ? '  This is how I am set up now. Change what you like.' : "  I'm Friday: one personal AI across the harnesses you already use, with one memory.");
+  say(ctx, again ? '  This is how I am set up now. Change what you like.' : "  I'm Friday, a personal AI that lives inside the harnesses you already use, the same in each.");
   say(ctx, `  ${all.length} questions. Enter takes the suggested answer. Nothing changes until you confirm.`);
   const run = async (i: number) => {
     const s = all[i]!;
