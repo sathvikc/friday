@@ -613,7 +613,7 @@ export function overview(ctx: Ctx, version: string): string[] {
   const width = Math.max(...GROUPS.flatMap((g) => g.commands).map((c) => c.name.length));
   return [
     title(ctx, 'Friday', version),
-    '  One personal AI across the AI harnesses you already use, with one memory on this computer.',
+    '  A personal AI that lives inside the AI harnesses you already use, the same in each.',
     '',
     style(ctx, 'bold', 'Usage'),
     '  friday <command> [options]',

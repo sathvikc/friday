@@ -1,5 +1,7 @@
 # Friday's docs
 
+Friday is a personal AI that lives inside the AI apps you already use. If that's new to you, start with [the README](../README.md).
+
 ## Use Friday
 
 | Page | Read it to |

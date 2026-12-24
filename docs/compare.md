@@ -1,6 +1,6 @@
 # How Friday compares
 
-Friday was built first for people at companies where a new AI agent won't get approved. Anyone else can use it too. That one fact explains most of what it does, and most of what it leaves out.
+Friday is a personal AI with no app of its own. It lives inside the AI apps you already use, because it was built first for people at companies, where a new AI agent often won't get approved. Anyone else can use it too. That explains most of what it does, and most of what it leaves out.
 
 Everything here about other projects comes from their own documentation, read on December 24, 2026. They change fast, so follow the links before you decide.
 
@@ -8,26 +8,35 @@ Everything here about other projects comes from their own documentation, read on
 
 | You want | Look at |
 |---|---|
-| One AI app to remember you | [the memory it already has](#the-memory-your-ai-app-already-has) |
-| An assistant that acts for you around the clock, also from your phone | [Hermes or OpenClaw](#hermes-and-openclaw) |
+| One AI app that remembers you and runs things on a schedule | [what it already has](#what-your-ai-app-already-has) |
+| A personal AI that acts for you around the clock, also from your phone | [Hermes or OpenClaw](#hermes-and-openclaw) |
 | Search by meaning through what your coding agents did | [agentmemory](#other-shared-memories) |
 | The same rules in dozens of AI apps, without memory | [rulesync](#rulesync) |
-| The AI apps you're allowed to use at work to share one memory you can read | Friday |
+| A personal AI at work, the same in every AI app you're allowed to use | Friday |
 
-## The memory your AI app already has
+## What your AI app already has
 
 Try this first. It's there, it's kept up by the people who make the app, and it needs no setup.
+
+**Memory**
 
 - **Claude Code** [writes notes for itself](https://code.claude.com/docs/en/memory), on by default. They're kept per repository, on your computer.
 - **Codex** [can turn earlier chats into memories](https://learn.chatgpt.com/docs/customization/memories). This is off until you turn it on.
 - **GitHub Copilot** [remembers how you like to work](https://docs.github.com/en/copilot/concepts/prompting-and-context/copilot-memory) in all your repositories, and shares facts about a repository with the people who work in it. GitHub keeps both. A memory that isn't confirmed again expires, after 90 days by default.
 - **Devin** [keeps notes about working with you](https://docs.devin.ai/product-guides/memory), on by default. The page doesn't say whether that includes its desktop app and terminal command.
 
-Each works only in its own app. Tell Copilot that the report moved to Thursday, and Claude Code still expects it on Tuesday. If you use one app, that doesn't matter and you don't need this project. If you use two or more, that gap is what Friday is for.
+**Automations.** [Claude Desktop](https://code.claude.com/docs/en/desktop-scheduled-tasks), [the ChatGPT app](https://learn.chatgpt.com/docs/automations) and [VS Code](https://code.visualstudio.com/docs/agents/run/automations) can start chats on a schedule, some of them also in the cloud with your computer off. These can use tools and change files. Friday's agents can't, so for that kind of job the app's own automation is the better choice.
+
+**What Friday adds.** If you use one app, not much, and you may not need it. If you use two or more:
+
+- **The same AI in each.** Tell Copilot that the report moved to Thursday, and Claude Code still expects it on Tuesday. With Friday both know, and both follow the same rules and skills.
+- **One setup** instead of one for every app.
+- **It moves with you.** The memory is plain text on your computer and belongs to no app. When your company switches to another one, add Friday there and it knows you.
+- **You see what it learned.** It's in files you can read, and a new rule for everywhere waits for your yes.
 
 ## Hermes and OpenClaw
 
-[Hermes](https://github.com/NousResearch/hermes-agent) and [OpenClaw](https://github.com/openclaw/openclaw) are agents in their own right. You run one on a computer or a server, give it a model, and talk to it in its app, a terminal, Slack, WhatsApp and many other places. It can use tools and act for you. Friday isn't an agent. It has no chat of its own and adds memory to the ones you have.
+[Hermes](https://github.com/NousResearch/hermes-agent) and [OpenClaw](https://github.com/openclaw/openclaw) are personal AIs too, each with a program of its own. You run one on a computer or a server, give it a model, and talk to it in its app, a terminal, Slack, WhatsApp and many other places. It can use tools and act for you. Friday has no program that stays on and no chat of its own. You talk to it in the apps you have, and what it can do in a chat is what that app can do.
 
 They're stronger where something has to be running all the time:
 
@@ -37,11 +46,11 @@ They're stronger where something has to be running all the time:
 
 Both also remember you, in text files much like Friday's. Friday took the idea for its files from them.
 
-You don't always need an API key for them: Hermes, for example, [can sign in with a ChatGPT or Copilot account](https://hermesagent.com/docs/integrations/providers). What you do need is permission to run a new agent that holds credentials and acts by itself. If you have that, pick one of these. If you don't, Friday works with what you've got.
+You don't always need an API key for them: Hermes, for example, [can sign in with a ChatGPT or Copilot account](https://hermesagent.com/docs/integrations/providers). What you do need is permission to run a new agent that holds credentials and acts by itself. If you have that, pick one of these. If you don't, Friday is a personal AI you can have with the apps you've got.
 
 ## Other shared memories
 
-Several projects give coding agents one memory, as Friday does. Two worth a look:
+Memory is one part of Friday, and several projects do that part for coding agents. Two worth a look:
 
 - **[agentmemory](https://github.com/rohitg00/agentmemory)** runs a small server on your computer that many agents connect to, Devin, Copilot, Codex and Claude Code among them. It can search by meaning, publishes how well its search does, and takes secrets out of what it records. Friday searches by words and takes secrets out only if you [turn that on](privacy.md#keys-and-passwords).
 - **[Thread Keeper](https://github.com/po4erk91/thread-keeper)** goes deeper on learning. It counts whether a skill helped, and [tests a new one on real past requests](https://github.com/po4erk91/thread-keeper/blob/main/docs/LEARNING.md) before it goes in. Friday only counts what you had to correct twice, and asks you.
@@ -73,3 +82,4 @@ Your company's rules still apply. Friday is a program you install, and it change
 - **Anything for administrators:** no single sign-on, no central control, no audit log. It's for one person.
 - **A way to share memory** between your computers or with a team.
 - **A phone app, or a window of its own.**
+- **Hands of its own.** Its background agents report and prepare. They never send or change anything.

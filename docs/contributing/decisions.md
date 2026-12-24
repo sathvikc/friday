@@ -19,6 +19,7 @@ Add yours when you decide something another person might undo: under its subject
 ## What Friday is
 
 - **A personal AI on harnesses the company already approved.** Many companies won't approve OpenClaw, Hermes and the like. They do allow Devin, Copilot, Codex and Claude Code. So Friday brings no runtime, no API key and no vendor.
+- **The pages open with what it is: a personal AI that lives inside the apps you already use** (Dec 24, 0.11.3). "friday is personal ai.. that sits in all your harness, instaed of having a dedicated app". Before, they sold only the shared memory. Harnesses have memory and automations of their own now, so the pages say what Friday adds to those, and that somebody with one app gains little. What people expect of a personal AI and won't find, a phone app and acting for them, stands near the top.
 - **No runtime dependencies.** That makes it easy to approve at work.
 - **Four pieces: memory, 24/7, browser use, computer use** (Dec 15). "Keep the checklist simple." Everything else serves one of them.
 - **Nothing tied to one stack, company, system or role** (Dec 23, 0.8.0). "We shouldnt have those as well.. because veerything can be different for every user or team right". It covers examples in help, skills and prompts too, because an AI copies the example it sees. A person teaches such things, or has a tool, skill or agent for them. Harnesses are the exception, as data.
