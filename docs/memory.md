@@ -72,7 +72,7 @@ The rest is only read when it's needed:
 | `memory/imports/` | the instructions your harnesses had before Friday |
 | `inbox/` | what waits for you or for the next chat |
 | `skills/`, `tools/`, `agents/`, `hooks/`, `programs/` | [things you or your AI made](skills-and-tools.md) |
-| `archived/` | what you removed. Nothing is thrown away |
+| `archived/` | skills, tools, topics and the like that you removed or that nobody used |
 
 Folders appear when something is first saved in them.
 
