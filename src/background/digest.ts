@@ -13,8 +13,6 @@ export function digestPath(ctx: Ctx): string {
   return path.join(ctx.fridayHome, 'inbox', 'digest.md');
 }
 
-// ---------- the digest ----------
-
 export const KEY_RE = /<!-- k:(.+?) -->/;
 
 export function readDigest(ctx: Ctx): string[] {

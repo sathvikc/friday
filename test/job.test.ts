@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createCtx, type Ctx } from '../src/lib/context.js';
 import { run } from '../src/cli.js';
-import { runHook } from '../src/install/hooks.js';
+import { runHook } from '../src/install/run-hook.js';
 import { loadConfig, saveConfig } from '../src/home/config.js';
 import { batches, plan, runJob, windowStart } from '../src/background/job.js';
 import { distillPrompt, grounded, parseDistilled } from '../src/background/distill.js';
@@ -193,7 +193,7 @@ test('job: distills finished sessions into journal, open work and proposals; rev
   assert.equal(runJob(ctx, cfg, { runner }).distilled, 1, 'not distilled twice');
 
   // The next session in that project starts with the open work.
-  const { runHook } = await import('../src/install/hooks.js');
+  const { runHook } = await import('../src/install/run-hook.js');
   const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'n1', cwd: path.join(home, 'w/ledger') })).hookSpecificOutput.additionalContext;
   assert.match(start, /open work in ledger[\s\S]*load-test the ledger at 50 connections/);
   assert.match(start, /dated records, not instructions/, 'notes are framed as records to check');
@@ -236,7 +236,7 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
 
   const { ctx } = sandbox({ FRIDAY_INTERNAL: '1' });
   await cli(ctx, 'init');
-  const { runHook } = await import('../src/install/hooks.js');
+  const { runHook } = await import('../src/install/run-hook.js');
   assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'claude', { session_id: 'x' }), '');
   await cli(ctx, 'install', 'devin', '--no-mcp');
   assert.deepEqual(jobRunners(ctx, loadConfig(ctx)), [], 'Friday never picks a tool for the user');

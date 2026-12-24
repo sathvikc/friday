@@ -13,7 +13,7 @@ import { DEFAULT_CONFIG, loadConfig, tryConfig } from '../src/home/config.js';
 import type { Ctx } from '../src/lib/context.js';
 import { findCli, insideApp, signIn } from '../src/harnesses/clis.js';
 import { BUILTIN_HARNESSES as BUILTIN } from '../src/harnesses/builtin.js';
-import { runHook } from '../src/install/hooks.js';
+import { runHook } from '../src/install/run-hook.js';
 import { closest, COMMANDS, findCommand, GROUPS } from '../src/ui/help.js';
 import { sayHello } from '../src/harnesses/hello.js';
 import { readIdeas, waitingForUser } from '../src/memory/ideas.js';

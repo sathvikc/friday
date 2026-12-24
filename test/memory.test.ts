@@ -13,7 +13,7 @@ import { detectSource, formatSource, projectInfo, remoteKey, toolFromCommand, to
 import { harnessSources, readVscodeTurns, turnFromLine } from '../src/memory/transcripts.js';
 import { handleMessage, TOOLS } from '../src/app/mcp.js';
 import { rank, stem } from '../src/memory/search.js';
-import { runHook, startContext } from '../src/install/hooks.js';
+import { runHook, startContext } from '../src/install/run-hook.js';
 import { loadConfig } from '../src/home/config.js';
 import { runJob } from '../src/background/job.js';
 import { distillPrompt, parseDistilled } from '../src/background/distill.js';

@@ -9,7 +9,7 @@ import { appName, stoppedSchedules } from '../background/app-schedule.js';
 import { inWords, needsChat, waiting } from '../background/handout.js';
 import { listFacts } from '../memory/facts.js';
 import { listDir } from '../lib/fsx.js';
-import { loadUserHooks } from '../install/hooks.js';
+import { loadUserHooks } from '../install/user-hooks.js';
 import { readIdeas } from '../memory/ideas.js';
 import { purposeState } from '../memory/soul.js';
 import { callsToday, plan } from '../background/job.js';

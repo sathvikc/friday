@@ -10,7 +10,8 @@ import { parseArgs } from '../src/ui/args.js';
 import { upsertBlock, removeBlock, hasBlock } from '../src/lib/block.js';
 import { gitEnv, gitLastError, gitLog } from '../src/lib/git.js';
 import { ensureWritableRoot, removeWritableRoot } from '../src/install/codex-sandbox.js';
-import { runHook, runUserHook } from '../src/install/hooks.js';
+import { runHook } from '../src/install/run-hook.js';
+import { runUserHook } from '../src/install/user-hooks.js';
 import { loadConfig } from '../src/home/config.js';
 import { sandbox, cli, put, runOut } from './helpers.js';
 

@@ -11,7 +11,7 @@ import { listBackups } from '../src/install/backup.js';
 import { COMMANDS, findCommand, nowCalled } from '../src/ui/help.js';
 import { curatorDue, parseMerges, runCurator } from '../src/background/curator.js';
 import { handleMessage } from '../src/app/mcp.js';
-import { runHook } from '../src/install/hooks.js';
+import { runHook } from '../src/install/run-hook.js';
 import { loadConfig, saveConfig } from '../src/home/config.js';
 import { eventsOf, parseItems, pollActivity, type Item } from '../src/background/activity.js';
 import { isDue, parseCheckOutput, parseDays, parseEvery, parseProgram, preparePrompt, runProgram, runPrograms, loadPrograms, runCheck, schedule } from '../src/background/programs.js';
@@ -933,7 +933,7 @@ test('user hooks: one HOOK.md runs in every tool, under each tool\'s event and t
   assert.equal(JSON.parse(read('.codex/hooks.json')!).hooks.PreToolUse[0].matcher, 'Bash');
 
   // The script gets the event and FRIDAY_TOOL, and its output and exit code pass through.
-  const { runUserHook } = await import('../src/install/hooks.js');
+  const { runUserHook } = await import('../src/install/user-hooks.js');
   const live = { ...ctx, env: { ...ctx.env, PATH: process.env.PATH ?? '' } };
   assert.deepEqual(runUserHook(live, 'no-force-push', 'claude', JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } })), { code: 0, stdout: 'ok claude pre-tool\n', stderr: '' });
   const blocked = runUserHook(live, 'no-force-push', 'copilot', JSON.stringify({ toolName: 'bash', toolArgs: { command: 'git push --force' } }));
