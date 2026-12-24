@@ -3,7 +3,7 @@ import { type Ctx, FridayError, pretty } from '../lib/context.js';
 import type { Config } from '../home/config.js';
 import { listFacts } from './facts.js';
 import { type Idea, markIdeas, readIdeas } from './ideas.js';
-import { type Decision, type Proposal, proposals, review, saveAnswers } from '../background/job.js';
+import { type Decision, type Proposal, proposals, review, saveAnswers } from './inbox.js';
 import { digestLines, markDone } from '../background/programs.js';
 import { answer, type Answer } from '../ui/prompts.js';
 import { type Ask, askOnBudget, chatRunners, jobRunners, type Runner, runnerCtx } from '../background/runner.js';

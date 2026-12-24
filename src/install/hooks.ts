@@ -18,7 +18,7 @@ import { runScript } from '../harnesses/script.js';
 import type { HarnessSpec, HookEvent, UserHookEvent } from '../harnesses/types.js';
 import { gitCommit } from '../lib/git.js';
 import { catchUpOffer } from '../background/handout.js';
-import { openItems } from '../background/job.js';
+import { openItems } from '../memory/inbox.js';
 import { digestForSession } from '../background/programs.js';
 import { waitingForUser } from '../memory/ideas.js';
 import { roundFromChat } from '../background/schedule.js';

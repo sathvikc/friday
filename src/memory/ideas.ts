@@ -6,7 +6,7 @@ import { dayKey } from './memory.js';
 import { scrubSecrets } from '../lib/scrub.js';
 import { detectSource } from '../harnesses/source.js';
 import { wantTool } from '../tools/toolqueue.js';
-import { proposals } from '../background/job.js';
+import { proposals } from './inbox.js';
 import { arrived } from '../harnesses/presence.js';
 
 /**

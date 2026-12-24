@@ -4,7 +4,7 @@ import type { HarnessSpec } from '../harnesses/types.js';
 import { extractBlock } from '../lib/block.js';
 import { cacheFile, readJson, writeText } from '../lib/fsx.js';
 import { instructionTarget } from './instructions.js';
-import { proposeRules } from '../background/job.js';
+import { proposeRules } from '../memory/inbox.js';
 
 /**
  * Lines someone wrote into Friday's part of a harness's file, there instead of in ~/.friday. The next sync writes that

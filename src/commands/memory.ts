@@ -7,7 +7,7 @@ import { listFacts, scanRepeats } from '../memory/facts.js';
 import { isWriteDenied, readText, writeText } from '../lib/fsx.js';
 import { gitCommit, gitLog, gitUndo } from '../lib/git.js';
 import { syncAll } from '../install/install.js';
-import { type Decision, proposals } from '../background/job.js';
+import { type Decision, proposals } from '../memory/inbox.js';
 import { askAll, type Asked, askRule, keptReplies, otherItems, settle } from '../memory/review.js';
 import { CURATED, curatedPath, dayKey, forget, type Hit, recall, remember, saveConversation, teach, teachSkill } from '../memory/memory.js';
 import { confirm } from '../ui/prompts.js';
