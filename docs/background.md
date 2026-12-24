@@ -35,7 +35,29 @@ friday agent test                                             # ask each one to 
 
 With more than one, the next steps in when the first fails or is out of quota. With `--take-turns` they share the work.
 
-A small, cheap model is enough. This needs the harness's terminal command, which its app or editor extension may not include; setup shows how to get it.
+A small, cheap model is enough.
+
+### Without a terminal command
+
+Friday starts the harness by its terminal command, like `claude` or `codex`. You may have only the app or the editor extension. Then setup asks how to go on, and shows only what fits your harness and computer:
+
+- **Use the one inside the app.** Some apps carry the command with them. It works with the app closed. If your company set the computer up, it may have left the command out of the terminal on purpose, so Friday uses this one only if you say yes.
+- **On the app's own schedule.** Claude Desktop, the ChatGPT app and VS Code can start a chat by themselves every hour while they're open. Friday gives you one message to paste there. Run the task once and choose "always allow" when it asks about Friday.
+- **Only when you ask, in a chat.** Say "catch up with Friday" in any harness. The AI there does up to three waiting jobs, tells you what's left and asks whether to go on. When this is the only way, your AI offers it once a day, and never starts by itself.
+- **Install the command.** Friday shows how, and goes on once it's there.
+
+To pick one without questions:
+
+```sh
+friday agent update learning --with codex/schedule
+friday agent update learning --with devin/chat
+```
+
+In a chat, the model you're using there does the work, on that chat's quota. Friday still picks the jobs, checks the answers and saves them. `friday status` shows what waits, and says so if an app's schedule has stopped.
+
+Friday doesn't learn from a catch-up or copy it. It leaves out everything from the message that asked for it to your next one. The rest of that chat counts as usual.
+
+These ways are new in 0.11 and haven't been tried in the signed-in apps yet.
 
 ## Agents of your own
 
@@ -46,7 +68,7 @@ friday agent add "every Thursday at 4, remind me to write the weekly report"
 friday agent on weekly-report
 ```
 
-The harness you picked writes the agent, you see it, and it stays off until you turn it on. An agent made this way can only use scripts you already have.
+The harness you picked writes the agent, you see it, and it stays off until you turn it on. An agent made this way can only use scripts you already have. If Friday has no terminal command to write it with, it gives you a message to paste into a chat instead.
 
 For one that has to look something up, such as late orders or requests that wait for approval, ask in a chat: "make an agent that tells me each morning which orders are late". Your AI writes the small script it needs and shows you.
 
@@ -81,7 +103,7 @@ The check costs nothing, because no model runs it. When it no longer finds somet
 
 ## When it runs
 
-There is no program running all day. Your computer's own scheduler starts a round every 15 minutes, and so does opening a chat. A round with nothing to do takes about a tenth of a second.
+There is no program running all day. Your computer's own scheduler starts a round every 15 minutes, and so does opening a chat. An app's schedule and a catch-up keep [their own time](#without-a-terminal-command). A round with nothing to do takes about a tenth of a second.
 
 - While the computer sleeps, nothing runs. An agent that missed its time runs once later the same day.
 - After a restart it goes on by itself once you sign in.

@@ -65,7 +65,7 @@ friday sync --dry-run                      # what that would change
 ```
 
 - **Codex or Devin has chats, but Friday's hooks never ran.** `doctor` says so. In Codex, trust them in `/hooks`.
-- **Background work says a harness isn't found.** It needs the harness's terminal command. `friday agent update learning` shows how to install it.
+- **Background work says a harness isn't found.** It needs the harness's terminal command, or [another way to work](background.md#without-a-terminal-command). `friday agent update learning` offers what your computer has.
 - **An answer ignores your rules.** Look at what that harness is told: `friday harness show codex --instructions`.
 
 Add `--dry-run` to any command to see what it would do.

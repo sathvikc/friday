@@ -74,7 +74,7 @@ node scripts/pictures.mjs                # draw docs/images again, after a build
 | Settings and home | `config`, `home`, `layout` (where things are in `~/.friday`), `upgrade`, `gone` (what an older home used) |
 | Memory | `memory` (remember, teach, forget), `scopes` (projects, topics), `facts`, `learned`, `corrections`, `soul`, `review`, `ideas`, `search`, `archive`, `transcripts` |
 | Into a harness | `install`, `instructions`, `templates`, `render`, `hooks`, `mcp-register`, `codex-sandbox`, `subagents`, `backup`, `pullback`, `import`, `presence`, `source` |
-| Background | `job`, `runner`, `models`, `hello`, `clis`, `schedule`, `programs` (agents), `agent-draft`, `activity`, `curator` (the tidy), `usage` |
+| Background | `job`, `runner`, `models`, `hello`, `clis`, `schedule`, `app-schedule` (an app's own schedule), `handout` (jobs given to a chat), `tickets` (which are out), `catchup` (keeps them out of what is learned), `programs` (agents), `agent-draft`, `activity`, `curator` (the tidy), `usage` |
 | Tools | `tools`, `toolqueue` |
 | Friday itself | `self` (the build, the launcher, `update`), `notice`, `changes`, `mcp` |
 

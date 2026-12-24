@@ -188,6 +188,31 @@ Run: 1.19.6 on December 23. **Open:** a signed-in chat, Mac and Windows.
 
 ## Across harnesses
 
+**Where an app has the command inside** (`headless.cli.inside`). From documentation and issues, December 23. None was run.
+
+| | Place | Source |
+|---|---|---|
+| Devin Desktop | Mac: `/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin`. Windows and Linux: the same below `resources/app` of the install folder | docs.devin.ai, air-gapped install |
+| ChatGPT app (Codex) | Mac: `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, before 26.924 `…/Resources/codex`. Windows: not documented | codex-host issue 395 |
+| Claude Code | the VS Code extension: `~/.vscode/extensions/anthropic.claude-code-<version>/resources/native-binary/claude`. The docs name the copy, not the folder. The desktop app's isn't documented | code.claude.com/docs/en/vs-code |
+| Copilot | none. VS Code's `copilot` only installs the real one when it's first used | its own file |
+
+**Apps that start chats on a schedule** (`schedule`). All need the app open, and the user or their company can turn all of them off. From documentation, December 23.
+
+| | How a task is made | Limits | Source |
+|---|---|---|---|
+| Claude Desktop | asked for in a local session in the Code tab | one missed run is made up; "always allow" is kept per task | code.claude.com/docs/en/desktop-scheduled-tasks |
+| ChatGPT app | asked for in a chat | a run follows the chat's sandbox and approvals | learn.chatgpt.com/docs/automations |
+| VS Code | asked for in agent mode (`configureAutomation`), with `chat.automations.enabled` | | code.visualstudio.com/docs/agents/run/automations |
+| Devin | none on the computer. Its schedules run in Devin's cloud, where `~/.friday` isn't | | docs.devin.ai |
+
+**Handing jobs to a chat.** Run on December 23 with the real commands against a stand-in model (Claude Code 2.1.357, Codex 0.180.0, Copilot 1.0.129), by command and by MCP, in a chat and as a scheduled run. All three did two jobs to the end each way, except as below. Afterwards the catch-up was gone from what Friday reads of the chat, and the messages around it were there.
+
+- Output passed on whole: at least 20 KB. Copilot cuts first.
+- Claude Code asks about a command with `{"` in it, in a heredoc too, whatever is allowed. Unattended, `Bash(<friday> job:*)` with `--permission-mode acceptEdits` gets through, or the two MCP tools when allowed.
+- Codex in `exec` cancels `finish_job` (`destructiveHint`). It runs `friday job done` in `workspace-write`, with the writable folder Friday adds.
+- What each keeps of a command's output: Claude Code a `tool_result` in a user line; Codex `custom_tool_call_output` and `function_call_output`; Copilot `tool.execution_complete.data.result.content`; Antigravity and Devin a line of their own; VS Code only the command.
+
 **MCP without anyone there.** Claude Code and Copilot refuse Friday's tools until they're allowed (`--allowedTools mcp__friday`, `--allow-tool friday`), whatever the hints say. Run: 2.1.357, 1.0.129. **Open:** Devin and VS Code, and whether each harness starts MCP servers outside its sandbox.
 
 **Read twice.** Devin reads `~/.claude/CLAUDE.md`, so Friday uses `~/.claude/rules/`. Devin also takes in `~/.copilot/skills` and `~/.codex/skills`, so Friday never writes there. VS Code can load `~/.claude/rules`: if Copilot shows Friday twice, keep only one of the two on that computer.

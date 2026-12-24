@@ -32,7 +32,7 @@ import { plural } from './ui.js';
  * later leaves the catch-up out of what it learns from and saves (catchup.ts).
  */
 
-/** Bytes in a part. The least a harness was seen to pass on whole is 20 KB (docs/harnesses.md). */
+/** Bytes in a part. The least a harness was seen to pass on whole is 20 KB (docs/contributing/harness-facts.md). */
 const PART = 15_000;
 /** Characters of conversation in one job. Less than for a harness Friday runs: a chat reads itself again at every step. */
 const CHARS = 36_000;

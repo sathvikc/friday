@@ -18,8 +18,8 @@ friday harness show codex         # where it writes, and what works
 | Codex | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Claude Code | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Gemini CLI | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Antigravity | ✓ | ✓ | ✓ | see below | ✓ | |
-| opencode | ✓ | ✓ | ✓ | | | |
+| Antigravity | ✓ | ✓ | ✓ | see below | ✓ | in a chat |
+| opencode | ✓ | ✓ | ✓ | | | in a chat |
 
 - **Devin:** its desktop app and cloud sessions keep chats where Friday can't read them. Ask "save this conversation" there, and the AI writes it down itself.
 - **Copilot** covers VS Code, the terminal and the desktop app. Notes come with your first message.
@@ -28,7 +28,7 @@ friday harness show codex         # where it writes, and what works
 - **Antigravity:** Friday was built from Google's docs and tried with its engine, not yet with the app, the editor or `agy`. People reported in August that the app and editor ran no hooks. Without them, notes about a project don't come up by themselves.
 - **opencode** gets instructions, skills and subagents. The AI there is told to search and save by itself.
 
-Background work needs the harness's terminal command, not only its app or editor extension.
+Background work runs the harness's terminal command. With only the app or the editor extension there are [other ways](background.md#without-a-terminal-command); "in a chat" means when you ask for it there.
 
 How each of these is known, with versions and dates, is in [harness facts](contributing/harness-facts.md).
 

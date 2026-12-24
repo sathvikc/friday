@@ -65,5 +65,6 @@ The core has four pieces: memory, 24/7, browser use and computer use. The first 
 | R45 | Memory by scope, and `friday status` | Dec 16 |
 | R47 | The rivals' best ideas: several wordings, counted corrections, times of day | Dec 23 |
 | R48 | A harness of your own with one file, and Antigravity | Dec 23 |
+| R49 | Background work without a command: the one inside an app, the app's schedule, or a catch-up in a chat | Dec 24 |
 
 R25, memory per app in a monorepo, was dropped on Dec 23: `friday teach --project` does it.
