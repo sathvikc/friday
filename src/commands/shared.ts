@@ -36,13 +36,17 @@ export function findTool(ctx: Ctx, typed: string): HarnessSpec {
 }
 
 /**
- * `tool[/model[/setting]]` as a runner. The setting is a routing profile when the model is a router (Copilot's
+ * `tool[/model[/setting]]` as a runner, or `tool/schedule` and `tool/chat` for one that works without a command. The setting is a routing profile when the model is a router (Copilot's
  * `fusion`), else an effort level.
  */
 export function parseRunner(ctx: Ctx, cfg: Config, typed: string): JobRunner {
   const [tool, model, setting] = typed.trim().split('/');
   const harness = findTool(ctx, tool!);
-  if (!harness.headless) throw new FridayError(`${harness.name} has no command Friday can run, so it can't work in the background.`);
+  if (!setting && (model === 'schedule' || model === 'chat')) {
+    if (model === 'schedule' && !harness.schedule) throw new FridayError(`${harness.name} can't start chats on this computer by itself, as far as I know. In a chat when you ask works: \`--with ${harness.id}/chat\``);
+    return { tool: harness.id, via: model };
+  }
+  if (!harness.headless) throw new FridayError(`${harness.name} has no command Friday can run. It can work in a chat when you ask: \`--with ${harness.id}/chat\``);
   const r: JobRunner = { tool: harness.id, ...(model ? { model } : {}) };
   if (setting) {
     const m = modelsFor(ctx, cfg, harness).find((x) => x.id === model);

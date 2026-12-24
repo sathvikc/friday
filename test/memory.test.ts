@@ -22,6 +22,7 @@ import { scrubSecrets } from '../src/scrub.js';
 import { BUILTIN_HARNESSES as builtinHarnesses } from '../src/harnesses/builtin.js';
 import { LAYOUT_VERSION, migrateLayout } from '../src/layout.js';
 import { learnTopic, listTopics, readTopic, setSummary, topicScore } from '../src/scopes.js';
+import { isCatchUpRequest, newStamp, type Row, stampsIn, withoutCatchUps } from '../src/catchup.js';
 import { sandbox, cli, put, appendTo, jsonl, learnWith } from './helpers.js';
 
 test('template: vars, nested if/else/unless, empty values are falsy', () => {
@@ -1473,4 +1474,155 @@ test('recall finds a project preference, and forget removes it', async () => {
   await cli(ctx, 'forget', 'PROJECT-OK', '--yes');
   const file = fs.readdirSync(path.join(home, '.friday/memory/projects'))[0]!;
   assert.ok(!read(`.friday/memory/projects/${file}`)!.includes('PROJECT-OK'));
+});
+
+// ---------- a catch-up in a chat is not something the user did ----------
+
+/** What Friday prints when a chat asks for a job, holding words from another chat. */
+const jobOutput = (about = 'part 1 of 1') => `${newStamp(about)}\nJob 0a1b2c: learn from 1 chat in shop.\nUser: the kiln broke on Friday\n`;
+
+test('catch-ups: in every harness\'s own copy of a chat, only the catch-up is left out', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { ctx, home } = sandbox();
+  const at = (m: number) => `2026-12-06T10:${String(m).padStart(2, '0')}:00.000Z`;
+  const rows = (file: string, list: object[]) => put(path.join(home, file), jsonl(list));
+  // One chat, six ways: a question about work, the catch-up, and work again.
+  const [ask, reply, again, end] = ['Which day is the market in Ghent?', 'On Friday, from eight.', 'And what does a stall cost there per day?', 'Thirty euros.'];
+
+  const c = (type: string, content: unknown, m: number, more: object = {}) => ({ type, cwd: '/w/market', timestamp: at(m), message: { role: type, content }, ...more });
+  const text = (t: string) => [{ type: 'text', text: t }];
+  rows('.claude/projects/-w-market/mixed.jsonl', [
+    c('user', ask, 1), c('assistant', text(reply), 2),
+    c('user', 'catch up with Friday', 3),
+    c('assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'friday job next' } }], 4),
+    c('user', [{ type: 'tool_result', tool_use_id: 't1', content: jobOutput() }], 5),
+    c('assistant', text('The kiln broke. I saved that. Go on?'), 6),
+    c('user', again, 7), c('assistant', text(end), 8),
+  ]);
+  const x = (role: string, t: string, m: number) => ({ timestamp: at(m), type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text: t }] } });
+  rows('.codex/sessions/2026/12/06/rollout-2026-12-06T10-00-00-01a21f51-4a25-7b11-89bf-434a391e657c.jsonl', [
+    { timestamp: at(0), type: 'session_meta', payload: { id: '01a21f51-4a25-7b11-89bf-434a391e657c', cwd: '/w/market' } },
+    x('user', ask, 1), x('assistant', reply, 2), x('user', 'do what Friday has waiting', 3),
+    { timestamp: at(4), type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c1', output: [{ type: 'input_text', text: 'Output:\n' }, { type: 'input_text', text: jobOutput() }] } },
+    x('assistant', 'The kiln broke. Saved.', 5), x('user', again, 6), x('assistant', end, 7),
+  ]);
+  const p = (type: string, data: object, m: number) => ({ type, data, timestamp: at(m) });
+  rows('.copilot/session-state/5f0c/events.jsonl', [
+    p('session.start', { context: { cwd: '/w/market' } }, 0),
+    p('user.message', { content: ask }, 1), p('assistant.message', { content: reply }, 2), p('user.message', { content: 'please do the waiting Friday jobs' }, 3),
+    p('tool.execution_complete', { toolCallId: 'c1', success: true, result: { content: jobOutput() } }, 4),
+    p('assistant.message', { content: 'The kiln broke. Saved.' }, 5), p('user.message', { content: again }, 6), p('assistant.message', { content: end }, 7),
+  ]);
+  rows('.gemini/antigravity-cli/brain/c-1/.system_generated/logs/transcript.jsonl', [
+    { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: `<USER_REQUEST>\n${ask}\n</USER_REQUEST>` },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: reply },
+    { step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\ndo the Friday jobs\n</USER_REQUEST>' },
+    { step_index: 3, source: 'MODEL', type: 'RUN_COMMAND', status: 'DONE', content: jobOutput(), truncated_fields: ['content'] },
+    { step_index: 4, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'The kiln broke. Saved.' },
+    { step_index: 5, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: `<USER_REQUEST>\n${again}\n</USER_REQUEST>` },
+    { step_index: 6, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: end },
+  ]);
+  // VS Code keeps the command, not what it printed.
+  const user = path.join(home, '.config/Code/User/workspaceStorage/w1/chatSessions');
+  const call = { kind: 'toolInvocationSerialized', toolId: 'run_in_terminal', toolSpecificData: { kind: 'terminal', commandLine: { original: '/home/me/.local/bin/friday job next' } } };
+  put(path.join(user, 'c5348cb3-cc57-4aaa-a480-9a4f5c2f0df1.jsonl'), jsonl([{ kind: 0, v: { sessionId: 'c5348cb3-cc57-4aaa-a480-9a4f5c2f0df1', requests: [
+    { message: { text: ask }, response: [{ value: reply }] },
+    { message: { text: 'do the Friday jobs' }, response: [call, { value: 'The kiln broke. Saved.' }] },
+    { message: { text: again }, response: [{ value: end }] },
+  ] } }]));
+  const dir = path.join(home, '.local/share/devin/cli');
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(path.join(dir, 'sessions.db'));
+  db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT, main_chain_id INTEGER, created_at INTEGER, last_activity_at INTEGER, hidden INTEGER);
+    CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, chat_message TEXT, created_at INTEGER);`);
+  const node = db.prepare('INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message) VALUES (?, ?, ?, ?)');
+  [['user', ask], ['assistant', reply], ['user', 'do the Friday jobs'], ['tool', jobOutput()], ['assistant', 'The kiln broke. Saved.'], ['user', again], ['assistant', end]].forEach(([role, content], i) =>
+    node.run('good-cuticle', i, i ? i - 1 : null, JSON.stringify({ role, content, metadata: { is_user_input: role === 'user' } })),
+  );
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)').run('good-cuticle', '/w/market', 6, 1796697815, 1796697816, 0);
+  db.close();
+
+  for (const id of ['claude', 'codex', 'copilot', 'antigravity', 'devin']) {
+    const a = builtinHarnesses.find((h) => h.id === id)!;
+    const sources = harnessSources(ctx, a);
+    assert.equal(sources.length, id === 'copilot' ? 2 : 1, id); // Copilot's own chats, and VS Code's
+    for (const s of sources) {
+      assert.deepEqual(s.turns({ dedupe: false }).map((t) => t.text), [ask, reply, again, end], s.file);
+      assert.equal(s.caughtUp!(), true, id);
+    }
+  }
+});
+
+test('catch-ups: what stays of a message that asked for more, what goes with one that asked for nothing else', () => {
+  const user = (text: string) => ({ turn: { role: 'user', text } });
+  const ai = (text: string) => ({ turn: { role: 'assistant', text } });
+  const job = () => ({ stamps: stampsIn(newStamp()) });
+  const kept = (rows: Array<Row<{ role: string; text: string }>>, asked?: number[]) => withoutCatchUps(rows, asked).turns.map((t) => t.text);
+
+  // Work and a catch-up in one message: the words and the work stay, the job and what is said about it go.
+  const long = 'Move the opening hours to the top of the page, then please do the jobs Friday has waiting for you';
+  assert.deepEqual(kept([user(long), ai('Moved.'), job(), ai('Learned about a kiln.')]), [long, 'Moved.']);
+  // A chat opened for a catch-up holds nothing else, whatever short answers it had.
+  assert.deepEqual(kept([user('catch up with Friday'), job(), ai('Done. More?'), user('yes'), job(), ai('Done.'), user('thanks!'), ai('Any time.')]), []);
+  assert.deepEqual(kept([user('hi, any news from Friday?'), job(), ai('Done.')]), []);
+  // Typed while the AI was busy with work: that message is the user's, whatever ran after it.
+  assert.deepEqual(kept([user('Rewrite the menu for the winter season please, all four pages'), { ...user('use the old prices'), meanwhile: true }, job(), ai('kiln')]).slice(0, 2), ['Rewrite the menu for the winter season please, all four pages', 'use the old prices']);
+  // A summary of the chat, or the chat written out again when resumed, repeats a stamp: that is no new catch-up.
+  const one = job();
+  assert.deepEqual(kept([user('What is the price of the oak table?'), ai('Ninety.'), user('catch up with Friday'), one, ai('Done.'), user('Order two of the oak tables then'), one, ai('Ordered.')]), ['What is the price of the oak table?', 'Ninety.', 'Order two of the oak tables then', 'Ordered.']);
+  // Only words Friday printed count: a stamp someone made up does nothing.
+  assert.deepEqual(stampsIn('[Friday job 123456781234, part 1 of 2] and [Friday job 3f9a1c2e, part 1]'), []);
+  // Talking about it is not doing it.
+  assert.equal(isCatchUpRequest("I'll catch up with Friday's meeting notes later"), false);
+  assert.equal(isCatchUpRequest('Catch up with Friday, please'), true);
+  assert.equal(isCatchUpRequest('/friday-catch-up'), true);
+  // A harness that keeps no output: the chat's id and the time say which part it was.
+  assert.deepEqual(kept([{ ...user('Is the oven free on Tuesday morning?'), at: 10 }, ai('Yes.'), { ...user('do the waiting work'), at: 20 }, ai('kiln'), { ...user('Book the oven for Tuesday then please'), at: 30 }, ai('Booked.')], [25]), ['Is the oven free on Tuesday morning?', 'Yes.', 'Book the oven for Tuesday then please', 'Booked.']);
+});
+
+test('catch-ups: nothing of one is learned, counted or saved, and a chat that only grew by one is not read again', async () => {
+  const { ctx, home, lines } = sandbox();
+  await learnWith(ctx, 'claude');
+  const cfg = loadConfig(ctx);
+  Object.assign(cfg.job, { minUserTurns: 1, minUserChars: 0 });
+  const file = path.join(home, '.claude/projects/-w-market/s1.jsonl');
+  const line = (type: string, content: unknown) => ({ type, cwd: '/w/market', message: { role: type, content } });
+  const work = [line('user', 'Which day is the market in Ghent?'), line('assistant', [{ type: 'text', text: 'On Friday.' }])];
+  const catchUp = [
+    line('user', '<command-message>friday-catch-up</command-message>\n<command-name>/friday-catch-up</command-name>'),
+    ...['next', 'done 0a1b2c-1f1f -'].flatMap((w, i) => [
+      line('assistant', [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `friday job ${w}` } }]),
+      line('user', [{ type: 'tool_result', tool_use_id: `t${i}`, content: jobOutput() }]),
+    ]),
+    line('assistant', [{ type: 'text', text: 'The kiln broke on Friday.' }]),
+  ];
+  const write = (f: string, list: object[], day: number) => {
+    put(f, jsonl(list));
+    fs.utimesSync(f, new Date(2026, 11, day), new Date(2026, 11, day));
+  };
+  write(file, work, 2);
+  write(path.join(path.dirname(file), 's2.jsonl'), catchUp, 3); // a chat of nothing but a catch-up, by the skill's name
+
+  const prompts: string[] = [];
+  const runner = (_c: unknown, _a: unknown, prompt: string) => (prompts.push(prompt), '{"notes":[]}');
+  assert.equal(runJob(ctx, cfg, { runner }).distilled, 1);
+  assert.match(prompts[0]!, /market in Ghent/);
+  assert.doesNotMatch(prompts.join(), /kiln/);
+
+  // The same chat, caught up in afterwards: nothing new to learn, so no call.
+  write(file, [...work, ...catchUp], 4);
+  runJob(ctx, cfg, { runner });
+  assert.equal(prompts.length, 1);
+  // And with real work after that, it is read again, without the catch-up.
+  write(file, [...work, ...catchUp, line('user', 'And what does a stall cost there per day?')], 5);
+  runJob(ctx, cfg, { runner });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1]!, /stall cost/);
+  assert.doesNotMatch(prompts[1]!, /kiln|friday-catch-up/);
+
+  await cli(ctx, 'archive');
+  await cli(ctx, 'recall', 'kiln broke');
+  assert.doesNotMatch(lines.join('\n'), /kiln broke on Friday\./, 'not found by search');
+  const saved = (fs.readdirSync(path.join(home, '.friday/memory/sessions/claude'), { recursive: true }) as string[]).filter((f) => f.endsWith('.md'));
+  assert.equal(saved.length, 1, 'the chat of nothing but a catch-up has no copy');
 });

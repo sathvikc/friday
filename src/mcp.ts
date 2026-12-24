@@ -42,6 +42,8 @@ const LOOKS_UP: Hints = { ...READS, readOnlyHint: false };
 const ADDS: Hints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 /** A rule changes every later chat, and a skill of the same name is replaced. */
 const TEACHES: Hints = { ...ADDS, destructiveHint: true };
+/** What was learned before is corrected or replaced by it: a summary, a fact, two skills joined into one. */
+const LEARNS: Hints = { ...ADDS, destructiveHint: true };
 /** The user's own script for one of their systems: it can do anything. */
 const RUNS: Hints = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 
@@ -176,6 +178,31 @@ export const TOOLS: ToolDef[] = [
     },
     argv: (a) => ['suggest', str(a.kind, 'kind'), str(a.name, 'name'), '--', str(a.why, 'why')],
   },
+  {
+    name: 'next_job',
+    annotations: ADDS,
+    description: "Get one of Friday's waiting background jobs, or a further part of one. Only for the friday-catch-up skill.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'For a further part: the job.' },
+        part: { type: 'integer', description: 'Which part.' },
+        scheduled: { type: 'boolean', description: 'True in a scheduled run.' },
+      },
+    },
+    argv: (a) => ['job', 'next', ...(a.scheduled === true ? ['--scheduled'] : []), ...(typeof a.id === 'string' && a.id.trim() ? ['--', str(a.id, 'id'), String(Number(a.part) || 1)] : [])],
+  },
+  {
+    name: 'finish_job',
+    annotations: LEARNS,
+    description: 'Give back the answer to a job from next_job.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The id at the end of the last part.' }, answer: { type: 'string', description: 'The answer, exactly in the form the job asks for.' } },
+      required: ['id', 'answer'],
+    },
+    argv: (a) => ['job', 'done', '--', str(a.id, 'id'), str(a.answer, 'answer')],
+  },
 ];
 
 export const PROTOCOL_VERSION = '2025-06-18';
@@ -209,7 +236,7 @@ export async function handleMessage(msg: Json, ctx: Ctx, runCli: RunCli, version
       let isError = false;
       try {
         const argv = tool.argv((params.arguments ?? {}) as Json);
-        const code = await runCli(argv, { ...ctx, out: (l) => lines.push(l), look: { color: false }, write: undefined, interactive: false });
+        const code = await runCli(argv, { ...ctx, out: (l) => lines.push(l), look: { color: false }, write: undefined, interactive: false, env: { ...ctx.env, FRIDAY_MCP: '1' } });
         isError = code !== 0 && tool.name !== 'recall'; // recall exits 1 for "nothing found", which isn't an error
       } catch (e) {
         isError = true;

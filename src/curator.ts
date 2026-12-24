@@ -11,7 +11,7 @@ import { readUsage, noteUse, type UsageKind } from './usage.js';
 import { sessionsDir } from './archive.js';
 import { topicsDir } from './layout.js';
 import { transcriptSources } from './transcripts.js';
-import { askOnBudget, jobRunners, type Runner } from './runner.js';
+import { type Ask, askOnBudget, jobRunners, type Runner } from './runner.js';
 import { addDigestLine } from './programs.js';
 import { ago, list, plural, rows, title } from './ui.js';
 
@@ -53,6 +53,8 @@ interface CuratorState {
   stale: Record<string, string>;
   /** Skills (names and modification times) at the last merge look, so an unchanged set costs no call. */
   mergeSig?: string;
+  /** Skills changed and nobody could look yet: a chat can (handout.ts). */
+  mergeWaits?: boolean;
 }
 
 export interface CuratorRun {
@@ -249,17 +251,58 @@ export function parseMerges(answer: string, names: string[]): Array<{ keep: stri
   return out.slice(0, 3);
 }
 
-function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], runner?: Runner): { merged: CuratorRun['merged']; error?: string } {
+const signature = (list: Item[]) => list.map((s) => `${s.name}@${mtime(path.join(s.path, 'SKILL.md')).getTime()}`).sort().join(',');
+
+/** The skills to compare, as the model sees them. */
+function shownSkills(cfg: Config, skills: Item[]): Array<{ name: string; text: string }> {
+  const per = Math.max(500, Math.floor(cfg.job.maxChars / skills.length));
+  return skills.map((s) => ({ name: s.name, text: (readText(path.join(s.path, 'SKILL.md')) ?? '').slice(0, per) }));
+}
+
+/** The question about skills that may overlap, when one waits for a chat. */
+export function mergeQuestion(ctx: Ctx, cfg: Config): { prompt: string; read: (answer: string) => unknown } | undefined {
+  if (!mergeWaits(ctx, cfg)) return undefined;
+  const skills = curatedItems(ctx, cfg).filter((i) => i.kind === 'skill' && !i.pinned);
+  if (skills.length < 2 || signature(skills) === loadState(ctx).mergeSig) return undefined;
+  const shown = shownSkills(cfg, skills);
+  return { prompt: mergePrompt(shown), read: (a) => parseMerges(a, shown.map((s) => s.name)) };
+}
+
+export const mergeWaits = (ctx: Ctx, cfg: Config): boolean => cfg.curator.enabled && cfg.curator.merge && !!loadState(ctx).mergeWaits;
+
+/** Save what a chat answered to `mergeQuestion`. No answer: it isn't asked again until a skill changes. */
+export function mergeAnswered(ctx: Ctx, cfg: Config, ask: Ask | undefined): CuratorRun['merged'] {
+  const state = loadState(ctx);
+  const items = curatedItems(ctx, cfg);
+  let merged: CuratorRun['merged'] = [];
+  if (ask) merged = mergeSkills(ctx, cfg, state, items, undefined, ask).merged;
+  else {
+    state.mergeSig = signature(items.filter((i) => i.kind === 'skill' && !i.pinned));
+    delete state.mergeWaits;
+  }
+  noteMerged(ctx, merged);
+  saveState(ctx, state);
+  return merged;
+}
+
+function noteMerged(ctx: Ctx, merged: CuratorRun['merged']): void {
+  for (const g of merged) addDigestLine(ctx, 'curator', `merged ${g.fold.join(', ')} into ${g.keep}; the originals are in archived/skills (\`friday curator restore <name>\`).`, `curator:merge:${g.keep}`);
+}
+
+function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], runner?: Runner, ask?: Ask): { merged: CuratorRun['merged']; error?: string } {
   const skills = items.filter((i) => i.kind === 'skill' && !i.pinned);
-  const signature = (list: Item[]) => list.map((s) => `${s.name}@${mtime(path.join(s.path, 'SKILL.md')).getTime()}`).sort().join(',');
   const sig = signature(skills);
-  if (skills.length < 2 || sig === state.mergeSig) return { merged: [] };
+  if (skills.length < 2 || sig === state.mergeSig) {
+    delete state.mergeWaits;
+    return { merged: [] };
+  }
+  state.mergeWaits = true;
   const rcfg: Config = cfg.curator.runners.length ? { ...cfg, job: { ...cfg.job, runners: cfg.curator.runners } } : cfg;
   const runners = jobRunners(ctx, rcfg);
-  if (!runners.length) return { merged: [] };
-  const per = Math.max(500, Math.floor(cfg.job.maxChars / skills.length));
-  const shown = skills.map((s) => ({ name: s.name, text: (readText(path.join(s.path, 'SKILL.md')) ?? '').slice(0, per) }));
-  const asked = askOnBudget(ctx, cfg, runners, mergePrompt(shown), (a) => parseMerges(a, shown.map((s) => s.name)), runner);
+  if (!runners.length && !ask) return { merged: [] };
+  const shown = shownSkills(cfg, skills);
+  const read = (a: string) => parseMerges(a, shown.map((s) => s.name));
+  const asked = ask ? ask(mergePrompt(shown), read, 'tidy') : askOnBudget(ctx, cfg, runners, mergePrompt(shown), read, runner);
   if (!asked) return { merged: [], error: "today's model calls are spent; merging waits" };
   const merges = asked.value;
   if (!merges) return { merged: [], error: asked.errors.at(-1) };
@@ -272,6 +315,7 @@ function mergeSkills(ctx: Ctx, cfg: Config, state: CuratorState, items: Item[], 
   // Signature of what's left, so the next look costs nothing until a skill changes.
   const folded = new Set(merges.flatMap((m) => m.fold));
   state.mergeSig = signature(skills.filter((s) => !folded.has(s.name)));
+  delete state.mergeWaits;
   return { merged: merges.map((m) => ({ keep: m.keep, fold: m.fold })) };
 }
 
@@ -318,9 +362,7 @@ export function runCurator(ctx: Ctx, cfg: Config, opts: { force?: boolean; runne
     const m = mergeSkills(ctx, cfg, state, curatedItems(ctx, cfg), opts.runner);
     res.merged = m.merged;
     if (m.error) res.error = m.error;
-    for (const g of m.merged) {
-      addDigestLine(ctx, 'curator', `merged ${g.fold.join(', ')} into ${g.keep}; the originals are in archived/skills (\`friday curator restore <name>\`).`, `curator:merge:${g.keep}`);
-    }
+    noteMerged(ctx, m.merged);
   }
   state.lastRun = ctx.now().toISOString();
   saveState(ctx, state);

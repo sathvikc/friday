@@ -5,7 +5,8 @@ import { exists, readText, removePath, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
 import { detectSource } from './source.js';
 import { scrubSecrets } from './scrub.js';
-import { askOnBudget, jobRunners, type Runner } from './runner.js';
+import { type Ask, askOnBudget, jobRunners, type Runner } from './runner.js';
+import { heldNow } from './tickets.js';
 import { addDigestLine } from './programs.js';
 import { getTool, parseTool, toolsDir } from './tools.js';
 import { style } from './ui.js';
@@ -187,18 +188,19 @@ export interface BuildRun {
 }
 
 /** Draft up to `max` proposed tools, each one model call from the job's daily budget. */
-export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner; max?: number } = {}): BuildRun {
+export function buildQueuedTools(ctx: Ctx, cfg: Config, opts: { runner?: Runner; max?: number; ask?: Ask; only?: string } = {}): BuildRun {
   const res: BuildRun = { drafted: [], blocked: [] };
-  const todo = readQueue(ctx).filter((i) => i.status === 'proposed').slice(0, opts.max ?? 1);
+  const held = opts.only ? new Set<string>() : heldNow(ctx);
+  const todo = readQueue(ctx).filter((i) => i.status === 'proposed' && (opts.only ? i.name === opts.only : !held.has(`tool:${i.name}`))).slice(0, opts.max ?? 1);
   if (!todo.length) return res;
   const runners = jobRunners(ctx, cfg);
-  if (!runners.length) return res;
+  if (!runners.length && !opts.ask) return res;
   for (const item of todo) {
     if (exists(path.join(toolsDir(ctx), item.name, 'TOOL.md'))) {
       setQueueStatus(ctx, item.name, 'approved'); // made by hand in the meantime
       continue;
     }
-    const asked = askOnBudget(ctx, cfg, runners, buildPrompt(item), parseDraft, opts.runner);
+    const asked = opts.ask ? opts.ask(buildPrompt(item), parseDraft, item.name) : askOnBudget(ctx, cfg, runners, buildPrompt(item), parseDraft, opts.runner);
     if (!asked) break;
     const { value: draft, unusable: unreadable, errors } = asked;
     if (!draft && !unreadable) {

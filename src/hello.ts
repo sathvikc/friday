@@ -1,6 +1,7 @@
 import type { Ctx } from './context.js';
 import type { Config } from './config.js';
 import type { HarnessSpec } from './harnesses/types.js';
+import { signIn } from './clis.js';
 import { exists } from './fsx.js';
 import { describeRunner } from './models.js';
 import { type JobRunner, type Runner, runHeadless, runnerCtx, spendCall } from './runner.js';
@@ -36,12 +37,13 @@ export function troubleIn(message: string): Trouble {
   return 'other';
 }
 
-function explain(a: HarnessSpec, r: JobRunner, message: string): Hello {
+function explain(ctx: Ctx, a: HarnessSpec, r: JobRunner, message: string): Hello {
+  const how = signIn(ctx, a);
   const trouble = troubleIn(message);
   const said = message.replace(/^.*? exited \S+:\s*/, '').trim();
   const model = r.model ?? 'its default model';
   const why = {
-    'sign-in': `${a.name} isn't signed in for terminal use.${a.headless?.cli?.signIn ? ` Run \`${a.headless.cli.signIn}\` in another terminal, then try again.` : ''}`,
+    'sign-in': `${a.name} isn't signed in for terminal use.${how ? ` Run \`${how}\` in another terminal, then try again.` : ''}`,
     model: `${a.name} doesn't take the model "${model}". The name may be off, or your plan doesn't include it.`,
     effort: `${model} doesn't take the effort you picked.`,
     quota: `${a.name} is out of quota for now. The setup is fine; it works again once your quota is back.`,
@@ -65,7 +67,7 @@ export function sayHello(ctx: Ctx, cfg: Config, a: HarnessSpec, r: JobRunner, ru
       return answer.split('\n').at(-1)!.slice(0, 80);
     }, (answer) => `${who} works. It said: "${answer}"`);
   } catch (e) {
-    result = explain(a, r, (e as Error).message);
+    result = explain(ctx, a, r, (e as Error).message);
   }
   return result;
 }

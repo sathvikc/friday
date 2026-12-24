@@ -17,6 +17,8 @@ export function harnessFile(ctx: Ctx, id: string): string | undefined {
 
 const isPath = (v: unknown): boolean => (typeof v === 'string' && !!v.trim()) || (!!v && typeof v === 'object' && typeof (v as { default?: unknown }).default === 'string');
 const isWords = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
+/** Paths per system, like `{ "darwin": ["/Applications/…"] }`. */
+const isPlaces = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((p) => isWords(p));
 
 /** What is wrong with a harness as someone wrote it. Every part is looked at before any is used, so a slip never stops a command. */
 export function harnessProblems(spec: HarnessSpec): string[] {
@@ -42,6 +44,9 @@ export function harnessProblems(spec: HarnessSpec): string[] {
     ['mcp.remove', spec.mcp && (spec.mcp.remove ?? null), isWords, 'must be a list of words'],
     ['mcp.config', spec.mcp && (spec.mcp.config ?? null), isPath, 'must be a path'],
     ['headless.argv', spec.headless && (spec.headless.argv ?? null), (v) => isWords(v) && (v as string[]).length > 0, 'must be a list of words'],
+    ['headless.cli.inside', spec.headless?.cli?.inside, isPlaces, 'must give a list of paths for each of darwin, win32 and linux it has'],
+    ['schedule.app', spec.schedule && (spec.schedule.app ?? null), (v) => typeof v === 'string' && !!v, 'must be what people call the app'],
+    ['schedule.here', spec.schedule?.here, isPlaces, 'must give a list of paths for each of darwin, win32 and linux it has'],
     ['import.files', spec.import && (spec.import.files ?? null), (v) => Array.isArray(v) && v.every(isPath), 'must be a list of paths'],
   ];
   for (const [name, value, fits, want] of parts) if (value !== undefined && !fits(value)) problems.push(`${name} ${want}`);

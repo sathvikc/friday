@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, pretty, resolvePath } from './context.js';
 import { extractBlock, removeBlock } from './block.js';
-import { readText, removePath, writeText } from './fsx.js';
+import { expandGlob, readText, removePath, writeText } from './fsx.js';
 import { journalAppend } from './memory.js';
 import { importsDir } from './layout.js';
 import type { HarnessSpec } from './harnesses/types.js';
@@ -19,61 +19,6 @@ import type { HarnessSpec } from './harnesses/types.js';
  */
 
 export { importsDir };
-
-/** Expand `*` (within one path segment) and `**` (any depth) in an absolute pattern. Files only. */
-export function expandGlob(pattern: string): string[] {
-  const parts = pattern.split(/[\\/]/);
-  const first = parts.findIndex((p) => p.includes('*'));
-  if (first === -1) return fs.existsSync(pattern) && fs.statSync(pattern).isFile() ? [pattern] : [];
-  const root = parts.slice(0, first).join(path.sep) || path.sep;
-  const out: string[] = [];
-  const segRe = (seg: string) => new RegExp(`^${seg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-  const walk = (dir: string, rest: string[], depth: number): void => {
-    if (depth > 12) return;
-    const [seg, ...tail] = rest;
-    if (seg === undefined) return;
-    let names: string[];
-    try {
-      names = fs.readdirSync(dir).sort();
-    } catch {
-      return;
-    }
-    if (seg === '**') {
-      walk(dir, tail, depth + 1); // zero directories
-      for (const n of names) {
-        const p = path.join(dir, n);
-        if (isDir(p)) walk(p, rest, depth + 1);
-      }
-      return;
-    }
-    const re = segRe(seg);
-    for (const n of names) {
-      if (!re.test(n)) continue;
-      const p = path.join(dir, n);
-      if (tail.length) {
-        if (isDir(p)) walk(p, tail, depth + 1);
-      } else if (isFile(p)) out.push(p);
-    }
-  };
-  walk(root, parts.slice(first), 0);
-  return [...new Set(out)];
-}
-
-function isDir(p: string): boolean {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function isFile(p: string): boolean {
-  try {
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /** The file's text without anything Friday wrote into it. Null when nothing of the user's is left. */
 function userContent(text: string): string | null {

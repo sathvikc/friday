@@ -117,6 +117,7 @@ export interface RunnerChoice {
   model?: string;
   effort?: string;
   tier?: string;
+  via?: 'schedule' | 'chat';
 }
 
 /** What's wrong with a runner against the catalog, if anything (an unknown model is fine: catalogs lag). */
@@ -129,6 +130,7 @@ export function checkRunner(models: ModelInfo[], r: RunnerChoice): string | unde
 }
 
 export function describeRunner(r: RunnerChoice, harnessName = r.tool): string {
+  if (r.via) return r.via === 'schedule' ? `${harnessName}, on its app's schedule` : `${harnessName}, in a chat when you ask`;
   const bits = [r.model ?? 'default model', r.tier && `${r.tier} tier`, r.effort && `${r.effort} effort`].filter(Boolean);
   return `${harnessName} (${bits.join(', ')})`;
 }

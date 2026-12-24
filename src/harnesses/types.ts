@@ -1,4 +1,4 @@
-import type { PathSpec } from '../context.js';
+import type { PathSpec, PerOs } from '../context.js';
 
 export type HookEvent = 'start' | 'prompt' | 'end' | 'compact';
 
@@ -193,8 +193,19 @@ export interface HarnessSpec {
       signIn?: string;
       /** Arguments that make it exit 0 when signed in and something else when not. */
       signedIn?: string[];
+      /**
+       * Where the harness's app keeps the same command, for someone who has the app only. `*` stands for one folder
+       * whose name changes, like a version. Used only once the user said so: a company may have left it out on purpose.
+       */
+      inside?: PerOs;
     };
   };
+  /**
+   * The harness has an app that can start a chat on this computer by itself, on a schedule. `app`: what people call
+   * it. `here`: where it is installed, so it isn't offered where it isn't. `where`: which kind of chat there can make
+   * one. `message`: what to paste there, when the usual message isn't right; `{folder}` is the folder it runs in.
+   */
+  schedule?: { app: string; here?: PerOs; where?: string; message?: string };
   /** The tool's models: what Friday ships, plus what the tool's own CLI lists (see models.ts). */
   models?: {
     /** A command that prints the model catalog without a login, and the shape of its output. */

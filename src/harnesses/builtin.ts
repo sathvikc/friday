@@ -117,6 +117,12 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
         note: 'On an enterprise plan, Devin Desktop can add it too: "Install Devin CLI" in its Command Palette.',
         docs: 'https://docs.devin.ai/cli',
         signIn: 'devin auth login',
+        // docs.devin.ai/federal/air-gapped/install gives this place below the app; the Mac one also in agent-beacon issue 1732. Not run.
+        inside: {
+          darwin: ['/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin', '~/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin'],
+          win32: ['${LOCALAPPDATA:-~/AppData/Local}/Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe', '${ProgramFiles:-C:/Program Files}/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe'],
+          linux: ['/usr/share/devin/resources/app/extensions/windsurf/devin/bin/devin', '/opt/Devin/resources/app/extensions/windsurf/devin/bin/devin'],
+        },
       },
     },
     // docs.devin.ai/cli/reference/commands: `devin models list` (needs a login, so Friday doesn't run it); /model in a session.
@@ -218,6 +224,13 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
         signIn: 'copilot login',
       },
     },
+    // code.visualstudio.com/docs/agents/run/automations: `configureAutomation` in a chat; `chat.automations.enabled`, on by default.
+    // VS Code's own `copilot` command only installs the CLI when it is first used, so it isn't one inside the app.
+    schedule: {
+      app: 'VS Code',
+      here: { darwin: ['~/Library/Application Support/Code', '~/Library/Application Support/Code - Insiders'], win32: ['${APPDATA:-~/AppData/Roaming}/Code', '${APPDATA:-~/AppData/Roaming}/Code - Insiders'], linux: ['~/.config/Code', '~/.config/Code - Insiders'] },
+      where: 'in agent mode',
+    },
     models: {
       discover: { argv: ['copilot', 'help', 'config'], format: 'copilot-config-help' },
       find: 'Run `copilot help config` in another terminal and look under `model`, or type /model in a Copilot CLI session.',
@@ -296,8 +309,19 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
         docs: 'https://github.com/openai/codex#readme',
         signIn: 'codex login',
         signedIn: ['login', 'status'],
+        // The ChatGPT app, codex-host issue 395: moved in 26.924, so both. Not run.
+        inside: {
+          darwin: [
+            '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
+            '/Applications/ChatGPT.app/Contents/Resources/codex',
+            '/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex',
+            '/Applications/Codex.app/Contents/Resources/codex',
+          ],
+        },
       },
     },
+    // learn.chatgpt.com/docs/automations: made in a chat, runs on this computer while the app is open.
+    schedule: { app: 'the ChatGPT app', here: { darwin: ['/Applications/ChatGPT.app', '/Applications/Codex.app'] } },
     // codex 0.174: `codex debug models` prints the catalog (context, effort levels) as JSON, no login needed.
     models: {
       discover: { argv: ['codex', 'debug', 'models'], format: 'codex-catalog' },
@@ -375,7 +399,19 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
         docs: 'https://code.claude.com/docs/en/setup',
         signIn: 'claude auth login',
         signedIn: ['auth', 'status'],
+        // code.claude.com/docs/en/vs-code: the extension has its own copy and shares the sign-in. The folder isn't documented. Not run.
+        inside: {
+          darwin: ['~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude', '~/.vscode-insiders/extensions/anthropic.claude-code-*/resources/native-binary/claude'],
+          win32: ['~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe', '~/.vscode-insiders/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe'],
+          linux: ['~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude', '~/.vscode-insiders/extensions/anthropic.claude-code-*/resources/native-binary/claude'],
+        },
       },
+    },
+    // code.claude.com/docs/en/desktop-scheduled-tasks: asked for in a local session, runs while the app is open, and one missed run is made up.
+    schedule: {
+      app: 'Claude Desktop',
+      here: { darwin: ['/Applications/Claude.app', '~/Applications/Claude.app'], win32: ['${LOCALAPPDATA:-~/AppData/Local}/AnthropicClaude', '${LOCALAPPDATA:-~/AppData/Local}/Claude'] },
+      where: 'in the Code tab, with Local picked',
     },
     // Claude Code has no command that lists models; these are the aliases it takes, at API list prices.
     models: {

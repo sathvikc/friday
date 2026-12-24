@@ -6,7 +6,7 @@ import { brokenHarness, brokenHarnesses, loadHarnesses } from '../harnesses/regi
 import { describeRunner } from '../models.js';
 import { detectHarness, listed } from '../presence.js';
 import { pickMany } from '../prompts.js';
-import { jobRunners } from '../runner.js';
+import { chatRunners, jobRunners } from '../runner.js';
 import { list, rows, style, table, title } from '../ui.js';
 import { backgroundCommands } from './background.js';
 import { buildCommands } from './build.js';
@@ -24,12 +24,12 @@ function listHarnesses(c: Call, cfg: Config): void {
   const { ctx } = c;
   const all = listed(ctx, cfg);
   const more = loadHarnesses(ctx).filter((a) => !all.some((x) => x.id === a.id));
-  const runners = jobRunners(ctx, cfg);
+  const runners = [...jobRunners(ctx, cfg), ...chatRunners(ctx, cfg)];
   c.say(title(ctx, 'Harnesses', 'the AI apps Friday can be in'));
   c.say();
   for (const l of table(ctx, ['Name', 'Id', 'Friday', 'On this computer', 'Background work'], all.map((a) => {
     const r = runners.find((x) => x.tool === a.id);
-    return [a.name, a.id, where(c, cfg, a), detectHarness(ctx, a).detected ? 'yes' : 'no', r ? describeRunner(r, '').replace(/^\s*\(?|\)$/g, '') || 'yes' : a.headless ? '-' : "can't"];
+    return [a.name, a.id, where(c, cfg, a), detectHarness(ctx, a).detected ? 'yes' : 'no', r ? describeRunner(r, '').replace(/^[\s,(]*|\)$/g, '') || 'yes' : '-'];
   }))) c.say(l);
   const left = all.filter((a) => !cfg.harnesses.includes(a.id));
   const out = left.find((a) => detectHarness(ctx, a).detected) ?? left[0];

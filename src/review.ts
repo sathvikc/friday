@@ -6,7 +6,7 @@ import { type Idea, markIdeas, readIdeas } from './ideas.js';
 import { type Decision, type Proposal, proposals, review, saveAnswers } from './job.js';
 import { digestLines, markDone } from './programs.js';
 import { answer, type Answer } from './prompts.js';
-import { askOnBudget, jobRunners, type Runner, runnerCtx } from './runner.js';
+import { type Ask, askOnBudget, chatRunners, jobRunners, type Runner, runnerCtx } from './runner.js';
 import { listTopics, topicName } from './scopes.js';
 import { addPurpose, purposeState, settlePurpose, soulOverCap } from './soul.js';
 import { projectInfo } from './source.js';
@@ -96,12 +96,18 @@ export function parseReplies(text: string, replies: Reply[], projects: string[])
   });
 }
 
+const CATCH_UP = 'The next catch-up reads them first. Say "catch up with Friday" in any chat to have it now';
+
+/** The question about them, for a chat to answer. */
+export const replyQuestion = (ctx: Ctx, replies: Reply[]): string => replyPrompt(replies, places(ctx));
+
 /** Ask the harness picked for background work, once for all of them. The reason comes back when none could say. */
-export function understand(ctx: Ctx, cfg: Config, replies: Reply[], run?: Runner): Understood[] | { waits: string } {
+export function understand(ctx: Ctx, cfg: Config, replies: Reply[], run?: Runner, ask?: Ask): Understood[] | { waits: string } {
   if (ctx.dryRun) return { waits: 'A dry run asks no harness' };
   const runners = jobRunners(ctx, cfg);
-  if (!runners.length) return { waits: 'No harness is picked for background work' };
   const at = places(ctx);
+  if (ask) return ask(replyPrompt(replies, at), (a) => parseReplies(a, replies, at.projects), 'review')?.value ?? { waits: "The answer couldn't be read" };
+  if (!runners.length) return { waits: chatRunners(ctx, cfg).length ? CATCH_UP : 'No harness is picked for background work' };
   // A person is waiting: a minute, not three.
   const quick = runnerCtx({ ...ctx, env: { FRIDAY_RUNNER_TIMEOUT: '60', ...ctx.env } }, cfg);
   const asked = askOnBudget(quick, cfg, runners, replyPrompt(replies, at), (a) => parseReplies(a, replies, at.projects), run);
@@ -110,8 +116,8 @@ export function understand(ctx: Ctx, cfg: Config, replies: Reply[], run?: Runner
 }
 
 /** Apply what was understood. Words that need another look stay beside their rule. */
-export function settle(ctx: Ctx, cfg: Config, decisions: Decision[], replies: Reply[], run?: Runner): ReturnType<typeof review> & { unsure: Array<{ reply: Reply; why: string }>; waits?: string } {
-  const read = replies.length ? understand(ctx, cfg, replies, run) : [];
+export function settle(ctx: Ctx, cfg: Config, decisions: Decision[], replies: Reply[], run?: Runner, ask?: Ask): ReturnType<typeof review> & { unsure: Array<{ reply: Reply; why: string }>; waits?: string } {
+  const read = replies.length ? understand(ctx, cfg, replies, run, ask) : [];
   const unsure: Array<{ reply: Reply; why: string }> = [];
   const all = [...decisions];
   if ('waits' in read) saveAnswers(ctx, replies);

@@ -106,6 +106,11 @@ export function resolvePath(spec: PathSpec, ctx: Ctx): string {
   return path.resolve(expandHome(withVars, ctx.home));
 }
 
+/** Paths that are only there on some systems, a list for each. */
+export type PerOs = { darwin?: string[]; win32?: string[]; linux?: string[] };
+
+export const perOs = (paths: PerOs | undefined, ctx: Ctx): string[] | undefined => paths?.[ctx.platform as 'win32' | 'darwin' | 'linux'];
+
 /** Show paths relative to home for readable output. */
 export function pretty(p: string, ctx: Ctx): string {
   const rel = path.relative(ctx.home, p);
