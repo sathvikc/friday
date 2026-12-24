@@ -198,7 +198,7 @@ const snap = (ms) => {
   else frames.push({ lines: shown, ms });
 };
 write('\x1b[32m$\x1b[39m \x1b[1mfriday install\x1b[22m\n');
-snap(900);
+snap(500);
 await friday(['install'], {
   keys: [[], NAME, 'I run the office of a small bakery', 'y', 'y', [], 'y', []],
   tick: (what) => snap(what === 'question' ? 2300 : 260),
