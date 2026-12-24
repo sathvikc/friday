@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Ctx } from '../lib/context.js';
-import type { Known } from './job.js';
+import type { Known } from './distill.js';
 import { cacheFile, listDir, readJson, removePath, writeText } from '../lib/fsx.js';
 
 /**
