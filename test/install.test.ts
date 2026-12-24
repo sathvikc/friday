@@ -147,7 +147,7 @@ test('install → every tool gets instructions and skills; user files preserved 
 
   // Devin, Copilot and Codex share ~/.agents/skills; Claude has its own.
   for (const dir of ['.agents/skills', '.claude/skills']) {
-    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-add-harness', 'friday-create-agent', 'friday-create-hook', 'friday-create-skill', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
+    assert.deepEqual(fs.readdirSync(path.join(home, dir)).sort(), ['friday-add-harness', 'friday-catch-up', 'friday-create-agent', 'friday-create-hook', 'friday-create-skill', 'friday-create-tool', 'friday-recall', 'friday-remember', 'friday-save-conversation', 'friday-teach']);
   }
   assert.ok(!read('.agents/skills/friday-remember/SKILL.md')!.includes('{{cmd}}'), 'skills are rendered');
 
@@ -453,7 +453,7 @@ test('Gemini CLI and opencode: listed only where they are, and one from data alo
   await assert.rejects(cli(ctx, 'harness', 'add', 'opncode'), /Did you mean opencode\?/);
   await assert.rejects(cli(ctx, 'harness', 'add', 'Claud Code'), /Did you mean claude\?/);
   put(path.join(home, '.local/share/opencode/opencode.db'), '');
-  assert.match(await listing(), /^ +opencode +opencode +not added +yes +can't/m);
+  assert.match(await listing(), /^ +opencode +opencode +not added +yes +-/m);
   await cli(ctx, 'install', 'opencode');
   assert.ok(read('.config/opencode/AGENTS.md')!.includes("can't read opencode's chats"));
   assert.ok(read('.config/opencode/AGENTS.md')!.includes('Run these in the terminal'), 'no MCP there, so the commands');

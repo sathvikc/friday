@@ -5,10 +5,9 @@ import { activitySources, activityState } from '../activity.js';
 import { type AgentDraft, draftAgent, saveAgent } from '../agent-draft.js';
 import { lastTidy } from '../curator.js';
 import { callsToday } from '../job.js';
-import { describeRunner } from '../models.js';
 import { digestLines, getProgram, programState, type Program, readPrograms, schedule } from '../programs.js';
 import { goneFromFriday } from '../gone.js';
-import { jobRunners, jobState } from '../runner.js';
+import { doneBy, jobState } from '../runner.js';
 import { ago, list, plural, rows, style, table, title } from '../ui.js';
 import { backgroundCommands } from './background.js';
 import { setupCommands } from './setup.js';
@@ -45,10 +44,10 @@ function listAgents(c: Call, cfg: Config): void {
   for (const p of programs) if (st[p.name]?.lastError && !gone.some((g) => g.key === `gone:agent.${p.name}`)) c.say(`  ! ${p.name}: ${st[p.name]!.lastError}`);
   for (const g of gone) c.say(`  ! ${g.text}`);
   for (const b of broken) c.say(`  ! ${b.name} can't be read, so it doesn't run: ${b.error}`);
-  const runners = jobRunners(ctx, cfg);
+  const who = doneBy(ctx, cfg);
   c.say();
   for (const l of rows(ctx, [
-    ['Done by', runners.length ? `${runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today` : 'no harness picked yet: `friday agent update learning`'],
+    ['Done by', who ? `${who}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today` : 'no harness picked yet: `friday agent update learning`'],
     ...(open.length ? [['Found', `${plural(open.length, 'thing')} for you: \`friday review\``] as [string, string]] : []),
   ])) c.say(l);
   c.say(own.length ? '\nMore about one: `friday agent show <name>`' : '\nMake your own: `friday agent add "every weekday at 8, remind me to plan the day"`');

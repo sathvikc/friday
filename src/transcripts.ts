@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { type Ctx, resolvePath } from './context.js';
 import { BLOCK_START } from './block.js';
+import { askedIn, hasJobCall, type Row, stampsIn, withoutCatchUps } from './catchup.js';
 import { chatsSince } from './config.js';
 import { cacheFile, exists, listDir, readJson, readText, writeText } from './fsx.js';
 import { loadHarnesses } from './harnesses/registry.js';
@@ -29,6 +30,9 @@ import { queryTerms, rank, recencyWeight, stem } from './search.js';
  * spawned agents mark it in the first line, `payload.source.subagent`; Claude keeps them under
  * `subagents/`, excluded by the harness); Claude's API replays (`api-request*` line types), compaction
  * summaries, synthetic and API-error replies, and headless SDK runs (`entrypoint:"sdk-cli"`).
+ *
+ * Every reader here also leaves out the parts of a chat that were a catch-up with Friday (catchup.ts), so learning,
+ * saved chats, search and everything else that reads a chat never sees one.
  */
 export interface Turn {
   role: 'user' | 'assistant';
@@ -143,6 +147,42 @@ export function turnFromLine(line: string): Turn | null {
 
 type LineTurn = Turn & { line: number };
 
+/** What a reader found: the turns, and whether a catch-up was left out of them. */
+interface Read {
+  turns: LineTurn[];
+  left: boolean;
+}
+
+/** The user started this themselves, though it isn't kept as a message: a skill by its name, a scheduled run (Claude Code). */
+const STARTED = /^\s*<(?:command-name|command-message|scheduled-task)\b/;
+/** Lines that repeat earlier ones: a compaction, or everything sent to the model. A stamp in there is a copy. */
+const REPEATS = /"isCompactSummary":true|"type":"(?:compacted|prompt_snapshot|summary|session\.compaction_[a-z]+)"/;
+
+/** One line of a JSONL chat, with what tells a catch-up from the rest. */
+function rowFrom(line: string, n: number): Row<LineTurn> {
+  const turn = turnFromLine(line);
+  const row: Row<LineTurn> = turn ? { turn: { ...turn, line: n } } : {};
+  if (turn?.role === 'user') {
+    if (/^\{[^\n]*"type":"queued_command"/.test(line)) row.meanwhile = true;
+  } else if (!turn && /"role":"user"/.test(line) && /<(?:command-|scheduled-task)/.test(line)) {
+    try {
+      const o = JSON.parse(line) as { isMeta?: unknown; message?: { content?: unknown } };
+      if (!o.isMeta && STARTED.test(textOf(o.message?.content))) row.start = true;
+    } catch {
+      /* a line cut short */
+    }
+  }
+  if ((turn?.role === 'user' || row.start) && !row.meanwhile) {
+    const at = Date.parse(/"timestamp":"([^"]+)"/.exec(line)?.[1] ?? '');
+    if (at) row.at = at;
+  }
+  if (line.includes('[Friday job ') && !REPEATS.test(line)) {
+    const quoted = turn ? stampsIn(turn.text) : [];
+    row.stamps = stampsIn(line).filter((s) => !quoted.includes(s));
+  }
+  return row;
+}
+
 /** Search drops repeated text; a saved copy keeps every turn. */
 function dedupe(turns: LineTurn[]): LineTurn[] {
   const seen = new Set<string>();
@@ -152,29 +192,35 @@ function dedupe(turns: LineTurn[]): LineTurn[] {
   });
 }
 
-/** Turns in order. Search dedupes repeated text; a saved copy keeps every turn (`dedupe: false`). */
-export function readTurns(file: string, opts: { dedupe?: boolean } = {}): LineTurn[] {
+function readLines(file: string, asked?: number[]): Read {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch {
-    return [];
+    return { turns: [], left: false };
   }
-  const turns: LineTurn[] = [];
-  raw.split('\n').forEach((l, i) => {
-    const t = turnFromLine(l.trim());
-    if (t) turns.push({ ...t, line: i + 1 });
-  });
+  return withoutCatchUps(raw.split('\n').map((l, i) => rowFrom(l.trim(), i + 1)), asked);
+}
+
+/** Turns in order. Search dedupes repeated text; a saved copy keeps every turn (`dedupe: false`). */
+export function readTurns(file: string, opts: { dedupe?: boolean } = {}): LineTurn[] {
+  const { turns } = readLines(file);
   return opts.dedupe === false ? turns : dedupe(turns);
 }
 
 /** VS Code stores a full chat snapshot first, followed by mutable metadata/removal events. */
 export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): LineTurn[] {
+  const { turns } = readSnapshot(file);
+  return opts.dedupe === false ? turns : dedupe(turns);
+}
+
+function readSnapshot(file: string): Read {
+  const none = { turns: [], left: false };
   let fd: number;
   try {
     fd = fs.openSync(file, 'r');
   } catch {
-    return [];
+    return none;
   }
   let line: string;
   try {
@@ -192,7 +238,7 @@ export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): 
     }
     line = Buffer.concat(chunks, length).toString('utf8').replace(/\r$/, '');
   } catch {
-    return [];
+    return none;
   } finally {
     fs.closeSync(fd);
   }
@@ -200,12 +246,12 @@ export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): 
   try {
     snapshot = JSON.parse(line) as Record<string, unknown>;
   } catch {
-    return [];
+    return none;
   }
-  if (snapshot.kind !== 0 || !snapshot.v || typeof snapshot.v !== 'object' || Array.isArray(snapshot.v)) return [];
+  if (snapshot.kind !== 0 || !snapshot.v || typeof snapshot.v !== 'object' || Array.isArray(snapshot.v)) return none;
   const state = snapshot.v as Record<string, unknown>;
   const requests = Array.isArray(state.requests) ? state.requests : [];
-  const turns: LineTurn[] = [];
+  const rows: Array<Row<LineTurn>> = [];
   for (const value of requests) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const request = value as Record<string, unknown>;
@@ -213,7 +259,12 @@ export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): 
       ? request.message as Record<string, unknown>
       : undefined;
     const prompt = typeof message?.text === 'string' ? message.text.trim() : '';
-    if (prompt) turns.push({ role: 'user', text: prompt, line: 1 });
+    // One request is one part of the chat: its commands and what they printed are in it.
+    const { message: _typed, response: parts, ...rest } = request;
+    const shown = (part: unknown) => !!part && typeof part === 'object' && !Object.hasOwn(part, 'kind');
+    const work = JSON.stringify([rest, Array.isArray(parts) ? parts.filter((p) => !shown(p)) : []]);
+    const at = typeof request.timestamp === 'number' ? request.timestamp : undefined;
+    rows.push({ ...(prompt ? { turn: { role: 'user', text: prompt, line: 1 } } : { start: true }), stamps: stampsIn(work), job: hasJobCall(work), ...(at ? { at } : {}) });
     const response = Array.isArray(request.response)
       ? request.response
           .filter((part): part is Record<string, unknown> => !!part && typeof part === 'object' && !Array.isArray(part))
@@ -222,9 +273,9 @@ export function readVscodeTurns(file: string, opts: { dedupe?: boolean } = {}): 
           .join('')
           .trim()
       : '';
-    if (response) turns.push({ role: 'assistant', text: response, line: 1 });
+    if (response) rows.push({ turn: { role: 'assistant', text: response, line: 1 } });
   }
-  return opts.dedupe === false ? turns : dedupe(turns);
+  return withoutCatchUps(rows);
 }
 
 // ---------- Devin CLI: sessions in SQLite ----------
@@ -272,6 +323,8 @@ export interface DevinSession {
   mtime: Date;
   cwd?: string;
   turns: LineTurn[];
+  /** A catch-up was left out of them. */
+  left?: boolean;
 }
 
 export function devinSessions(db: string): DevinSession[] {
@@ -289,13 +342,15 @@ export function devinSessions(db: string): DevinSession[] {
       for (const s of conn.prepare('SELECT * FROM sessions').all()) {
         if (s.hidden) continue;
         const byId = new Map(nodes.all(s.id as string).map((r) => [r.node_id, r]));
-        const turns: LineTurn[] = [];
+        const rows: Array<Row<LineTurn>> = [];
         const seen = new Set<unknown>();
         for (let n = byId.get(s.main_chain_id as number); n && !seen.has(n.node_id); n = byId.get(n.parent_node_id as number)) {
           seen.add(n.node_id);
           const t = devinTurn(n.chat_message);
-          if (t) turns.unshift({ ...t, line: Number(n.node_id) });
+          const quoted = t ? stampsIn(t.text) : [];
+          rows.unshift({ ...(t ? { turn: { ...t, line: Number(n.node_id) } } : {}), stamps: stampsIn(String(n.chat_message)).filter((x) => !quoted.includes(x)) });
         }
+        const { turns, left } = withoutCatchUps(rows);
         const at = (v: unknown) => new Date(Number(v) * 1000);
         out.push({
           id: String(s.id),
@@ -303,6 +358,7 @@ export function devinSessions(db: string): DevinSession[] {
           mtime: at(s.last_activity_at ?? s.created_at),
           cwd: typeof s.working_directory === 'string' ? s.working_directory : undefined,
           turns,
+          left,
         });
       }
       return out;
@@ -444,6 +500,8 @@ export interface TranscriptSource {
   turns: (opts?: { dedupe?: boolean }) => LineTurn[];
   /** After `turns` gave nothing: it couldn't be read this time, rather than being empty. */
   unread?: () => boolean;
+  /** A catch-up with Friday was left out of `turns`. */
+  caughtUp?: () => boolean;
 }
 
 /** The first `cwd` (Claude Code, Codex) or `working_directory` recorded near the top of a transcript; Copilot's workspace.yaml. */
@@ -488,16 +546,18 @@ function scriptSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
   let found: TranscriptSource[] = [];
   try {
     found = scriptChats(ctx, a).map((c) => {
-      let turns: LineTurn[] | undefined;
+      let got: Read | undefined;
+      // A script gives the messages only, so the words of the request and the chat that asked have to do.
       const read = () => {
         try {
-          return (turns ??= scriptMessages(ctx, a, c.id).map((m, i) => ({ ...m, line: i + 1 })));
+          return (got ??= withoutCatchUps(scriptMessages(ctx, a, c.id).map((m, i) => ({ turn: { ...m, line: i + 1 } })), askedIn(ctx, `${a.id}:${c.id}`))).turns;
         } catch {
           return [];
         }
       };
       return {
-        unread: () => turns === undefined,
+        unread: () => got === undefined,
+        caughtUp: () => (read(), !!got?.left),
         tool: a.id,
         file: `${a.file}#${c.id}`,
         key: c.id.replace(/[^\w.-]/g, '_'),
@@ -546,6 +606,7 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
           bytes: s.turns.reduce((n, t) => n + t.text.length, 0),
           started: s.started,
           cwd: () => s.cwd,
+          caughtUp: () => !!s.left,
           turns: (o: { dedupe?: boolean } = {}) => (o.dedupe === false ? s.turns : dedupe(s.turns)),
         })),
       ));
@@ -555,6 +616,7 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
       if (input.format !== 'vscode-chat' && isSubagentThread(file)) continue;
       try {
         const st = fs.statSync(file);
+        const read = () => (input.format === 'vscode-chat' ? readSnapshot(file) : readLines(file, askedIn(ctx, `${a.id}:${idOf(file)}`)));
         out.push({
           tool: a.id,
           file,
@@ -563,7 +625,8 @@ export function harnessSources(ctx: Ctx, a: HarnessSpec): TranscriptSource[] {
           bytes: st.size,
           started: st.birthtimeMs > 0 && st.birthtimeMs <= st.mtimeMs ? st.birthtime : st.mtime,
           cwd: () => (t.folder === 'hook' ? readJson<Record<string, string>>(foldersFile(ctx), {})[`${a.id}:${idOf(file)}`] : undefined) ?? transcriptCwd(file),
-          turns: (o: { dedupe?: boolean } = {}) => input.format === 'vscode-chat' ? readVscodeTurns(file, o) : readTurns(file, o),
+          caughtUp: () => read().left,
+          turns: (o: { dedupe?: boolean } = {}) => (o.dedupe === false ? read().turns : dedupe(read().turns)),
         });
       } catch {
         /* vanished */

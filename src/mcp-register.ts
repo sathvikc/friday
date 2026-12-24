@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { findCli } from './clis.js';
 import type { Ctx } from './context.js';
 import { type Config, saveConfig } from './config.js';
 import { findBin } from './fsx.js';
@@ -62,6 +63,8 @@ function registerOne(ctx: Ctx, cfg: Config, harness: HarnessSpec, name: string, 
   const k = recordKey(harness, name);
   const recorded = cfg.mcp?.[k];
   if (recorded && recorded.join('\0') === command.join('\0')) return { id: harness.id, name, status: 'current' };
+  // The command may be where only findCli looks, and it puts that on the PATH.
+  if (!findBin(add[0]!, ctx) && harness.headless?.argv[0] === add[0]) findCli(ctx, harness);
   // A missing CLI is reported the same way in a dry run, so a preview matches what the sync would do.
   if (!findBin(add[0]!, ctx)) return { id: harness.id, name, status: 'no-cli', manual: display(add) };
   if (ctx.dryRun) return { id: harness.id, name, status: 'dry-run', manual: display(add) };

@@ -13,7 +13,7 @@ That includes your past chats, if you said yes to searching them: what you wrote
 Friday has no server, no account and no usage tracking. These things do go out:
 
 - **Your memory, to the harnesses you use.** What a chat starts with, and what your AI looks up, becomes part of that chat. The company behind the harness sees it like anything else you type there.
-- **Your chats, to the model you pick,** if you turn on [learning](background.md#learning-from-your-chats). It is a model in a harness you already use, under your own sign-in.
+- **Your chats, to the model you pick,** if you turn on [learning](background.md#learning-from-your-chats). It is a model in a harness you already use, under your own sign-in. When you [catch up in a chat](background.md#without-a-terminal-command), parts of your older chats go into that chat.
 - **A look for updates,** once a day at most, at GitHub. `friday config update.check off` stops it.
 - **Whatever your own tools, agents and servers do.** They run as you.
 

@@ -27,6 +27,7 @@ import { runnerName } from '../runner.js';
 import { findTool, parseRunner, settle } from './shared.js';
 import { applySchedule, removeSchedule, scheduleProblem } from '../schedule.js';
 import { buildInfo, buildOrigin, cliPath, ensureLauncher, fetchOrigin, type Follow, isOurLauncher, launcherPath, otherNote, pathCommand, removeFromPath, remoteBranches, staleBuild, updateSelf } from '../self.js';
+import { addSchedules } from '../app-schedule.js';
 import { addArrived, addTool, applySetup, askSetup, type Choices, defaultChoices, ensureHome, parseBackfill, takeOut } from '../setup.js';
 import { ago, list, plural, step, style, title } from '../ui.js';
 
@@ -97,6 +98,7 @@ const install: Handler = async (c) => {
       throw new FridayError(`None of the harnesses Friday works with is on this computer. Name one to have it added once it is: \`friday install ${listed(ctx).map((a) => a.id).join('|')}\``);
     }
     applySetup(ctx, choices);
+    await addSchedules(ctx, tryConfig(ctx) ?? DEFAULT_CONFIG);
     return 0;
   }
   if (!ctx.interactive) throw new FridayError('Setup asks questions, and nobody is at this terminal. `friday install --yes` sets it up with the defaults; `friday install --help` lists the options.');
@@ -107,6 +109,7 @@ const install: Handler = async (c) => {
   }
   c.say();
   applySetup(ctx, answers);
+  await addSchedules(ctx, tryConfig(ctx) ?? DEFAULT_CONFIG);
   return 0;
 };
 

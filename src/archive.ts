@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, pretty } from './context.js';
-import { listDir, readText, writeText } from './fsx.js';
+import { listDir, readText, removePath, writeText } from './fsx.js';
 import { projectName } from './source.js';
 import { isJobRun, renderConversation, snippetAround, transcriptSources, type TranscriptHit, type TranscriptSource } from './transcripts.js';
 import { queryTerms, rank, recencyWeight } from './search.js';
@@ -17,6 +17,8 @@ import { sessionsDir } from './layout.js';
  * `sessions/` is in Friday's git repo. With `scrub` on, secrets are replaced before anything is written
  * (scrub.ts), and turning it on scrubs the files already there on the next refresh. Deleting a file
  * removes it from now on; it stays in git history until history is purged.
+ *
+ * A catch-up with Friday isn't part of that history, so it is left out (catchup.ts).
  *
  * `.index.json` maps each conversation to its archive file and the sources it was built from, so a
  * refresh only re-reads what changed. A file the user deletes stays deleted.
@@ -143,6 +145,11 @@ export function archiveSessions(ctx: Ctx, opts: { tool?: string } = {}): { creat
     const body = renderConversation(group.flatMap((s) => s.turns({ dedupe: false })));
     if (!body && group.some((s) => s.unread?.())) continue; // next time
     let out = entry?.out;
+    // It turned out to be a chat for catching up, which isn't kept.
+    if (!body && out && group.some((s) => s.caughtUp?.())) {
+      removePath(ctx, path.join(root, out));
+      out = undefined;
+    }
     if (body) {
       if (!ctx.dryRun) fs.mkdirSync(root, { recursive: true, mode: 0o700 }); // every conversation, verbatim: owner only
       const cwd = group.map((s) => s.cwd()).find(Boolean);

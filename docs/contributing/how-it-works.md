@@ -52,6 +52,12 @@ Codex's sandbox can't write outside the project, so installing adds `~/.friday` 
 4. **Learning.** Read every transcript once without a model and plan: skip chats with hardly any typing, take projects with new work first, then the busiest, and inside a project the oldest first, so the newest chat has the last word. Then ask the user's harness, without tools and in an empty folder, to pull out notes, facts, open work and rules.
 5. **The weekly tidy**, when it's due and nothing else is going on.
 
+**Without a command to run.** A round needs the harness's terminal command. Where there is none, a chat does the model's part: `friday job next` prints a job, the chat's model answers, and `friday job done` takes the answer back (`next_job` and `finish_job` in MCP). Picking, checking and saving go through the same code as in a round. The chat is one the person asked to catch up, or one the harness's app started on its own schedule; both follow the skill `friday-catch-up`.
+
+A job goes out in parts of 15 KB, because harnesses cut long output. The code that `job done` needs stands at the very end, so an answer to half a job isn't saved. A job is lent for 30 minutes, then the next chat can have it.
+
+A job holds text from other chats, so a catch-up must not be learned from. Everything these two commands print starts with a stamp, and harnesses keep what a command printed. Every transcript reader goes through `withoutCatchUps` in `src/catchup.ts`, which drops the part of a chat from the message that led to a stamp up to the next message.
+
 What a model says is a claim. Facts about a project wait until three chats agree. One that a later chat contradicts is fixed if that chat shows what holds now, dropped if little depends on it, and otherwise kept and marked as in doubt. A rule for everywhere waits for the user.
 
 A repository is known by its git remote (`owner/repo`), so clones, worktrees and forks share one memory.

@@ -8,9 +8,9 @@ import { alsoWords, cleanForPrompt, curatedPath, dayKey, journalDir, sameWords, 
 import { projectInfo } from './source.js';
 import { scrubSecrets } from './scrub.js';
 import { ago, plural, rows, title } from './ui.js';
-import { describeRunner } from './models.js';
 import { isJobRun, transcriptSources, type TranscriptSource } from './transcripts.js';
-import { askRunners, jobRunners, type JobState, jobState, promptLimit, type Runner } from './runner.js';
+import { askRunners, doneBy, jobRunners, type JobState, jobState, promptLimit, type Runner } from './runner.js';
+import { heldNow } from './tickets.js';
 import { gitCommit } from './git.js';
 import { suggest } from './ideas.js';
 import { adoptLegacyFacts, type Contradiction, learnFacts, liveFacts, PROJECT_KEYS, readFacts, scanRepeats } from './facts.js';
@@ -113,10 +113,12 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
   const sessions: Session[] = [];
   let skipped = 0;
   let parked = 0;
+  let same = false;
   for (const source of transcriptSources(ctx, 1_000_000)) {
     const mtime = source.mtime.getTime();
     if (!cfg.harnesses.includes(source.tool) || mtime < since || mtime > idle) continue;
     let e = survey[source.file];
+    const before = e;
     if (!e || e.mtime !== mtime || e.v !== PROJECT_KEYS) {
       const turns = source.turns({ dedupe: false });
       if (source.unread?.()) continue; // next time
@@ -133,6 +135,11 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
         userChars: user.reduce((n, t) => n + t.text.length, 0),
         chars: turns.reduce((n, t) => n + t.text.length, 0),
       };
+      // The chat went on, but only to catch up with Friday: there is nothing new in it to read.
+      if (before && before.v === e.v && done[source.file] === before.mtime && before.chars === e.chars && before.userTurns === e.userTurns && source.caughtUp?.()) {
+        done[source.file] = mtime;
+        same = true;
+      }
     }
     next[source.file] = e;
     if (e.internal) continue;
@@ -149,6 +156,7 @@ export function plan(ctx: Ctx, cfg: Config): Plan {
     sessions.push({ source, project: e.project, legacy: e.legacy, chars: e.chars, fresh: mtime >= liveFrom, priority: 0 });
   }
   writeText(ctx, cacheP, `${JSON.stringify(next)}\n`);
+  if (same) writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
 
   // Project activity: every surveyed session in the window counts, distilled or not, fading over 30 days.
   const recency = (t: number) => Math.exp(-(now - t) / (30 * DAY));
@@ -198,9 +206,39 @@ export function batches(queue: Session[], maxChars: number, max: number): Sessio
   return out;
 }
 
+/** These chats were read as they are now. */
+export function markRead(ctx: Ctx, files: Array<{ file: string; mtime: number }>): void {
+  const doneFile = cacheFile(ctx, 'distilled.json');
+  const failedFile = cacheFile(ctx, 'distill-failed.json');
+  const done = readJson<Done>(doneFile, {});
+  const failed = readJson<Failed>(failedFile, {});
+  const hadFailed = files.some((f) => f.file in failed);
+  for (const f of files) {
+    done[f.file] = f.mtime;
+    delete failed[f.file];
+  }
+  writeText(ctx, doneFile, `${JSON.stringify(done)}\n`);
+  if (hadFailed) writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
+}
+
+/** The answer about these chats couldn't be used. Returns how many are set aside now, after `PARK_AFTER` of those. */
+export function markUnusable(ctx: Ctx, files: Array<{ file: string; mtime: number }>, why: string): number {
+  const failedFile = cacheFile(ctx, 'distill-failed.json');
+  const failed = readJson<Failed>(failedFile, {});
+  let parked = 0;
+  for (const { file, mtime } of files) {
+    const prev = failed[file];
+    const n = prev?.mtime === mtime ? prev.n + 1 : 1;
+    failed[file] = { mtime, n, why: why.slice(0, 300) };
+    if (n >= PARK_AFTER) parked++;
+  }
+  writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
+  return parked;
+}
+
 // ---------- the prompt ----------
 
-function conversationText(s: TranscriptSource, maxChars: number): string {
+export function conversationText(s: TranscriptSource, maxChars: number): string {
   const text = s
     .turns({ dedupe: false })
     .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.trim()}`)
@@ -726,9 +764,10 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
       return state;
     }
     const budget = Math.max(0, Math.min(opts.limit ?? cfg.job.callsPerRun, cfg.job.callsPerDay - (state.calls ?? 0)));
-    const done = readJson<Done>(cacheFile(ctx, 'distilled.json'), {});
-    const failedFile = cacheFile(ctx, 'distill-failed.json');
-    const failed = readJson<Failed>(failedFile, {});
+    const files = (batch: Session[]) => batch.map((b) => ({ file: b.source.file, mtime: b.source.mtime.getTime() }));
+    // A chat that is catching up has these.
+    const out = heldNow(ctx);
+    const queue = p.queue.filter((s) => !out.has(`project:${s.project ?? ''}`));
     let count = 0;
     const learned: NewLine[] = [];
     const errors: string[] = [];
@@ -740,7 +779,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
     const limits = runners.map((r) => promptLimit(ctx, r.harness));
     const fit = limits.every((l) => l !== undefined) ? Math.min(...(limits as number[])) : undefined;
     const maxChars = fit ? Math.min(cfg.job.maxChars, Math.floor(fit * 0.6)) : cfg.job.maxChars;
-    for (const batch of batches(p.queue, maxChars, budget)) {
+    for (const batch of batches(queue, maxChars, budget)) {
       const project = batch[0]!.project;
       if (held.has(project ?? '')) continue;
       // A batch holds one oversized session (cut to maxChars) or several that fit together.
@@ -767,15 +806,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
         if (!unusable) break;
         // A runner answered but the answer couldn't be used, or the prompt was too long for it: this batch's problem. Count it against each of
         // its sessions, set them aside after PARK_AFTER, and go on with the other projects.
-        let parkedNow = 0;
-        for (const b of batch) {
-          const mtime = b.source.mtime.getTime();
-          const prev = failed[b.source.file];
-          const n = prev?.mtime === mtime ? prev.n + 1 : 1;
-          failed[b.source.file] = { mtime, n, why: unusable.slice(0, 300) };
-          if (n >= PARK_AFTER) parkedNow++;
-        }
-        writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
+        const parkedNow = markUnusable(ctx, files(batch), unusable);
         if (parkedNow) {
           state.parked = (state.parked ?? 0) + parkedNow;
           errors.push(`set aside ${plural(parkedNow, 'chat')} after ${PARK_AFTER} unusable answers`);
@@ -784,13 +815,7 @@ export function runJob(ctx: Ctx, cfg: Config, opts: { runner?: Runner; limit?: n
         continue;
       }
       learned.push(...applyDistilled(ctx, cfg, result, batch.map((b) => b.source), project, batch[0]!.legacy, known));
-      const hadFailed = batch.some((b) => b.source.file in failed);
-      for (const b of batch) {
-        done[b.source.file] = b.source.mtime.getTime();
-        delete failed[b.source.file];
-      }
-      writeText(ctx, cacheFile(ctx, 'distilled.json'), `${JSON.stringify(done)}\n`);
-      if (hadFailed) writeText(ctx, failedFile, `${JSON.stringify(failed)}\n`);
+      markRead(ctx, files(batch));
       count += batch.length;
     }
     state.distilled += count;
@@ -817,13 +842,13 @@ export function releaseLock(ctx: Ctx, name = 'job'): void {
 /** Background learning for a person: who does it, how it's going, what's next. */
 export function describeJob(ctx: Ctx, cfg: Config): string[] {
   const on = cfg.job.enabled;
-  const runners = jobRunners(ctx, cfg);
-  const who = runners.length ? runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ') : 'no harness picked yet';
+  const picked = doneBy(ctx, cfg);
+  const who = picked ?? 'no harness picked yet';
   if (!on) {
     return [
       title(ctx, 'Background learning', 'off'),
       '  Friday can learn from your finished chats while you work. It uses a harness you already have, on that harness\'s quota.',
-      ...(runners.length ? ['', ...rows(ctx, [['Would use', who]])] : []),
+      ...(picked ? ['', ...rows(ctx, [['Would use', who]])] : []),
       '',
       '  Turn it on: `friday agent on learning`',
     ];
@@ -834,12 +859,12 @@ export function describeJob(ctx: Ctx, cfg: Config): string[] {
   const avg = p.queue.length ? Math.max(1, Math.floor(cfg.job.maxChars / (p.queue.reduce((n, q) => n + q.chars, 0) / p.queue.length))) : 1;
   const days = Math.ceil(p.queue.length / Math.max(1, Math.min(avg, 8) * perDay));
   const reach = cfg.job.backfillDays === 'all' ? 'all of them' : cfg.job.backfillDays ? `the last ${cfg.job.backfillDays} days` : `since ${(cfg.job.liveFrom ?? ctx.now().toISOString()).slice(0, 10)}`;
-  const chats = [`${s.distilled.toLocaleString('en-US')} read`, `${p.queue.length.toLocaleString('en-US')} waiting${p.queue.length && runners.length ? ` (about ${plural(days, 'day')})` : ''}`];
+  const chats = [`${s.distilled.toLocaleString('en-US')} read`, `${p.queue.length.toLocaleString('en-US')} waiting${p.queue.length && jobRunners(ctx, cfg).length ? ` (about ${plural(days, 'day')})` : ''}`];
   if (p.skipped) chats.push(`${p.skipped.toLocaleString('en-US')} too short to learn from`);
   if (p.parked) chats.push(`${p.parked} set aside after ${PARK_AFTER} unusable answers`);
   const toReview = proposals(ctx).length;
   const facts: Array<[string, string]> = [
-    ['Done by', runners.length > 1 && cfg.job.order === 'take-turns' ? `${who}, taking turns` : who],
+    ['Done by', cfg.job.runners.length > 1 && cfg.job.order === 'take-turns' ? `${who}, taking turns` : who],
     ['Last run', ago(ctx, s.lastRun)],
     ['Today', `${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'model call')}`],
     ['Chats', chats.join(', ')],
@@ -851,7 +876,7 @@ export function describeJob(ctx: Ctx, cfg: Config): string[] {
     title(ctx, 'Background learning', `on, every ${plural(cfg.job.every, 'minute')}`),
     ...rows(ctx, facts),
     ...(s.lastError ? [`  ! Last problem: ${s.lastError}`] : []),
-    ...(runners.length ? [] : ['  ! No model is called until you pick a harness: `friday agent update learning`']),
+    ...(picked ? [] : ['  ! No model is called until you pick a harness: `friday agent update learning`']),
   ];
 }
 

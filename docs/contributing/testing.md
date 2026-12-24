@@ -178,3 +178,11 @@ In Claude Code and one other harness.
 - 16.5 In Codex, chat twice before trusting the hooks. `friday doctor` says they haven't run. Trust them, chat once, and the line is gone.
 - 16.6 Antigravity: `friday harness add antigravity`, a new chat in `agy`, "what do you know about me?" Then what [its page](harness-facts.md#antigravity) says only `agy` can show.
 - 16.7 Gemini CLI or opencode, the same question.
+
+## 17. Background work without a command (0.11.0)
+
+- 17.1 Devin Desktop or the ChatGPT app, with no `devin` or `codex` in the terminal: `friday agent update learning`, pick it, "Use the one inside the app", test it. It says hello.
+- 17.2 `friday agent update learning --with claude/chat`. `friday status` says what waits. Then "catch up with Friday" in a chat: it does up to three jobs and says what's left.
+- 17.3 In that same chat, ask about something else, and run `friday archive` once it's quiet. `friday recall` finds your question and nothing of the catch-up.
+- 17.4 `friday agent update learning --with claude/schedule` (or `codex`, `copilot`). Paste the message into the app, run the task once, always allow Friday. Setup says it works, and an hour later `friday status` says when it last asked.
+- 17.5 Pause that task and use the app for two days. `friday status` and `friday doctor` say so.

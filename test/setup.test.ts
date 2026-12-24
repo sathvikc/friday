@@ -11,6 +11,9 @@ import { parseArgs } from '../src/args.js';
 import { HANDLERS, run } from '../src/cli.js';
 import { DEFAULT_CONFIG, loadConfig, tryConfig } from '../src/config.js';
 import type { Ctx } from '../src/context.js';
+import { findCli, insideApp, signIn } from '../src/clis.js';
+import { BUILTIN_HARNESSES as BUILTIN } from '../src/harnesses/builtin.js';
+import { runHook } from '../src/hooks.js';
 import { closest, COMMANDS, findCommand, GROUPS } from '../src/help.js';
 import { sayHello } from '../src/hello.js';
 import { readIdeas, waitingForUser } from '../src/ideas.js';
@@ -294,20 +297,20 @@ test('setup: a tool whose command is missing says how to install it, looks again
   };
 
   // Skipped: everything else is set up, and learning is off.
-  const skip = person(ctx, ['', '', '', '', '2', '2', '1']);
+  const skip = person(ctx, ['', '', '', '', '2', '3', '2', '1']);
   assert.equal(await run(['install', '--no-mcp'], skip.ctx), 0, skip.said.join('\n'));
   assert.match(skip.said.join('\n'), /`claude`, and it isn't installed yet[\s\S]*curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash[\s\S]*Turn it on any time with `friday agent on learning`/);
   assert.deepEqual([loadConfig(ctx).harnesses, loadConfig(ctx).job.enabled], [['claude'], false]);
 
   // Later, with `friday agent on learning`: still missing, then installed in another terminal, then signed in.
-  const answers = Array<string>(9).fill('');
+  const answers = ['3', ...Array<string>(9).fill('')];
   const later = person(ctx, answers);
   const ask = later.ctx.prompt;
   let asked = 0;
   later.ctx.prompt = (q) => {
     asked++;
-    if (asked === 2) install();
-    if (asked === 3) put(path.join(home, 'signed-in'), '');
+    if (asked === 3) install();
+    if (asked === 4) put(path.join(home, 'signed-in'), '');
     return ask(q);
   };
   assert.equal(await run(['job', 'on'], later.ctx), 0, later.said.join('\n'));
@@ -972,4 +975,91 @@ test('update notice: for a person, once found, gone after the update; never in a
   } finally {
     Object.defineProperty(process.stderr, 'isTTY', { value: tty, configurable: true });
   }
+});
+
+// ---------- background work without a command in the terminal ----------
+
+test('setup: a harness whose app has the command inside: asked first, used only on a yes, on Mac, Windows and Linux', async () => {
+  const places = { darwin: 'Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin', win32: 'AppData/Local/Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe' };
+  for (const platform of ['darwin', 'win32'] as const) {
+    const { ctx, home } = sandbox(platform === 'win32' ? { PATHEXT: '.EXE;.CMD' } : {});
+    ctx.platform = platform;
+    const bin = path.join(home, places[platform]);
+    put(bin, '#!/bin/sh\necho hi\n');
+    fs.chmodSync(bin, 0o755);
+    const devin = getHarness(ctx, 'devin');
+    assert.equal(insideApp(ctx, devin), bin);
+    await cli(ctx, 'install', 'devin', '--no-mcp');
+    assert.equal(findCli(ctx, devin), null, 'not without being told to');
+    const p = person(ctx, ['1', ...Array<string>(12).fill('')]);
+    p.ctx.prompt = ((ask) => (q: string) => (/Test it now/.test(q) ? Promise.resolve('n') : ask(q)))(p.ctx.prompt);
+    assert.equal(await run(['agent', 'on', 'learning'], p.ctx), 0, p.said.join('\n'));
+    assert.match(p.said.join('\n'), /Devin has no `devin` command in your terminal[\s\S]*Its app has one inside[\s\S]*1\. Use the one inside the app/);
+    assert.deepEqual([loadConfig(ctx).job.inside, loadConfig(ctx).job.runners.map((r) => [r.tool, r.via])], [['devin'], [['devin', undefined]]]);
+    // A round started by the scheduler has a PATH of its own: the yes is in friday.json, so it finds the command.
+    const round = { ...ctx, env: { ...ctx.env, PATH: '' }, platform };
+    assert.equal(findCli(round, getHarness(ctx, 'devin')), bin);
+  }
+  // Linux has fixed places, so only that they are the documented ones.
+  assert.ok(BUILTIN.find((a) => a.id === 'devin')!.headless!.cli!.inside!.linux!.every((f) => f.startsWith('/')));
+});
+
+test('setup: the newest of several copies inside an editor extension, and signing in with its whole path', () => {
+  const { ctx, home } = sandbox();
+  const at = (v: string) => path.join(home, `.vscode/extensions/anthropic.claude-code-${v}-linux-x64/resources/native-binary/claude`);
+  for (const v of ['2.1.9', '2.1.10']) put(at(v), '');
+  const claude = getHarness(ctx, 'claude');
+  assert.equal(insideApp(ctx, claude), at('2.1.10'));
+  ctx.env.PATH = path.dirname(at('2.1.10'));
+  if (process.platform !== 'win32') {
+    fs.chmodSync(at('2.1.10'), 0o755);
+    assert.equal(signIn(ctx, claude), `"${at('2.1.10')}" auth login`);
+  }
+});
+
+test("setup: the app's own schedule: one message to paste, known to work by its first job, and noticed when it stops", async () => {
+  const { ctx, home, read } = sandbox();
+  ctx.platform = 'darwin';
+  chat(home, 's1', 1);
+  fs.mkdirSync(path.join(home, 'Applications/Claude.app'), { recursive: true });
+  const p = person(ctx, ['', '', '', '', '2', '1', ...Array<string>(12).fill('')]);
+  // The person pastes the message while setup waits: the app's chat asks for its first job.
+  const inApp = { ...ctx, cwd: path.join(home, '.friday/friday-job-chats') };
+  const ask = p.ctx.prompt;
+  let checks = 0;
+  p.ctx.prompt = async (q) => {
+    if (p.said.some((l) => l.includes('Paste this into a new chat')) && ++checks === 2) await runOut(inApp, 'job', 'next', '--scheduled');
+    return ask(q);
+  };
+  assert.equal(await run(['install', '--no-mcp'], p.ctx), 0, p.said.join('\n'));
+  const said = p.said.join('\n');
+  assert.match(said, /1\. On the app's own schedule +every hour, while Claude Desktop is open/);
+  assert.match(said, /Paste this into a new chat there, in the Code tab, with Local picked:\s+Make a scheduled task on this computer called friday-jobs\. Run it every hour in the folder ~\/\.friday\/friday-job-chats\./);
+  assert.match(said, /Claude Desktop hasn't asked for a job yet[\s\S]*✓ Claude Desktop asked for its first job, so it works/);
+  assert.deepEqual(loadConfig(ctx).job.runners, [{ tool: 'claude', via: 'schedule' }]);
+  assert.equal(read('.friday/friday-job-chats/.gitignore'), '*\n');
+  assert.match((await runOut(ctx, 'status')).join('\n'), /Schedule +Claude Desktop, every hour while it's open\. Last asked/);
+  assert.doesNotMatch((await runOut(ctx, 'doctor')).join('\n'), /hasn't asked for a job/);
+
+  // Three days on it was used, and no job was asked for: paused, or turned off by the company.
+  ctx.now = () => new Date(2026, 11, 10, 9, 30);
+  chat(home, 's2', 10);
+  runHook(ctx, loadConfig(ctx), 'start', 'claude', { cwd: path.join(home, 'w/shop'), session_id: 's2' });
+  for (const word of ['status', 'doctor']) assert.match((await runOut(ctx, word)).join('\n'), /Claude Desktop hasn't asked for a job since 2026-12-07, though you've used it since/, word);
+  assert.match((await runOut(ctx, 'status')).join('\n'), /To do +.*Say "catch up with Friday"/, 'and the chat can do it instead');
+});
+
+test('setup: background work in a chat only: picked by name, shown everywhere, and changed back', async () => {
+  const { ctx, home } = sandbox();
+  chat(home, 's1', 1);
+  await cli(ctx, 'install', 'claude', '--no-mcp', '--learn', 'claude/chat', '--backfill', 'all');
+  assert.deepEqual(loadConfig(ctx).job.runners, [{ tool: 'claude', via: 'chat' }]);
+  const out = async (...argv: string[]) => (await runOut(ctx, ...argv)).join('\n');
+  assert.match(await out('agent', 'show', 'learning'), /Claude Code, in a chat when you ask/);
+  assert.match(await out('agent', 'test'), /say "catch up with Friday" in a chat there/);
+  assert.doesNotMatch(await out('doctor'), /no harness|No harness|not on your PATH/);
+  assert.match(await out('harness'), /Claude Code +claude +added +yes +in a chat when you ask/);
+  await cli(ctx, 'agent', 'update', 'learning', '--with', 'claude/schedule');
+  assert.deepEqual(loadConfig(ctx).job.runners, [{ tool: 'claude', via: 'schedule' }]);
+  await assert.rejects(run(['agent', 'update', 'learning', '--with', 'devin/schedule'], { ...ctx, interactive: false }), /Devin can't start chats on this computer by itself.*--with devin\/chat/);
 });

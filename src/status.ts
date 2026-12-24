@@ -5,6 +5,8 @@ import type { Config } from './config.js';
 import { goneFromFriday } from './gone.js';
 import { brokenHarnesses, loadHarnesses } from './harnesses/registry.js';
 import { activitySources, activityState } from './activity.js';
+import { appName, stoppedSchedules } from './app-schedule.js';
+import { inWords, needsChat, waiting } from './handout.js';
 import { listFacts } from './facts.js';
 import { listDir } from './fsx.js';
 import { loadUserHooks } from './hooks.js';
@@ -15,9 +17,9 @@ import { projectsDir } from './layout.js';
 import { arrived } from './presence.js';
 import { recentlyLearned } from './learned.js';
 import { dayKey, skillsSourceDir } from './memory.js';
-import { describeRunner } from './models.js';
 import { digestLines, readPrograms } from './programs.js';
-import { jobRunners, jobState } from './runner.js';
+import { chatRunners, doneBy, jobRunners, jobState } from './runner.js';
+import { appSchedule } from './tickets.js';
 import { needsSchedule, scheduleActive, SCHEDULER_OFF } from './schedule.js';
 import { listTopics } from './scopes.js';
 import { buildInfo } from './self.js';
@@ -74,17 +76,21 @@ export function statusLines(ctx: Ctx, cfg: Config): string[] {
 
 function background(ctx: Ctx, cfg: Config): Row[] {
   const items: Row[] = [];
-  const runners = jobRunners(ctx, cfg);
+  const who = doneBy(ctx, cfg);
   if (!cfg.job.enabled) items.push(['Learning', 'off. Turn it on: `friday agent on learning`']);
-  else if (!runners.length) items.push(['Learning', '! on, but no harness is picked: `friday agent update learning`']);
+  else if (!who) items.push(['Learning', '! on, but no harness is picked: `friday agent update learning`']);
   else {
     const s = jobState(ctx);
     const running = fs.existsSync(path.join(ctx.fridayHome, '.cache', 'job.lock'));
     const queue = safe(() => plan(ctx, cfg).queue.length, s.pending);
-    items.push(['Learning', `${running ? 'running now' : s.lastRun ? `on, last run ${ago(ctx, s.lastRun)}` : 'on, starts with the next background run'}, ${queue ? `${plural(queue, 'chat')} to read` : 'nothing left to read'}`]);
-    items.push(['Done by', `${runners.map((r) => describeRunner(r, r.harness.name)).join(cfg.job.order === 'take-turns' ? ' and ' : ', then ')}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today`]);
+    items.push(['Learning', `${running ? 'running now' : !jobRunners(ctx, cfg).length ? 'on' : s.lastRun ? `on, last run ${ago(ctx, s.lastRun)}` : 'on, starts with the next background run'}, ${queue ? `${plural(queue, 'chat')} to read` : 'nothing left to read'}`]);
+    items.push(['Done by', `${who}; ${callsToday(ctx)} of ${plural(cfg.job.callsPerDay, 'call')} today`]);
     if (s.lastError) items.push(['Problem', s.lastError]);
   }
+  for (const r of chatRunners(ctx, cfg)) if (r.via === 'schedule' && appSchedule(ctx, r.tool).asked) items.push(['Schedule', `${appName(r.harness)}, every hour while it's open. Last asked ${ago(ctx, appSchedule(ctx, r.tool).asked)}`]);
+  for (const x of stoppedSchedules(ctx, cfg)) items.push(['Problem', x.text]);
+  const words = who && safe(() => needsChat(ctx, cfg), false) ? safe(() => inWords(waiting(ctx, cfg)), '') : '';
+  if (words) items.push(['To do', `${words}. Say "catch up with Friday" in any chat to do it now`]);
   const { programs, broken } = safe(() => readPrograms(ctx), { programs: [], broken: [] });
   const on = programs.filter((p) => p.enabled).map((p) => p.name);
   if (on.length) items.push(['Agents', list(on)]);

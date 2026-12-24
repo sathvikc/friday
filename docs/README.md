@@ -11,6 +11,7 @@
 | [Harnesses](harnesses.md) | see what works in which harness, or add one |
 | [Settings and upkeep](settings.md) | change something, update, back up, fix or remove it |
 | [Privacy](privacy.md) | know what is kept, where, and what leaves your computer |
+| [How Friday compares](compare.md) | choose between Friday, Hermes, OpenClaw and others, and see why it's built this way |
 
 For one command, `friday <command> --help` is quicker.
 

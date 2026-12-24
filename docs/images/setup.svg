@@ -89,13 +89,13 @@
 <text id="l86" y="31"><tspan x="36.8" class="c">❯</tspan><tspan x="53.6" textLength="67.2">Go ahead</tspan></text>
 <text id="l87" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="168.0">MCP server    friday</tspan></text>
 <text id="l88" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="268.8">Instructions  ~/.codex/AGENTS.md</tspan></text>
-<text id="l89" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="294.0">Skills        9 in ~/.agents/skills</tspan></text>
+<text id="l89" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="302.4">Skills        10 in ~/.agents/skills</tspan></text>
 <text id="l90" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="319.2">Hooks         4 in ~/.codex/hooks.json</tspan></text>
 <text id="l91" y="31"><tspan x="53.6" class="y">!</tspan><tspan x="70.4" textLength="680.4">Codex runs new hooks only once you trust them: open Codex and approve Friday's in</tspan></text>
 <text id="l92" y="31"><tspan x="70.4" textLength="58.8">/hooks.</tspan></text>
 <text id="l93" y="31"><tspan x="36.8" textLength="92.4" class="b">Claude Code</tspan></text>
 <text id="l94" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="327.6">Instructions  ~/.claude/rules/friday.md</tspan></text>
-<text id="l95" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="294.0">Skills        9 in ~/.claude/skills</tspan></text>
+<text id="l95" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="302.4">Skills        10 in ~/.claude/skills</tspan></text>
 <text id="l96" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="352.8">Hooks         4 in ~/.claude/settings.json</tspan></text>
 <text id="l97" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="268.8">Your instructions: 1 file copied</tspan></text>
 <text id="l98" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="302.4">Past chats: 2 chats searchable, 1 KB</tspan></text>

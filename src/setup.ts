@@ -5,7 +5,7 @@ import { harnessPrompt } from './harnesses/check.js';
 import { loadHarnesses } from './harnesses/registry.js';
 import { arrived, detectHarness, listed } from './presence.js';
 import { archiveSessions } from './archive.js';
-import { command, findCli, waitForCli } from './clis.js';
+import { command, findCli, insideApp, onPath, pickWay, waitForCli } from './clis.js';
 import { withBackup } from './backup.js';
 import { readText, removeMadeFolders, writeText } from './fsx.js';
 import { sayHello } from './hello.js';
@@ -43,7 +43,7 @@ export interface Choices {
   notes: boolean;
   /** Friday may read the chats already on this computer. */
   oldChats: boolean;
-  learn: { on: boolean; runners: JobRunner[]; order: Config['job']['order']; backfill: number | 'all' };
+  learn: { on: boolean; runners: JobRunner[]; order: Config['job']['order']; backfill: number | 'all'; inside?: string[] };
   /** The shell startup file to add Friday's folder to. */
   path?: string;
   /** Unset: as each harness has it now. */
@@ -79,30 +79,41 @@ function welcome(ctx: Ctx, c: Choices): void {
   c.tools = loadHarnesses(ctx).flatMap((a) => [...c.tools, ...here].filter((t) => t.id === a.id));
 }
 
-/** Harnesses that can work in the background: the ones with a terminal command, installed yet or not. */
-export const backgroundTools = (tools: HarnessSpec[]): HarnessSpec[] => tools.filter((a) => a.headless);
-
 const TYPE = '\0type';
 const DEFAULT = '\0default';
 
-/** A harness whose command is here, installing it along the way when it isn't; null when the person skips. */
-async function pickTool(ctx: Ctx, tools: HarnessSpec[]): Promise<HarnessSpec | null> {
+/** A harness and how it works: with its command, installed along the way when it isn't here, or without one; null when the person skips. */
+async function pickTool(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): Promise<{ harness: HarnessSpec; via?: JobRunner['via'] } | null> {
   for (;;) {
     let harness = tools[0]!;
     if (tools.length > 1) {
       const have = tools.map((a) => !!findCli(ctx, a));
       say(ctx, '\n  Which harness should do it?');
-      harness = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `needs its ${command(a)} command first`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
+      harness = await pickOne(ctx, tools.map((a, i) => ({ label: a.name, hint: have[i] ? 'ready' : `no ${a.headless ? `${command(a)} ` : ''}command here, but there are other ways`, value: a, on: i === Math.max(0, have.indexOf(true)) })));
     }
-    const next = await waitForCli(ctx, harness, tools.length > 1);
-    if (next !== 'other') return next === 'ready' ? harness : null;
+    let way = findCli(ctx, harness, true) ? 'install' : await pickWay(ctx, harness, tools.length > 1);
+    if (way === 'schedule' || way === 'chat') return { harness, via: way };
+    if (way === 'inside') {
+      onPath(ctx, insideApp(ctx, harness)!);
+      cfg.job.inside = [...new Set([...cfg.job.inside, harness.id])];
+      way = 'install'; // it is here now; whether it is signed in is still to see
+    }
+    if (way === 'install') {
+      const next = await waitForCli(ctx, harness, tools.length > 1);
+      if (next === 'ready') return { harness };
+      way = next;
+    }
+    if (way === 'skip') return null;
   }
 }
 
 async function pickRunner(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): Promise<JobRunner | null> {
   for (;;) {
-    const harness = await pickTool(ctx, tools);
-    if (!harness) return null;
+    const picked = await pickTool(ctx, cfg, tools);
+    if (!picked) return null;
+    const { harness, via } = picked;
+    // Its first job is the test, and the model is the app's own choice.
+    if (via) return { tool: harness.id, via };
     for (;;) {
       const runner = await pickModel(ctx, cfg, harness);
       const next = await tryOut(ctx, cfg, harness, runner, tools.length > 1);
@@ -169,7 +180,7 @@ async function pickModel(ctx: Ctx, cfg: Config, harness: HarnessSpec): Promise<J
   return runner;
 }
 
-/** Ask which harnesses do background work, with which model, and how they share it. None picked: the person skipped. */
+/** Ask which harnesses do background work, with which model, and how they share it. None picked: the person skipped. `cfg` learns whose app may be used from inside. */
 export async function pickRunners(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): Promise<{ runners: JobRunner[]; order: Config['job']['order'] }> {
   const runners: JobRunner[] = [];
   const name = (r: JobRunner) => describeRunner(r, tools.find((a) => a.id === r.tool)?.name);
@@ -178,6 +189,7 @@ export async function pickRunners(ctx: Ctx, cfg: Config, tools: HarnessSpec[]): 
     if (!r) break;
     if (!runners.some((x) => name(x) === name(r))) runners.push(r);
     say(ctx, runners.length > 1 ? `  ✓ ${runners.map(name).join(', then ')}\n` : '');
+    if (r.via) say(ctx, `  ✓ ${name(r)}`);
   } while (await confirm(ctx, 'Add another, to step in or share the work?', false));
   let order: Config['job']['order'] = 'in-order';
   if (runners.length > 1) {
@@ -335,9 +347,9 @@ function steps(ctx: Ctx): Step[] {
       about: `While you work, I can read your finished chats and remember what matters: facts about you and your projects, decisions, how you like things done. A model in one of your harnesses does it, on that harness's quota: at most ${cfg.job.callsPerDay} calls a day. It gets only what you and the AI wrote.\n  I also count the commands you run again and again, without a model, to suggest a shortcut.`,
       later: '`friday agent on learning`, `friday agent off learning`, `friday agent update learning`',
       ask: async (c) => {
-        const able = backgroundTools([...c.tools, ...c.waiting]);
+        const able = [...c.tools, ...c.waiting];
         if (!able.length) {
-          say(ctx, "  The harnesses you picked can't do this.");
+          say(ctx, '  I need a harness for this. Turn it on once one is added.');
           c.learn.on = false;
           return;
         }
@@ -352,7 +364,7 @@ function steps(ctx: Ctx): Step[] {
         if (!c.learn.on) return;
         if (from === 'new') c.learn.backfill = 0;
         else c.learn.backfill = await askBackfill(ctx, c.learn.backfill || BACKFILL_DAYS);
-        const now = c.learn.runners.filter((r) => able.some((a) => a.id === r.tool && findCli(ctx, a)));
+        const now = c.learn.runners.filter((r) => able.some((a) => a.id === r.tool && (r.via || findCli(ctx, a))));
         if (now.length && (await confirm(ctx, `Keep ${now.map((r) => describeRunner(r, able.find((a) => a.id === r.tool)!.name)).join(', then ')}?`, true))) c.learn.runners = now;
         else {
           const picked = await pickRunners(ctx, cfg, able);
@@ -361,7 +373,7 @@ function steps(ctx: Ctx): Step[] {
             say(ctx, '  Then I learn nothing by myself for now. Turn it on any time with `friday agent on learning`.');
             return;
           }
-          Object.assign(c.learn, picked);
+          Object.assign(c.learn, picked, { inside: cfg.job.inside });
           welcome(ctx, c); // its command may have been installed just now
         }
       },
@@ -441,6 +453,7 @@ export function applySetup(ctx: Ctx, c: Choices): void {
   // A dry run hasn't written friday.json, so the rest of it works from the defaults.
   const cfg = tryConfig(ctx) ?? structuredClone(DEFAULT_CONFIG);
   if (c.about && !ctx.dryRun && teach(ctx, cfg, c.about, { as: 'user', from: 'you' }).status === 'added') say(ctx, '  ✓ What you told me about you: in USER.md');
+  if (c.learn.inside) cfg.job.inside = c.learn.inside;
   // The launcher first, so hooks and the MCP server are written to start Friday through it.
   ensureLauncher(ctx);
   if (c.path && addToPath(ctx, c.path)) say(ctx, `  ✓ The \`friday\` command: in ${pretty(c.path, ctx)}`);

@@ -13,7 +13,8 @@ import { scriptChats } from './harnesses/script.js';
 import { fileModeContent, instructionTarget, renderInstructions } from './instructions.js';
 import { serverCommand } from './mcp-register.js';
 import { capStatus } from './memory.js';
-import { jobRunners, runnerCtx } from './runner.js';
+import { stoppedSchedules } from './app-schedule.js';
+import { doneBy, jobRunners, runnerCtx } from './runner.js';
 import { lastRound, needsSchedule, scheduleActive, SCHEDULER_OFF } from './schedule.js';
 import { buildInfo, buildOrigin, isOurLauncher, launcherPath, otherFriday, ownCommand, pathCommand, pathFiles, staleBuild } from './self.js';
 import { ago, list, plural, title } from './ui.js';
@@ -51,9 +52,10 @@ export function doctor(ctx: Ctx, cfg: Config): DoctorResult {
   if (editedByHand(ctx)) bad("friday.json was edited and isn't applied yet: `friday sync`");
   if (!wrong.length && !editedByHand(ctx)) good(`${pretty(configPath(ctx), ctx)} is fine.`);
   for (const g of goneFromFriday(ctx, cfg)) bad(g.text);
-  if (cfg.job.enabled && !jobRunners(ctx, cfg).length) bad('Background learning is on, but no harness is picked for it: `friday agent update learning`');
+  if (cfg.job.enabled && !doneBy(ctx, cfg)) bad('Background learning is on, but no harness is picked for it: `friday agent update learning`');
 
   for (const r of cfg.job.enabled ? jobRunners(ctx, cfg) : []) if (!findCli(runnerCtx(ctx, cfg), r.harness, true)) bad(howToInstall(ctx, r.harness));
+  for (const x of stoppedSchedules(ctx, cfg)) bad(`${x.text}. Say "catch up with Friday" in any chat to do what waits. To add the task again: \`friday agent update learning --with ${x.harness.id}/schedule\``);
   if (needsSchedule(ctx, cfg)) {
     const active = scheduleActive(ctx);
     if (active === false) bad(`${SCHEDULER_OFF}: \`friday sync\``);

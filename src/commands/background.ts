@@ -1,24 +1,29 @@
+import path from 'node:path';
 import type { Call, Handler } from '../args.js';
 import { type Ctx, FridayError } from '../context.js';
 import { type Config, loadConfig, saveConfig } from '../config.js';
 import { getHarness, harnessName, loadHarnesses } from '../harnesses/registry.js';
+import { addSchedules, appName } from '../app-schedule.js';
 import { activityLines, describeActivity, pollActivity } from '../activity.js';
 import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from '../curator.js';
 import { doctor } from '../doctor.js';
 import { findCli, howToInstall } from '../clis.js';
+import { readText, removePath } from '../fsx.js';
 import { gitCommit } from '../git.js';
+import { answerFile, finishJob, nextJob } from '../handout.js';
 import { sayHello } from '../hello.js';
 import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
 import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
 import { digestLines, getProgram, loadPrograms, markDone, noteOutcome, runProgram, runPrograms, setEnabled } from '../programs.js';
 import { confirm } from '../prompts.js';
-import { jobState, type JobRunner, jobRunners, runnerCtx, saveFails, suggestedRunners } from '../runner.js';
+import { chatRunners, doneBy, jobState, type JobRunner, jobRunners, runnerCtx, saveFails, suggestedRunners } from '../runner.js';
 import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
-import { askBackfill, backgroundTools, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
+import { askBackfill, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
 import { keptReplies, settle } from '../review.js';
 import { statusLines } from '../status.js';
 import { buildQueuedTools } from '../toolqueue.js';
-import { list, plural, style, title } from '../ui.js';
+import { appSchedule, heldNow } from '../tickets.js';
+import { ago, list, plural, style, title } from '../ui.js';
 import { filesWritten } from './build.js';
 import { goneFromFriday, tellOnce } from '../gone.js';
 import { afterChange, findTool, parseRunner } from './shared.js';
@@ -42,7 +47,7 @@ const names = (ctx: Ctx, runners: JobRunner[], order: Config['job']['order']) =>
 
 /** Keep who does background work, saying what looks off: a tool's own list of models can lag, so it isn't an error. */
 function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['job']['order']): void {
-  for (const r of runners) {
+  for (const r of runners.filter((x) => !x.via)) {
     const a = getHarness(c.ctx, r.tool);
     if (!findCli(c.ctx, a, true)) {
       c.say(`! ${howToInstall(c.ctx, a)}`);
@@ -57,11 +62,11 @@ function useRunners(c: Call, cfg: Config, runners: JobRunner[], order: Config['j
 }
 
 async function pick(c: Call, cfg: Config): Promise<boolean> {
-  const tools = backgroundTools(loadHarnesses(c.ctx).filter((a) => cfg.harnesses.includes(a.id)));
-  if (!tools.length) throw new FridayError('None of your harnesses can work in the background. `friday harness add` adds one that can.');
+  const tools = loadHarnesses(c.ctx).filter((a) => cfg.harnesses.includes(a.id));
+  if (!tools.length) throw new FridayError("Friday isn't in any harness yet: `friday install`");
   if (!c.ctx.interactive) {
     const here = tools.filter((a) => findCli(c.ctx, a, true));
-    if (!here.length) throw new FridayError(tools.map((a) => howToInstall(c.ctx, a)).join('\n'));
+    if (!here.length) throw new FridayError(`${tools.map((a) => howToInstall(c.ctx, a)).join('\n')}\nOr without a command, in a chat when you ask: \`friday agent update learning --with ${tools[0]!.id}/chat\``);
     const s = suggestedRunners(c.ctx, here.map((a) => a.id)).map((r) => [r.tool, r.model, r.tier ?? r.effort].filter(Boolean).join('/'));
     throw new FridayError(`Say who does it: \`friday agent update learning --with ${s[0]}\`\n${s.length > 1 ? `Also possible here: ${s.slice(1).join(', ')}\n` : ''}Model names: \`friday harness models\``);
   }
@@ -85,7 +90,24 @@ function saveJob(c: Call, cfg: Config, backfill?: number | 'all'): void {
 const job: Handler = async (c) => {
   const { ctx } = c;
   const cfg = loadConfig(ctx);
-  switch (c.part(['status', 'on', 'off', 'use', 'test', 'run'], 'status')) {
+  switch (c.part(['status', 'on', 'off', 'use', 'test', 'run', 'next', 'done'], 'status')) {
+    // Asked by a chat that catches up, or by a schedule in an app; the answers are for its AI.
+    case 'next': {
+      const r = nextJob(ctx, cfg, { ...(c.pos[1] ? { id: c.pos[1], part: Number(c.pos[2]) || 1 } : {}), scheduled: c.flag('scheduled') });
+      c.out(r.text);
+      return r.ok ? 0 : 1;
+    }
+    case 'done': {
+      if (!c.pos[1]) return c.usage('Give the id from the end of the last part.');
+      const file = c.str('file');
+      const answer = file ? readText(path.resolve(ctx.cwd, file)) : c.as('job', ...c.pos.slice(2)).text();
+      if (answer === null) throw new FridayError(`There's no file ${file}.`);
+      if (file && path.resolve(ctx.cwd, file) === answerFile(ctx, c.pos[1])) removePath(ctx, answerFile(ctx, c.pos[1]));
+      const r = finishJob(ctx, cfg, c.pos[1], answer);
+      if (r.changed) afterChange(ctx, cfg, 'friday: learned in a catch-up');
+      c.out(r.text);
+      return r.ok ? 0 : 1;
+    }
     case 'status':
       for (const l of describeJob(ctx, cfg)) c.say(l);
       if (cfg.job.enabled) c.say('\nChange it: `friday agent update learning`, `friday agent off learning`. Limits: `friday config`');
@@ -98,18 +120,23 @@ const job: Handler = async (c) => {
     case 'on': {
       const given = c.str('backfill');
       let backfill = given === undefined ? undefined : (parseBackfill(given) ?? c.usage(`--backfill takes a number of days or "all", not "${given}".`));
-      if (!jobRunners(ctx, cfg).length && !(await pick(c, cfg))) return 0;
+      if (!doneBy(ctx, cfg) && !(await pick(c, cfg))) return 0;
       if (backfill === undefined && !cfg.job.liveFrom && ctx.interactive) backfill = await askBackfill(ctx, BACKFILL_DAYS);
       cfg.job.enabled = true;
       saveJob(c, cfg, backfill);
       const reach = cfg.job.backfillDays === 'all' ? 'all your chats' : cfg.job.backfillDays ? `chats from the last ${plural(cfg.job.backfillDays, 'day')} on` : 'chats from now on';
-      c.say(`✓ Background learning is on: every ${plural(cfg.job.every, 'minute')}, with ${names(ctx, cfg.job.runners, cfg.job.order)}, reading ${reach}`);
+      c.say(`✓ Background learning is on: ${jobRunners(ctx, cfg).length ? `every ${plural(cfg.job.every, 'minute')}, with ` : ''}${names(ctx, cfg.job.runners, cfg.job.order)}, reading ${reach}`);
       c.say(`  At most ${plural(cfg.job.callsPerDay, 'model call')} a day. See how it goes: \`friday job\``);
+      await addSchedules(ctx, cfg);
       return 0;
     }
     case 'test': {
       const runners = jobRunners(ctx, cfg);
-      if (!runners.length) throw new FridayError('No harness is picked for background work: `friday agent update learning`');
+      if (!doneBy(ctx, cfg)) throw new FridayError('No harness is picked for background work: `friday agent update learning`');
+      for (const r of chatRunners(ctx, cfg)) {
+        const last = appSchedule(ctx, r.tool).asked;
+        c.say(r.via === 'chat' ? `  · ${r.harness.name}: say "catch up with Friday" in a chat there. The first job is the test` : last ? `  ✓ ${appName(r.harness)} last asked for a job ${ago(ctx, last)}` : `  ! ${appName(r.harness)} hasn't asked for a job yet`);
+      }
       const failed = runners.map(({ harness, ...r }) => sayHello(ctx, cfg, harness, r)).filter((h) => !h.ok);
       for (const h of failed) c.say(`  ! ${h.why}`);
       return failed.length ? 1 : 0;
@@ -124,6 +151,7 @@ const job: Handler = async (c) => {
       if (!cfg.job.enabled && ctx.interactive && (await confirm(ctx, 'Background learning is off. Turn it on?', true))) cfg.job.enabled = true;
       saveJob(c, cfg);
       if (typed.length) c.say('  See if it works: `friday agent test`');
+      await addSchedules(ctx, cfg);
       if (!cfg.job.enabled) c.say('  Background learning is still off: `friday agent on learning`');
       return 0;
     }
@@ -140,7 +168,7 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
     for (const l of describeJob(ctx, cfg)) c.say(l);
     return 0;
   }
-  if (ctx.interactive && !scheduled && !jobRunners(ctx, cfg).length) {
+  if (ctx.interactive && !scheduled && !doneBy(ctx, cfg)) {
     if (!(await pick(c, cfg))) return 0;
     saveConfig(ctx, cfg);
   }
@@ -191,7 +219,8 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
         if (b.error) c.say(`  ! ${b.error}`);
       });
       await part('Review', () => {
-        const kept = keptReplies(ctx);
+        // Words wait for a chat when there is no command to ask.
+        const kept = jobRunners(ctx, cfg).length && !heldNow(ctx).has('review') ? keptReplies(ctx) : [];
         if (!kept.length) return;
         const r = settle(ctx, cfg, [], kept);
         for (const k of r.kept) c.say(`  ✓ Kept as you said: ${k.text}`);
@@ -203,7 +232,7 @@ async function runAll(c: Call, cfg: Config): Promise<number> {
       await part('Learning', () => {
         const before = jobState(ctx);
         const s = runJob(ctx, cfg, { limit: c.str('limit') ? Number(c.str('limit')) : undefined });
-        c.say(`  ✓ Learning: ${plural(s.distilled, 'chat')} read so far, ${s.pending.toLocaleString('en-US')} to go`);
+        c.say(`  ✓ Learning: ${plural(s.distilled, 'chat')} read so far, ${s.pending.toLocaleString('en-US')} to go${s.pending && !jobRunners(ctx, cfg).length && doneBy(ctx, cfg) ? '. Say "catch up with Friday" in any chat to have them read' : ''}`);
         if (s.learned?.length) {
           c.say(`  ✓ New: ${plural(s.learned.length, 'thing')}`);
           for (const l of s.learned) c.say(`    - ${l.text}`);

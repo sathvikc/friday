@@ -29,14 +29,14 @@ test('mcp server: initialize, list tools, calls run the same commands as the CLI
   assert.equal(init.result.serverInfo.name, 'friday');
   assert.equal(await call({ method: 'notifications/initialized' }), null);
   const list = (await call({ id: 2, method: 'tools/list' })) as any;
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'status', 'topic', 'save_conversation', 'run_tool', 'want_tool', 'suggest']);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ['recall', 'remember', 'teach', 'status', 'topic', 'save_conversation', 'run_tool', 'want_tool', 'suggest', 'next_job', 'finish_job']);
   // Codex refuses a call when nobody is there to approve it, unless the tool says that it only reads, or that it neither
   // replaces anything nor reaches out. What isn't true isn't said: teaching replaces a skill, a tool of the user's can do anything.
   const hints = Object.fromEntries(list.result.tools.map((t: any) => [t.name, t.annotations]));
   for (const h of Object.values(hints)) assert.deepEqual(Object.keys(h as object).sort(), ['destructiveHint', 'idempotentHint', 'openWorldHint', 'readOnlyHint'], 'a missing hint counts as the worst case');
   const named = (yes: (h: any) => boolean) => Object.keys(hints).filter((n) => yes(hints[n]));
   assert.deepEqual(named((h) => h.readOnlyHint), ['status']);
-  assert.deepEqual(named((h) => h.destructiveHint), ['teach', 'run_tool']);
+  assert.deepEqual(named((h) => h.destructiveHint), ['teach', 'run_tool', 'finish_job']);
   assert.deepEqual(named((h) => h.openWorldHint), ['run_tool']);
   const all = () => fs.readdirSync(ctx.fridayHome, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort().map((f) => [f, fs.statSync(f).mtimeMs]);
   const before = all();

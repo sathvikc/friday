@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { type Ctx, FridayError, pretty, resolvePath } from './context.js';
+import { isCatchUpRequest } from './catchup.js';
 import type { Config } from './config.js';
 import { selfArgv } from './self.js';
 import { appendText, cacheFile, ensureDir, exists, isDir, listDir, localCommand, readJson, readText, removePath, writeText } from './fsx.js';
@@ -16,6 +17,7 @@ import { loadHarnesses } from './harnesses/registry.js';
 import { runScript } from './harnesses/script.js';
 import type { HarnessSpec, HookEvent, UserHookEvent } from './harnesses/types.js';
 import { gitCommit } from './git.js';
+import { catchUpOffer } from './handout.js';
 import { openItems } from './job.js';
 import { digestForSession } from './programs.js';
 import { waitingForUser } from './ideas.js';
@@ -352,6 +354,9 @@ function noteHooks(ctx: Ctx, id: string, what: 'added' | 'ran'): void {
   writeText(ctx, hookTimes(ctx), `${JSON.stringify({ ...all, [id]: { ...all[id], [what]: ctx.now().toISOString() } })}\n`);
 }
 
+/** When the user last used a harness, as far as its hooks say. */
+export const lastChat = (ctx: Ctx, a: HarnessSpec): string | undefined => readJson<HookTimes>(hookTimes(ctx), {})[a.id]?.ran;
+
 /**
  * Chats a harness had since it got the hooks, when none of them ran one: Codex waits until the user trusts a new hook,
  * and a company can turn hooks off. 0 when they run, or when it's too early to say.
@@ -482,6 +487,8 @@ export function startContext(ctx: Ctx, cfg: Config, where: string | ProjectInfo 
   if (waiting.length) {
     parts.push("Friday: waiting for the user's OK. Ask about these once, briefly, when it fits the conversation, and act only on their answer.", ...waiting);
   }
+  const offer = catchUpOffer(ctx, cfg);
+  if (offer) parts.push(offer);
   const index = topicIndex(ctx);
   // Notes written before repos were keyed by their remote carry the checkout's folder name.
   const names = typeof where === 'string' ? [where] : projectNames(where);
@@ -558,6 +565,7 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
   const sessionId = String(input.session_id ?? input.sessionId ?? input.conversationId ?? '');
   const folder = [input.cwd, (input.workspacePaths as unknown[] | undefined)?.[0]].find((x): x is string => typeof x === 'string' && !!x);
   const cwd = folder ? folder : ctx.env.CLAUDE_PROJECT_DIR || ctx.env.DEVIN_PROJECT_DIR || ctx.env.COPILOT_PROJECT_DIR || ctx.cwd;
+  if (isJobRun(cwd)) return ''; // a scheduled chat that does Friday's own jobs: it needs no notes, and is nothing to keep
   const actual = tool === 'claude' && ctx.env.DEVIN_PROJECT_DIR ? 'devin' : tool;
   const hctx: Ctx = { ...ctx, cwd, env: { ...ctx.env, FRIDAY_SOURCE: actual } };
   const harness = loadHarnesses(ctx).find((a) => a.id === actual);
@@ -585,7 +593,9 @@ export function runHook(ctx: Ctx, cfg: Config, event: HookEvent, tool: string, i
       parts.push(startContext(hctx, cfg, projectInfo(cwd, ctx.home), { label, text: m.text }, firstTime));
     }
     // Copilot's start event is its prompt event, so it brings in topics too.
-    const message = promptOf(input);
+    // A request to catch up is about Friday's own jobs, so it brings in nothing, and the next message counts as the first.
+    const typed = promptOf(input);
+    const message = isCatchUpRequest(typed) ? '' : typed;
     parts.push(promptContext(hctx, message, firstTime));
     // The first message says what the chat is about: notes that clearly match it come in once, and only then.
     if (message && cfg.context.firstMessage && sessionId && once(hctx, `first-${actual}-${sessionId}${epoch}`)) {

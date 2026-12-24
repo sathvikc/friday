@@ -16,7 +16,7 @@ import { isLean, renderInstructions } from '../src/instructions.js';
 import { learnFacts } from '../src/facts.js';
 import { BUILTIN_HARNESSES as builtinHarnesses } from '../src/harnesses/builtin.js';
 import { setSummary } from '../src/scopes.js';
-import { sandbox, cli, put, appendTo, matchSnapshot, snapshotHome, learnWith, runOut } from './helpers.js';
+import { sandbox, cli, put, appendTo, finds, matchSnapshot, snapshotHome, learnWith, runOut, writeExampleAgents } from './helpers.js';
 
 test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
   const { ctx, home, read, lines } = sandbox();
@@ -942,4 +942,160 @@ test('hooks: a session whose start hook never ran gets the start context with it
   // SessionStart ran: the first prompt adds nothing more.
   assert.match(runHook(at, cfg, 'start', 'devin', { session_id: 'd2' }), /Squash-merge/);
   assert.equal(runHook(at, cfg, 'prompt', 'devin', { session_id: 'd2', prompt: 'hi' }), '');
+});
+
+// ---------- jobs handed to a chat ----------
+
+/** A chat about to be learned from, in a project folder of its own. Old enough to be finished. */
+function finished(home: string, id: string, project: string, said: string, day = 5): string {
+  const t = path.join(home, `.claude/projects/-w-${project}/${id}.jsonl`);
+  put(t, [{ type: 'user', cwd: path.join(home, 'w', project), message: { role: 'user', content: said } }, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] } }].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  fs.mkdirSync(path.join(home, 'w', project, '.git'), { recursive: true });
+  const at = new Date(2026, 11, day, 12, 0);
+  fs.utimesSync(t, at, at);
+  return t;
+}
+
+/** Friday in Claude Code, with nothing it can run: only a chat does the work. */
+async function chatOnly(...more: string[]) {
+  const s = sandbox();
+  await cli(s.ctx, 'install', 'claude', '--no-mcp', '--learn', 'claude/chat', '--backfill', 'all', ...more);
+  const cfg = loadConfig(s.ctx);
+  Object.assign(cfg.job, { minUserTurns: 1, minUserChars: 0 });
+  saveConfig(s.ctx, cfg);
+  const next = async (...argv: string[]) => (await runOut(s.ctx, 'job', 'next', ...argv)).join('\n');
+  /** Read a whole job as a chat does, by the commands it is told, and give the answer back. */
+  const read = async () => {
+    let text = await next();
+    let whole = text;
+    for (let m; (m = /job next ([0-9a-f]{6}) (\d+)\]/.exec(text)); whole += text) text = await next(m[1]!, m[2]!);
+    return { text: whole, id: /job done ([0-9a-f]{6}-[0-9a-f]{4})/.exec(whole)?.[1] };
+  };
+  const done = async (id: string, answer: string) => {
+    const file = path.join(s.home, 'answer.txt');
+    put(file, answer);
+    return (await runOut(s.ctx, 'job', 'done', id, '--file', file)).join('\n');
+  };
+  return { ...s, cfg, next, readJob: read, done };
+}
+
+const learned = (o: object) => JSON.stringify({ notes: [], open: [], closed: [], user: [], rules: [], ...o });
+
+test('job next, job done: a chat learns from earlier chats when Friday has no command to run, in parts and only once', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'garden', 'I run the community garden on weekends');
+  finished(c.home, 's2', 'garden', 'The garden shed needs a new lock');
+  finished(c.home, 's3', 'shop', `Always round prices up. ${'The list of prices is long. '.repeat(1100)}`, -30);
+
+  assert.match((await runOut(c.ctx, 'status')).join('\n'), /To do +3 chats to learn from\. Say "catch up with Friday"/);
+  const first = await c.next();
+  assert.match(first, /^\[Friday job [0-9a-f]{12}, part 1 of 1\]\nJob [0-9a-f]{6}: learn from 2 chats in garden/, 'a project worked in lately goes first');
+  const other = await c.readJob();
+  assert.match(other.text, /learn from 1 chat in shop/, 'a second chat gets another project');
+  assert.ok(other.text.split('[Friday job ').slice(1).length >= 3 && other.text.split('[Friday job ').every((p) => Buffer.byteLength(p) < 17_000), 'long ones come in parts');
+  assert.match(await c.next(), /Nothing is free: another chat has the last 2 jobs/);
+
+  // Half read, and a made-up end: refused, nothing lost.
+  const garden = /Job ([0-9a-f]{6})/.exec(first)![1]!;
+  assert.match(await c.done(garden, '{}'), /Nothing is saved yet: the id has four more characters/);
+  assert.match(await c.done(`${garden}-0000`, '{}'), /Nothing is saved yet/);
+  assert.match(await c.done('nonsense', '{}'), /isn't the id of a job/);
+
+  const saved = await c.done(other.id!, learned({ notes: ['Prices are rounded up'], rules: [{ text: 'always round prices up', evidence: 'Always round prices up' }, { text: 'invented', evidence: 'never said' }] }));
+  assert.match(saved, /Saved: 1 note, 1 rule for the user to keep or drop in `friday review`\. Nothing else waits|Saved: 1 note, 1 rule/);
+  assert.match(c.read('.friday/memory/journal/2026-12.md') ?? fs.readdirSync(path.join(c.home, '.friday/memory/journal')).map((f) => c.read(`.friday/memory/journal/${f}`)).join(''), /Prices are rounded up/);
+  assert.doesNotMatch((await runOut(c.ctx, 'review')).join('\n'), /invented/, 'what the user never said is dropped, as in a round of its own');
+  assert.match(await c.done(other.id!, learned({})), /isn't out any more/, 'an answer given twice counts once');
+
+  // The other one was left halfway: after half an hour it goes to the next who asks.
+  const later: Ctx = { ...c.ctx, now: () => new Date(2026, 11, 7, 10, 5) };
+  assert.match((await runOut(later, 'job', 'next')).join('\n'), /learn from 2 chats in garden/);
+});
+
+test('job next: skips a part, gives two unusable answers, and what one chat holds a round leaves alone', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'shop', `Prices. ${'The list of prices is long. '.repeat(1100)}`);
+  const first = await c.next();
+  const id = /Job ([0-9a-f]{6})/.exec(first)![1]!;
+  const parts = Number(/part 1 of (\d)/.exec(first)![1]);
+  const last = await c.next(id, String(parts));
+  const whole = /job done ([0-9a-f]{6}-[0-9a-f]{4})/.exec(last)![1]!;
+  if (parts > 2) assert.match(await c.done(whole, '{}'), /you haven't read all of job .* 2$/m);
+  for (let i = 2; i < parts; i++) await c.next(id, String(i));
+
+  const s = runJob(c.ctx, c.cfg, { runner: () => assert.fail('a round of its own has nothing to do here') });
+  assert.equal(s.distilled, 0);
+  assert.match(await c.done(whole, 'I could not do it'), /can't be read: [\s\S]*Give it once more/);
+  assert.match(await c.done(whole, 'Sorry'), /can't be read either[\s\S]*Friday tries it again later\. Nothing else waits/);
+  assert.match(await c.next(), /Nothing waits: everything is done/, 'the same chat is not handed the same job again');
+});
+
+test('job next: the daily limit counts jobs handed out, and says how to change it', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'shop', 'Prices go up');
+  finished(c.home, 's2', 'garden', 'Weeds go out');
+  saveConfig(c.ctx, { ...c.cfg, job: { ...c.cfg.job, callsPerDay: 1 } });
+  assert.match(await c.next(), /learn from/);
+  assert.match(await c.next(), /Today's limit of 1 job is reached[\s\S]*friday config job\.callsPerDay/);
+});
+
+test('job next: typed review words, a plan, a tool idea and overlapping skills go out too, what the user waits for first', async () => {
+  const c = await chatOnly();
+  // An agent of the user's that prepares: with no command to run, its round leaves the question for a chat.
+  writeExampleAgents(c.home);
+  const agent = path.join(c.home, '.friday/programs/new-requests.md');
+  put(agent, fs.readFileSync(agent, 'utf8').replace('enabled: false', 'enabled: true'));
+  finds(c.home, 'new-requests', [{ key: 'r-7', title: 'Tables for the fair' }]);
+  await runOut(c.ctx, 'job', 'run');
+  await runOut(c.ctx, 'tool', 'want', 'seat-count', 'count the free seats per evening from the bookings export, a CSV with date and seats');
+  finished(c.home, 's1', 'shop', 'Prices go up');
+  assert.match((await runOut(c.ctx, 'status')).join('\n'), /To do +1 chat to learn from, a plan and a tool\./);
+
+  const plan_ = await c.readJob();
+  assert.match(plan_.text, /Tables for the fair/);
+  assert.match(await c.done(plan_.id!, '# Tables for the fair\n\nAsk the hall how many tables it has, and reply today that you are on it.'), /Saved: the plan is ready/);
+  assert.match(fs.readdirSync(path.join(c.home, '.friday/inbox/prep')).map((f) => c.read(`.friday/inbox/prep/${f}`)).join('\n'), /Ask the hall how many tables/);
+
+  const tool = await c.readJob();
+  assert.match(tool.text, /seat-count/);
+  assert.match(await c.done(tool.id!, "I can't"), /can't be read/);
+  const learn = tool; // the same job, once more, in the right form
+  assert.match(await c.done(learn.id!, JSON.stringify({ skip: 'which column holds the evening?' })), /Saved|noted/);
+
+  const chat_ = await c.readJob();
+  assert.match(chat_.text, /learn from 1 chat in shop/);
+  assert.match(await c.done(chat_.id!, learned({})), /nothing in it was worth keeping, which is a good answer too\. Nothing else waits\. Stop here/);
+});
+
+test('job next as an MCP tool names the tools, not the commands', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'shop', 'Prices go up');
+  const asTool = (await runOut({ ...c.ctx, env: { ...c.ctx.env, FRIDAY_MCP: '1' } }, 'job', 'next')).join('\n');
+  assert.match(asTool, /finish_job with id "[0-9a-f]{6}-[0-9a-f]{4}" and your answer/);
+  assert.doesNotMatch(asTool, /friday job done/);
+});
+
+test('job next from a schedule: the answer goes in a file of Friday\'s own, which is taken away, and a refused tool has the command beside it', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'shop', 'Prices go up');
+  const inApp: Ctx = { ...c.ctx, cwd: path.join(c.home, '.friday/friday-job-chats') };
+  const text = (await runOut(inApp, 'job', 'next', '--scheduled')).join('\n');
+  const [, file, id] = /write your answer to (\S+answer-[0-9a-f]{6}\.txt), then run\n\S+ job done (\S+) --file "\1"\nIf writing the file is refused:\n/.exec(text)!;
+  put(file!, learned({ notes: ['Prices go up in January'] }));
+  assert.match((await runOut(inApp, 'job', 'done', id!, '--file', file!)).join('\n'), /Saved: 1 note/);
+  assert.equal(fs.existsSync(file!), false);
+
+  finished(c.home, 's2', 'garden', 'Weeds go out');
+  const tool = (await runOut({ ...inApp, env: { ...inApp.env, FRIDAY_MCP: '1' } }, 'job', 'next', '--scheduled')).join('\n');
+  assert.match(tool, /finish_job with id "\S+" and your answer\. If that is refused, write your answer to/);
+});
+
+test('hooks: a scheduled chat for Friday gets no notes, and a new chat is offered the catch-up once a day', async () => {
+  const c = await chatOnly();
+  finished(c.home, 's1', 'shop', 'Prices go up');
+  runJob(c.ctx, c.cfg); // a round looks, and counts what waits
+  const start = (cwd: string, id: string) => runHook(c.ctx, loadConfig(c.ctx), 'start', 'claude', { cwd, session_id: id });
+  assert.equal(start(path.join(c.home, '.friday/friday-job-chats'), 'a'), '');
+  assert.match(start(path.join(c.home, 'w/shop'), 'b'), /Friday has work waiting: 1 chat to learn from\. Should I catch up\?/);
+  assert.doesNotMatch(start(path.join(c.home, 'w/shop'), 'c'), /catch up/);
 });

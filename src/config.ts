@@ -65,9 +65,12 @@ export interface Config {
      * Who distills, tried in order until one succeeds: `[{ "tool": "copilot", "model": "fusion",
      * "tier": "balance" }, { "tool": "claude", "model": "haiku", "effort": "low" }]`. Unset fields use
      * the tool's own default; `friday harness models` lists what each harness takes. Empty: no model is called, because
-     * whose quota it spends is the user's choice.
+     * whose quota it spends is the user's choice. With `via` Friday starts nothing itself: `schedule` is a scheduled
+     * task in the harness's app, `chat` a chat the user asks to catch up (handout.ts).
      */
-    runners: Array<{ tool: string; model?: string; effort?: string; tier?: string }>;
+    runners: Array<{ tool: string; model?: string; effort?: string; tier?: string; via?: 'schedule' | 'chat' }>;
+    /** Harnesses whose app has the command inside, where the user said Friday may use it. */
+    inside: string[];
     /** How several runners share the work: the first does it and the next steps in when it fails, or they take turns. */
     order: 'in-order' | 'take-turns';
     /** Minutes between runs. */
@@ -159,6 +162,7 @@ export const DEFAULT_CONFIG: Config = {
   job: {
     enabled: false,
     runners: [],
+    inside: [],
     order: 'in-order',
     every: 15,
     backfillDays: 90,
@@ -206,6 +210,7 @@ export const SETTINGS: Setting[] = [
   { group: 'Your chats', key: 'scrub', kind: 'on/off', about: 'Replace keys, tokens and passwords in copied chats' },
   { group: 'Background learning', key: 'job.enabled', kind: 'on/off', about: 'Learn from finished chats in the background' },
   { group: 'Background learning', key: 'job.runners', kind: 'other', about: 'Harnesses and models that do background work', command: 'friday agent update learning' },
+  { group: 'Background learning', key: 'job.inside', kind: 'list', about: 'Harnesses whose command I may use from inside their app' },
   { group: 'Background learning', key: 'job.order', kind: 'text', choices: ['in-order', 'take-turns'], about: 'How several share it: the next only when the first fails, or taking turns' },
   { group: 'Background learning', key: 'job.every', kind: 'number', about: 'Minutes between background runs' },
   { group: 'Background learning', key: 'job.callsPerDay', kind: 'number', about: 'Most model calls a day' },

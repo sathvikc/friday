@@ -28,10 +28,31 @@ export function suggestedRunners(ctx: Ctx, harnesses: string[]): JobRunner[] {
     .map((a) => ({ tool: a.id, ...a.headless!.recommended }));
 }
 
-/** The tools the user picked for background work, in order. Empty until they pick: Friday never picks for them. */
-export function jobRunners(ctx: Ctx, cfg: Config): ReadyRunner[] {
+/** Who does it without a command: the app on a schedule of its own, or a chat the user asks to catch up. */
+export type ChatRunner = JobRunner & { via: 'schedule' | 'chat'; harness: HarnessSpec };
+
+export function chatRunners(ctx: Ctx, cfg: Config): ChatRunner[] {
   const all = loadHarnesses(ctx);
   return cfg.job.runners.flatMap((r) => {
+    const harness = r.via && all.find((a) => a.id === r.tool);
+    return harness ? [{ ...r, via: r.via!, harness }] : [];
+  });
+}
+
+/** Who does background work, in words; nothing when the user hasn't picked. */
+export function doneBy(ctx: Ctx, cfg: Config): string | undefined {
+  const all = loadHarnesses(ctx);
+  const names = cfg.job.runners.flatMap((r) => {
+    const a = all.find((x) => x.id === r.tool);
+    return a && (r.via || a.headless) ? [describeRunner(r, a.name)] : [];
+  });
+  return names.length ? names.join(cfg.job.order === 'take-turns' ? ' and ' : ', then ') : undefined;
+}
+
+/** The tools the user picked for background work that Friday can run itself, in order. Empty until they pick: Friday never picks for them. */
+export function jobRunners(ctx: Ctx, cfg: Config): ReadyRunner[] {
+  const all = loadHarnesses(ctx);
+  return cfg.job.runners.filter((r) => !r.via).flatMap((r) => {
     const harness = all.find((a) => a.id === r.tool && a.headless);
     if (!harness) return [];
     // A routing tier the tool no longer offers (Copilot retired `efficiency`) falls back to the recommended one,
@@ -177,11 +198,14 @@ export function jobState(ctx: Ctx): JobState {
   return readJson<JobState>(stateFile(ctx), { distilled: 0, pending: 0 });
 }
 
+/** Change a few parts of it. */
+export function saveJobState(ctx: Ctx, change: Partial<JobState>): void {
+  writeText(ctx, stateFile(ctx), `${JSON.stringify({ ...jobState(ctx), ...change }, null, 2)}\n`);
+}
+
 /** Remember how many rounds in a row went wrong. */
 export function saveFails(ctx: Ctx, fails: number): void {
-  const state = jobState(ctx);
-  if ((state.fails ?? 0) === fails) return;
-  writeText(ctx, stateFile(ctx), `${JSON.stringify({ ...state, fails }, null, 2)}\n`);
+  if ((jobState(ctx).fails ?? 0) !== fails) saveJobState(ctx, { fails });
 }
 
 /** Count one model call against today's budget (`callsPerDay`), shared by distillation and programs. False when spent. */
@@ -209,7 +233,7 @@ export function refundCall(ctx: Ctx): void {
 
 // ---------- asking ----------
 
-export const runnerName = (r: JobRunner) => [r.tool, r.model, r.tier, r.effort].filter(Boolean).join('/');
+export const runnerName = (r: JobRunner) => [r.tool, r.via, r.model, r.tier, r.effort].filter(Boolean).join('/');
 
 export interface Asked<T> {
   /** The first answer that could be read; unset when none could. */
@@ -293,6 +317,22 @@ export function askRunners<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], pro
   if (quota === runners.length) res.resting = true;
   return res;
 }
+
+/** How a question is asked, for one that a chat may answer instead. `key` says which question it is. */
+export type Ask = <T>(prompt: string, read: (answer: string) => T, key: string) => Asked<T> | null;
+
+/** Ask nobody: the answer to one question is here, from a chat, and any other keeps waiting. */
+export const given = (key: string, answer: string): Ask => (_prompt, read, k) => {
+  if (k !== key) return waits();
+  try {
+    return { value: read(answer), started: true, errors: [] };
+  } catch (e) {
+    return { started: true, unusable: (e as Error).message, errors: [(e as Error).message] };
+  }
+};
+
+/** Nobody can be asked now; a chat answers it when the user catches up, or the app on its schedule. */
+export const waits = <T>(): Asked<T> => ({ started: false, resting: true, errors: ['waits until a chat catches up'] });
 
 /** `askRunners` with the call taken from today's budget, and given back when no tool could be started. Null: spent. */
 export function askOnBudget<T>(ctx: Ctx, cfg: Config, runners: ReadyRunner[], prompt: string, read: (answer: string) => T, run?: Runner): Asked<T> | null {
