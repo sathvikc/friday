@@ -1,17 +1,25 @@
 # Friday
 
-Tell one AI app something once, and the others know it too.
+A personal AI that lives inside the AI apps you already use.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/idea-dark.svg">
-  <img src="docs/images/idea-light.svg" width="880" alt="On Monday you tell Copilot that the report goes to Sam on Thursdays now. Friday saves it in a text file on your computer. On Wednesday you ask Claude Code when the report is due, and it knows.">
+  <img src="docs/images/idea-light.svg" width="880" alt="Friday in three apps. On Monday you tell it in Copilot that the report goes to Sam on Thursdays now. On Wednesday it knows that in Claude Code. In Codex it closes the month with the steps you taught it. Below them is what all three share: a folder of text on your computer with who you are, your rules, what you decided and your skills.">
 </picture>
 
-What you tell Copilot, Claude Code never hears about. What an AI app remembers, it keeps to itself. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
+Friday knows who you are, how you like to work and what you decided last week. Open Copilot, Codex, Claude Code or Devin, and it's there, the same in each. It has no app of its own, so there's nothing new to open and no API key.
 
-There is no new app to open and no API key. Friday works inside the AI apps you already have. It was built first for people at companies where a new AI agent won't get approved, and anyone can use it, for any kind of work.
+It was built first for people at companies, where a new AI agent often won't get approved. Anyone can use it, for any kind of work.
 
-Friday calls those apps harnesses, and it knows these:
+- **It knows you.** Tell it something in one app, and it knows it in the others. [Memory](docs/memory.md)
+- **It works your way.** "Keep answers short" becomes a rule everywhere.
+- **It can learn from your chats,** if you turn that on. A new rule for everywhere waits for your yes. [Learning](docs/background.md#learning-from-your-chats)
+- **It keeps your skills and scripts.** Write down once how you close the month, and it can do that in every app. [Skills and tools](docs/skills-and-tools.md)
+- **It works in the background.** `friday agent add "every Thursday at 4, remind me to write the report"` makes an agent. [Agents](docs/background.md#agents-of-your-own)
+
+Two things you might expect from a personal AI aren't here. There is no phone app. And its background agents only report and prepare: they never send or change anything for you.
+
+Friday calls the apps it lives in harnesses. It knows these:
 
 - Devin, GitHub Copilot (VS Code, terminal and desktop app), Codex and Claude Code
 - Antigravity, Gemini CLI and opencode, with [some parts missing](docs/harnesses.md)
@@ -57,21 +65,23 @@ friday undo                                  # take back the last change
 
 `friday --help` lists the rest.
 
-## What else it can do
+## My app already has a memory and automations
 
-**Learn from your chats.** Turn it on, and Friday reads your finished chats and keeps what matters. What it learns about you goes straight in. A new rule waits until you say yes. [Background work](docs/background.md)
+Keep them on. If that's the only AI app you use, they may be all you need, and Friday adds little.
 
-**Work while you're away.** `friday agent add "every Thursday at 4, remind me to write the report"` makes an agent. Agents report and prepare. They never send or change anything. [Agents of your own](docs/background.md#agents-of-your-own)
+With two or more, each app knows its own part of you, and you set each one up by itself. Friday is one place for all of them:
 
-**Keep your skills and scripts in one place.** Write down once how you close the month, and every harness can follow it. [Skills, tools and the rest](docs/skills-and-tools.md)
+- **It's yours.** Everything is text in a folder on your computer. You can read it, change it and undo it, and it's still there when you switch to another app.
+- **One setup.** A rule, a skill or a fact goes in once, and every app you've added has it.
+- **You decide.** What it learns is listed for you to see, and a new rule for everywhere waits for your yes.
 
-## Why not just use Hermes or OpenClaw?
+## Why not Hermes or OpenClaw?
 
-If you're allowed to run one, it may suit you better. They are agents of their own: always on, reachable from your phone, able to act for you.
+They are personal AIs too, with a program of their own: always on, reachable from your phone, able to act for you. If you're allowed to run one and want that, pick one of them.
 
-Friday isn't another agent. It adds memory to the AI apps your company already allows, so there's no new agent to approve and your chats go to no new company. Your company's own rules still apply, also to installing Friday.
+Friday lives in the apps your company already allows. There's no new agent to approve, and your chats go to no new company. Your company's own rules still apply, also to installing Friday.
 
-If you only use one AI app, the memory it already has may be all you need. [How Friday compares](docs/compare.md) goes through the choices, why Friday is built this way, and when to pick something else.
+[How Friday compares](docs/compare.md) has the details, and says when to pick something else.
 
 ## Before you install
 

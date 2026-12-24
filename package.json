@@ -1,7 +1,7 @@
 {
   "name": "friday",
-  "version": "0.11.2",
-  "description": "Turn the AI harnesses you already have (Devin, GitHub Copilot, Codex, Claude Code) into one personal AI with a shared soul, memory and skills.",
+  "version": "0.11.3",
+  "description": "A personal AI that lives inside the AI apps you already use (Devin, GitHub Copilot, Codex, Claude Code and others). It knows you, your rules and your skills in all of them.",
   "type": "module",
   "private": true,
   "bin": {

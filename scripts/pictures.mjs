@@ -2,7 +2,7 @@
 //
 // Friday runs in a throwaway home with made-up notes, chats and answers, and what it prints becomes SVG: small,
 // sharp at any size, and the same on every computer. `setup.svg` moves; the others stand still. Only `idea-*.svg`
-// is drawn by hand, below, because it shows two harnesses and none is signed in here.
+// is drawn by hand, below, because it shows three harnesses and none is signed in here.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,18 +249,19 @@ const THEMES = {
   dark: { text: '#f0f6fc', dim: '#9198a1', card: '#151b23', edge: '#3d444d', you: '#121d2f', file: '#272115', fileEdge: '#9e6a03' },
 };
 for (const [theme, c] of Object.entries(THEMES)) {
-  const chat = (x, name, day, you, ai) => `<g transform="translate(${x} 1)"><rect width="270" height="172" rx="12" fill="${c.card}" stroke="${c.edge}"/>
-<text x="18" y="30" class="b">${name}</text><text x="252" y="30" class="d" text-anchor="end">${day}</text>
-<rect x="18" y="48" width="234" height="${you.length * 20 + 18}" rx="10" fill="${c.you}"/>${you.map((t, i) => `<text x="32" y="${72 + i * 20}">${t}</text>`).join('')}
-${ai.map((t, i) => `<text x="20" y="${you.length * 20 + 98 + i * 20}">${t}</text>`).join('')}</g>`;
-  const arrow = (x) => `<path d="M${x} 87h30m-7-6 7 6-7 6" fill="none" stroke="${c.dim}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
-  save(`idea-${theme}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="880" height="174" viewBox="0 0 880 174" role="img"><title>Told once, known everywhere</title>
-<style>text{font:14px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;fill:${c.text}}.b{font-weight:600}.d{fill:${c.dim}}.m{font:12.5px ${FONT}}</style>
+  const chat = (x, name, day, you, ai) => `<g transform="translate(${x} 1)"><rect width="276" height="168" rx="12" fill="${c.card}" stroke="${c.edge}"/>
+<text x="18" y="30" class="b">${name}</text><text x="258" y="30" class="d" text-anchor="end">${day}</text>
+<rect x="18" y="46" width="240" height="54" rx="10" fill="${c.you}"/>${you.map((t, i) => `<text x="30" y="${(you.length > 1 ? 68 : 78) + i * 20}">${t}</text>`).join('')}
+<circle cx="29" cy="126" r="11" fill="${c.file}" stroke="${c.fileEdge}"/><text x="29" y="130.5" class="f" text-anchor="middle">F</text>${ai.map((t, i) => `<text x="50" y="${(ai.length > 1 ? 122 : 131) + i * 20}">${t}</text>`).join('')}
+<path d="M138 168v24" stroke="${c.fileEdge}" stroke-width="2"/></g>`;
+  save(`idea-${theme}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="880" height="250" viewBox="0 0 880 250" role="img"><title>One personal AI, inside the apps you already use</title>
+<style>text{font:14px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;fill:${c.text}}.b{font-weight:600}.d{fill:${c.dim}}.f{font-size:12px;font-weight:700}</style>
 ${chat(1, 'Copilot', 'Monday', ['The report goes to Sam on', 'Thursdays now, not Fridays.'], ['Got it, Thursdays.'])}
-${arrow(284)}<g transform="translate(327 24)"><rect width="226" height="126" rx="12" fill="${c.file}" stroke="${c.fileEdge}"/>
-<text x="18" y="30" class="b">~/.friday</text><text x="18" y="50" class="d">text files on your computer</text>
-<text x="18" y="82" class="m">- Report goes to Sam on</text><text x="18" y="101" class="m">  Thursdays, not Fridays</text></g>${arrow(566)}
-${chat(609, 'Claude Code', 'Wednesday', ['When is the report due?'], ['Tomorrow. It goes to Sam on', 'Thursdays now, you said on', 'Monday.'])}
+${chat(302, 'Claude Code', 'Wednesday', ['When is the report due?'], ['Tomorrow. It goes to Sam', 'on Thursdays now.'])}
+${chat(603, 'Codex', 'Thursday', ['Close the month for me.'], ['I know your steps for that.', 'First, the open invoices.'])}
+<rect x="1" y="193" width="878" height="56" rx="12" fill="${c.file}" stroke="${c.fileEdge}"/>
+<text x="440" y="217" class="b" text-anchor="middle">Friday: who you are, your rules, what you decided, your skills</text>
+<text x="440" y="237" class="d" text-anchor="middle">a folder of text on your computer</text>
 </svg>
 `);
 }
