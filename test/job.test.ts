@@ -404,6 +404,36 @@ test('job on Windows: an npm .cmd shim runs without a shell, so prompt text is p
   assert.throws(() => runHeadless(win, builtinHarnesses.find((a) => a.id === 'codex')!, prompt), /only runs through a shell/);
 });
 
+test('background runs: a harness from before an option gets the older command, once, and any other error stands', async () => {
+  const { ctx, home } = sandbox();
+  const bin = path.join(home, 'npm');
+  put(path.join(bin, 'claude.cmd'), '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\claude.js" %*\r\n');
+  const log = path.join(home, 'runs.jsonl');
+  const claudeThat = (does: string) => {
+    fs.rmSync(log, { force: true });
+    put(path.join(bin, 'node_modules', 'claude.js'), `const a = process.argv.slice(2);\nrequire('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');\n${does}\n`);
+  };
+  const runs = (): string[][] => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const win: Ctx = { ...ctx, platform: 'win32', env: { ...ctx.env, PATH: bin, PATHEXT: '.CMD' } };
+  const { runHeadless } = await import('../src/background/runner.js');
+  const claude = builtinHarnesses.find((a) => a.id === 'claude')!;
+
+  claudeThat("console.log('done');");
+  assert.equal(runHeadless(win, claude, 'hello', { model: 'haiku' }).trim(), 'done');
+  assert.equal(runs().length, 1);
+  assert.ok(!runs()[0]!.includes('--strict-mcp-config'), 'Claude Code refuses it where a company manages the MCP servers');
+
+  claudeThat("if (a.includes('--safe-mode')) { console.error(\"error: unknown option '--safe-mode'\"); process.exit(1); }\nconsole.log('done');");
+  assert.equal(runHeadless(win, claude, 'hello', { model: 'haiku' }).trim(), 'done');
+  assert.equal(runs().length, 2);
+  assert.ok(runs()[1]!.includes('--strict-mcp-config'), 'the older way to leave MCP servers out');
+  assert.equal(runs()[1]!.at(-1), 'haiku', 'with the same model');
+
+  claudeThat("console.log('Not logged in'); process.exit(1);");
+  assert.throws(() => runHeadless(win, claude, 'hello'), /Not logged in/);
+  assert.equal(runs().length, 1, 'not asked twice');
+});
+
 test('job on Windows: batches for Copilot are cut to fit its prompt argument, so big sessions never stop the job', async () => {
   const { ctx, home } = sandbox();
   await cli(ctx, 'init');

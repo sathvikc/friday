@@ -182,6 +182,8 @@ export interface HarnessSpec {
      * an argument, for tools that can't read it from stdin (else it goes to stdin).
      */
     argv: string[];
+    /** The command for an older version that stops at an option in `argv` it doesn't know, told by these words of its error. */
+    older?: { says: string; argv: string[] };
     /** Appended when a runner names a model, effort or routing tier: `{model}`, `{effort}`, `{tier}`. */
     model?: string[];
     effort?: string[];

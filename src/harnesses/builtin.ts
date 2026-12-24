@@ -389,7 +389,10 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // claude 2.1.339: -p reads the prompt from stdin; --tools "" turns every tool off.
     // claude 2.1.340: `--model` takes an alias (haiku, sonnet, opus, fable) or a full name; `--effort` low…max.
     headless: {
-      argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'],
+      // `--safe-mode` leaves out every MCP server. `--strict-mcp-config` did too, but Claude Code refuses it where a company
+      // manages the servers. Before 2.1.169 there is no safe mode (run, 2.1.168, 2.1.169 and 2.1.357).
+      argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--safe-mode', '--output-format', 'text'],
+      older: { says: "unknown option '--safe-mode'", argv: ['claude', '-p', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'text'] },
       model: ['--model', '{model}'],
       effort: ['--effort', '{effort}'],
       recommended: { model: 'haiku', effort: 'low' },

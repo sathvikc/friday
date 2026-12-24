@@ -132,22 +132,21 @@ export const runHeadless: Runner = (ctx, harness, prompt, choice = {}) => {
     ];
     const fill = (a: string) =>
       a === '{prompt}' ? prompt : a.replace('{promptFile}', promptFile).replace('{out}', out).replace('{model}', choice.model ?? '').replace('{effort}', choice.effort ?? '').replace('{tier}', choice.tier ?? '');
-    const argv = [...spec.argv, ...extra].map(fill);
     const bin = findCli(ctx, harness);
-    if (!bin) throw new ToolMissing(`${argv[0]} isn't on PATH for the background job.`);
+    if (!bin) throw new ToolMissing(`${spec.argv[0]} isn't on PATH for the background job.`);
     // Never through a shell: the prompt is text from the user's sessions. A Windows shim is run as what it wraps.
     let command = bin;
-    let args = argv.slice(1);
+    let first: string[] = [];
     if (/\.(cmd|bat)$/i.test(bin)) {
       const target = resolveCmdShim(bin);
       if (!target) throw new ToolMissing(`${pretty(bin, ctx)} is a script that only runs through a shell, and the job never passes session text through one`);
       command = target.command;
-      args = [...target.prefix, ...args];
+      first = target.prefix;
     }
     const limit = runnerTimeout(ctx);
     // Said before the wait, so a run from a terminal doesn't look frozen.
     ctx.out(`  ${harness.name}${choice.model ? ` (${[choice.model, choice.tier, choice.effort].filter(Boolean).join(', ')})` : ''} is working on it, up to ${Math.round(limit / 60_000)} min…`);
-    const r = spawnSync(command, args, {
+    const start = (argv: string[]) => spawnSync(command, [...first, ...[...argv, ...extra].map(fill).slice(1)], {
       cwd: work,
       input: inline || viaFile ? '' : prompt,
       encoding: 'utf8',
@@ -157,6 +156,9 @@ export const runHeadless: Runner = (ctx, harness, prompt, choice = {}) => {
       env: headlessEnv(ctx.env),
       windowsHide: true,
     });
+    let r = start(spec.argv);
+    // Refused before any model was asked, so this is still one call.
+    if (r.status !== 0 && spec.older && `${r.stdout ?? ''}${r.stderr ?? ''}`.includes(spec.older.says)) r = start(spec.older.argv);
     if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
       throw new FridayError(`${harness.name} didn't answer within ${Math.round(limit / 60_000)} min, so it was stopped (a headless run can wait on a permission prompt nobody sees)`);
     }
