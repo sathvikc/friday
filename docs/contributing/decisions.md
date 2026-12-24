@@ -18,11 +18,13 @@ Add yours when you decide something another person might undo: under its subject
 
 ## What Friday is
 
-- **A personal AI on harnesses the company already approved.** Most companies don't allow OpenClaw, Hermes and the like. They do allow Devin, Copilot, Codex and Claude Code. So Friday brings no runtime, no API key and no vendor.
+- **A personal AI on harnesses the company already approved.** Many companies won't approve OpenClaw, Hermes and the like. They do allow Devin, Copilot, Codex and Claude Code. So Friday brings no runtime, no API key and no vendor.
 - **No runtime dependencies.** That makes it easy to approve at work.
 - **Four pieces: memory, 24/7, browser use, computer use** (Dec 15). "Keep the checklist simple." Everything else serves one of them.
 - **Nothing tied to one stack, company, system or role** (Dec 23, 0.8.0). "We shouldnt have those as well.. because veerything can be different for every user or team right". It covers examples in help, skills and prompts too, because an AI copies the example it sees. A person teaches such things, or has a tool, skill or agent for them. Harnesses are the exception, as data.
 - **What stays under that rule:** git, for the memory's history and for telling projects apart; `friday update` from Friday's own GitHub repository; secret patterns, which name vendors because their tokens have fixed shapes; and the browser preset, which is an ability and not a system (Dec 23).
+- **Built first for people at companies, open to anyone** (Dec 24). "This is built specifically for enterprise right .. ofcourse individuals can also use it as well though.. no restrictions". The pages say it without the word enterprise, because readers then expect single sign-on, admin controls and audit logs, and Friday has none. It's about where people work, not what they do.
+- **A page compares Friday with others, and says where they're better** (Dec 24). "how it differs from other like Hermes's , openclaw etc and where and why this is useful or why this is built like that?" Every claim about another project is linked and the page is dated. Check it again when you change it.
 - **For any role, not only developers** (Dec 22, 0.4.0). "every thing should be built to make human life easy". The starter files say nothing about the user, and files in an existing home are never rewritten for it.
 - **Don't repeat what harnesses do.** No permission rules, no secret scanner, no general coding advice. It costs tokens and causes conflicts.
 - **Mac and Windows count as much as Linux.** Paths differ per system where harnesses differ, and CI runs on all three.

@@ -7,9 +7,11 @@ Tell one AI app something once, and the others know it too.
   <img src="docs/images/idea-light.svg" width="880" alt="On Monday you tell Copilot that the report goes to Sam on Thursdays now. Friday saves it in a text file on your computer. On Wednesday you ask Claude Code when the report is due, and it knows.">
 </picture>
 
-Copilot, Codex, Claude Code and Devin start every chat knowing nothing about you. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
+What you tell Copilot, Claude Code never hears about. Each AI app remembers little, and only for itself. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
 
-There is no new app to open and no API key. Friday works inside the AI apps you already have. It calls them harnesses, and it knows these:
+There is no new app to open and no API key. Friday works inside the AI apps you already have. It was built first for people at companies where a new AI agent won't get approved, and anyone can use it, for any kind of work.
+
+Friday calls those apps harnesses, and it knows these:
 
 - Devin, GitHub Copilot (VS Code, terminal and desktop app), Codex and Claude Code
 - Antigravity, Gemini CLI and opencode, with [some parts missing](docs/harnesses.md)
@@ -63,12 +65,19 @@ friday undo                                  # take back the last change
 
 **Keep your skills and scripts in one place.** Write down once how you close the month, and every harness can follow it. [Skills, tools and the rest](docs/skills-and-tools.md)
 
+## Why not just use Hermes or OpenClaw?
+
+If you're allowed to run one, it may suit you better. They are agents of their own: always on, reachable from your phone, able to act for you.
+
+Friday isn't another agent. It adds memory to the AI apps your company already allows, so there's no new agent to approve and your chats go to no new company. Your company's own rules still apply, also to installing Friday.
+
+If you only use one AI app, the memory it already has may be all you need. [How Friday compares](docs/compare.md) goes through the choices, why Friday is built this way, and when to pick something else.
+
 ## Before you install
 
 - Friday is young. It's tested automatically on Linux and Windows, and on a Mac when GitHub has one free. The harnesses' own commands were run too, but [much of it still waits for a try](docs/contributing/testing.md) with somebody signed in.
 - Learning is off unless you turn it on. Then the text of your chats goes to the model you pick, in a harness you already use, and counts toward that harness's quota.
 - Your memory stays on your computer, as readable text. Passwords and keys that appear in a chat are copied along with it, unless you [turn on scrubbing](docs/privacy.md#keys-and-passwords).
-- If you only use one AI app and its own memory is enough for you, you don't need this.
 
 `friday uninstall` takes Friday out of your harnesses and leaves your own files as they were.
 
