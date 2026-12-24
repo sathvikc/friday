@@ -87,25 +87,26 @@
 <text id="l84" y="31"><tspan x="53.6">○</tspan><tspan x="70.4" textLength="134.4">Change: Terminal</tspan></text>
 <text id="l85" y="31"><tspan x="53.6">○</tspan><tspan x="70.4" textLength="75.6">Stop here</tspan><tspan x="255.2" textLength="151.2" class="d">nothing is changed</tspan></text>
 <text id="l86" y="31"><tspan x="36.8" class="c">❯</tspan><tspan x="53.6" textLength="67.2">Go ahead</tspan></text>
-<text id="l87" y="31"><tspan x="70.4" textLength="58.8">/hooks.</tspan></text>
-<text id="l88" y="31"><tspan x="53.6" class="y">!</tspan><tspan x="70.4" textLength="378.0">Friday's MCP server wasn't added, because the</tspan><tspan x="456.8" textLength="42.0" class="c">codex</tspan><tspan x="507.2" textLength="176.4">command isn't on this</tspan></text>
-<text id="l89" y="31"><tspan x="70.4" textLength="579.6">computer. Your AI uses Friday from the terminal until it is, and then</tspan><tspan x="658.4" textLength="92.4" class="c">friday sync</tspan></text>
-<text id="l90" y="31"><tspan x="70.4" textLength="134.4">adds the server.</tspan></text>
-<text id="l91" y="31"><tspan x="36.8" textLength="92.4" class="b">Claude Code</tspan></text>
-<text id="l92" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="327.6">Instructions  ~/.claude/rules/friday.md</tspan></text>
-<text id="l93" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="294.0">Skills        9 in ~/.claude/skills</tspan></text>
-<text id="l94" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="352.8">Hooks         4 in ~/.claude/settings.json</tspan></text>
-<text id="l95" y="31"><tspan x="53.6" class="y">!</tspan><tspan x="70.4" textLength="378.0">Friday's MCP server wasn't added, because the</tspan><tspan x="456.8" textLength="50.4" class="c">claude</tspan><tspan x="515.6" textLength="176.4">command isn't on this</tspan></text>
-<text id="l96" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="268.8">Your instructions: 1 file copied</tspan></text>
-<text id="l97" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="294.0">Past chats: 1 chat searchable, 1 KB</tspan></text>
-<text id="l98" y="31"><tspan x="36.8">·</tspan><tspan x="53.6" textLength="142.8">Learning: not now</tspan></text>
-<text id="l99" y="31"><tspan x="20.0" textLength="126.0" class="b">Friday is ready</tspan></text>
-<text id="l100" y="31"><tspan x="36.8" textLength="302.4">Open a new terminal, so it finds the</tspan><tspan x="347.6" textLength="50.4" class="c">friday</tspan><tspan x="406.4" textLength="67.2">command.</tspan></text>
-<text id="l101" y="31"><tspan x="36.8" textLength="688.8">Start a new chat in any of your harnesses and ask me: "What do you know about me?"</tspan></text>
-<text id="l102" y="31"><tspan x="36.8" textLength="159.6" class="d">See what's going on</tspan><tspan x="221.6" textLength="109.2" class="c">friday status</tspan></text>
-<text id="l103" y="31"><tspan x="36.8" textLength="134.4" class="d">Change a setting</tspan><tspan x="221.6" textLength="109.2" class="c">friday config</tspan><tspan x="330.8" textLength="33.6">, or</tspan><tspan x="372.8" textLength="117.6" class="c">friday install</tspan><tspan x="498.8" textLength="42.0">again</tspan></text>
-<text id="l104" y="31"><tspan x="36.8" textLength="84.0" class="d">Need help?</tspan><tspan x="221.6" textLength="109.2" class="c">friday --help</tspan></text>
-<text id="l105" y="31"><tspan x="36.8" textLength="75.6" class="d">Remove me</tspan><tspan x="221.6" textLength="134.4" class="c">friday uninstall</tspan></text></defs>
+<text id="l87" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="168.0">MCP server    friday</tspan></text>
+<text id="l88" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="268.8">Instructions  ~/.codex/AGENTS.md</tspan></text>
+<text id="l89" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="294.0">Skills        9 in ~/.agents/skills</tspan></text>
+<text id="l90" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="319.2">Hooks         4 in ~/.codex/hooks.json</tspan></text>
+<text id="l91" y="31"><tspan x="53.6" class="y">!</tspan><tspan x="70.4" textLength="680.4">Codex runs new hooks only once you trust them: open Codex and approve Friday's in</tspan></text>
+<text id="l92" y="31"><tspan x="70.4" textLength="58.8">/hooks.</tspan></text>
+<text id="l93" y="31"><tspan x="36.8" textLength="92.4" class="b">Claude Code</tspan></text>
+<text id="l94" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="327.6">Instructions  ~/.claude/rules/friday.md</tspan></text>
+<text id="l95" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="294.0">Skills        9 in ~/.claude/skills</tspan></text>
+<text id="l96" y="31"><tspan x="53.6" class="g">✓</tspan><tspan x="70.4" textLength="352.8">Hooks         4 in ~/.claude/settings.json</tspan></text>
+<text id="l97" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="268.8">Your instructions: 1 file copied</tspan></text>
+<text id="l98" y="31"><tspan x="36.8" class="g">✓</tspan><tspan x="53.6" textLength="302.4">Past chats: 2 chats searchable, 1 KB</tspan></text>
+<text id="l99" y="31"><tspan x="36.8">·</tspan><tspan x="53.6" textLength="142.8">Learning: not now</tspan></text>
+<text id="l100" y="31"><tspan x="20.0" textLength="126.0" class="b">Friday is ready</tspan></text>
+<text id="l101" y="31"><tspan x="36.8" textLength="302.4">Open a new terminal, so it finds the</tspan><tspan x="347.6" textLength="50.4" class="c">friday</tspan><tspan x="406.4" textLength="67.2">command.</tspan></text>
+<text id="l102" y="31"><tspan x="36.8" textLength="688.8">Start a new chat in any of your harnesses and ask me: "What do you know about me?"</tspan></text>
+<text id="l103" y="31"><tspan x="36.8" textLength="159.6" class="d">See what's going on</tspan><tspan x="221.6" textLength="109.2" class="c">friday status</tspan></text>
+<text id="l104" y="31"><tspan x="36.8" textLength="134.4" class="d">Change a setting</tspan><tspan x="221.6" textLength="109.2" class="c">friday config</tspan><tspan x="330.8" textLength="33.6">, or</tspan><tspan x="372.8" textLength="117.6" class="c">friday install</tspan><tspan x="498.8" textLength="42.0">again</tspan></text>
+<text id="l105" y="31"><tspan x="36.8" textLength="84.0" class="d">Need help?</tspan><tspan x="221.6" textLength="109.2" class="c">friday --help</tspan></text>
+<text id="l106" y="31"><tspan x="36.8" textLength="75.6" class="d">Remove me</tspan><tspan x="221.6" textLength="134.4" class="c">friday uninstall</tspan></text></defs>
 <g class="f" id="f0"><use href="#l0" y="0"/></g>
 <g class="f" id="f1"><use href="#l0" y="0"/><use href="#l1" y="20"/><use href="#l2" y="40"/><use href="#l3" y="60"/><use href="#l4" y="100"/><use href="#l5" y="120"/><use href="#l6" y="140"/><use href="#l7" y="160"/><use href="#l8" y="180"/><use href="#l9" y="220"/><use href="#l10" y="240"/><use href="#l11" y="260"/><use href="#l12" y="280"/><use href="#l13" y="300"/><use href="#l14" y="320"/></g>
 <g class="f" id="f2"><use href="#l0" y="0"/><use href="#l1" y="20"/><use href="#l2" y="40"/><use href="#l3" y="60"/><use href="#l4" y="100"/><use href="#l5" y="120"/><use href="#l6" y="140"/><use href="#l7" y="160"/><use href="#l8" y="180"/><use href="#l15" y="220"/></g>
@@ -130,5 +131,5 @@
 <g class="f" id="f21"><use href="#l44" y="20"/><use href="#l45" y="40"/><use href="#l46" y="60"/><use href="#l49" y="100"/><use href="#l50" y="140"/><use href="#l51" y="160"/><use href="#l52" y="180"/><use href="#l53" y="200"/><use href="#l54" y="220"/><use href="#l55" y="240"/><use href="#l56" y="260"/><use href="#l57" y="280"/><use href="#l58" y="300"/><use href="#l63" y="340"/><use href="#l64" y="380"/><use href="#l65" y="400"/><use href="#l66" y="420"/><use href="#l67" y="440"/><use href="#l69" y="480"/></g>
 <g class="f" id="f22"><use href="#l64" y="20"/><use href="#l65" y="40"/><use href="#l66" y="60"/><use href="#l67" y="80"/><use href="#l70" y="120"/><use href="#l71" y="160"/><use href="#l72" y="180"/><use href="#l73" y="200"/><use href="#l74" y="220"/><use href="#l75" y="240"/><use href="#l76" y="260"/><use href="#l77" y="280"/><use href="#l78" y="320"/><use href="#l79" y="340"/><use href="#l80" y="360"/><use href="#l81" y="380"/><use href="#l82" y="400"/><use href="#l83" y="420"/><use href="#l84" y="440"/><use href="#l85" y="460"/><use href="#l62" y="480"/></g>
 <g class="f" id="f23"><use href="#l53" y="0"/><use href="#l54" y="20"/><use href="#l55" y="40"/><use href="#l56" y="60"/><use href="#l57" y="80"/><use href="#l58" y="100"/><use href="#l63" y="140"/><use href="#l64" y="180"/><use href="#l65" y="200"/><use href="#l66" y="220"/><use href="#l67" y="240"/><use href="#l70" y="280"/><use href="#l71" y="320"/><use href="#l72" y="340"/><use href="#l73" y="360"/><use href="#l74" y="380"/><use href="#l75" y="400"/><use href="#l76" y="420"/><use href="#l77" y="440"/><use href="#l86" y="480"/></g>
-<g class="f" id="f24"><use href="#l87" y="0"/><use href="#l88" y="20"/><use href="#l89" y="40"/><use href="#l90" y="60"/><use href="#l91" y="100"/><use href="#l92" y="120"/><use href="#l93" y="140"/><use href="#l94" y="160"/><use href="#l95" y="180"/><use href="#l89" y="200"/><use href="#l90" y="220"/><use href="#l96" y="260"/><use href="#l97" y="280"/><use href="#l98" y="300"/><use href="#l99" y="340"/><use href="#l100" y="360"/><use href="#l101" y="380"/><use href="#l102" y="420"/><use href="#l103" y="440"/><use href="#l104" y="460"/><use href="#l105" y="480"/></g>
+<g class="f" id="f24"><use href="#l87" y="0"/><use href="#l88" y="20"/><use href="#l89" y="40"/><use href="#l90" y="60"/><use href="#l91" y="80"/><use href="#l92" y="100"/><use href="#l93" y="140"/><use href="#l87" y="160"/><use href="#l94" y="180"/><use href="#l95" y="200"/><use href="#l96" y="220"/><use href="#l97" y="260"/><use href="#l98" y="280"/><use href="#l99" y="300"/><use href="#l100" y="340"/><use href="#l101" y="360"/><use href="#l102" y="380"/><use href="#l103" y="420"/><use href="#l104" y="440"/><use href="#l105" y="460"/><use href="#l106" y="480"/></g>
 </svg>

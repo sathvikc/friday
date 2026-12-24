@@ -143,7 +143,7 @@ async function friday(argv, { now = at(17), cwd = home, keys = [], quiet = false
   process.stdout.write = (t) => (show(String(t)), true);
   try {
     return await run(argv, createCtx({
-      home, cwd, now, platform: 'linux', env: { PATH: '', SHELL: '/bin/zsh' },
+      home, cwd, now, platform: 'linux', env: { PATH: path.join(home, 'bin'), SHELL: '/bin/zsh' },
       interactive: keys.length > 0, keys: keys.length > 0, look: { color: true, width: cols },
       out: (l) => show(`${l}\n`), note: () => {}, write: show, ancestors: () => [], detach: () => {},
       prompt: async (question) => {
@@ -182,9 +182,14 @@ async function still(file, title, commands, { words, wide = 88, ...opts } = {}) 
 // ---------- setup, played ----------
 
 put('.copilot/instructions/me.instructions.md', 'I write to our customers a lot. Plain words, please.\n');
-put('.codex/sessions/2026/12/01/rollout-2026-12-01T09-00-00-a1.jsonl', '');
+put('.codex/sessions/2026/12/01/rollout-2026-12-01T09-00-00-a1.jsonl', [{ type: 'session_meta', payload: { id: 'a1', source: 'vscode' } }, { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'What is left for the newsletter?' }] } }].map((l) => JSON.stringify(l)).join('\n'));
 put('.claude/projects/bakery/a2.jsonl', ['Can you check the March price list?', 'Which prices still miss a date?'].map((content, i) => JSON.stringify({ type: 'user', sessionId: 'a2', cwd: path.join(home, 'price-list'), timestamp: `2026-12-0${i + 1}T09:00:00Z`, message: { role: 'user', content } })).join('\n'));
 put('.zshrc', '');
+// Stand-ins for the harnesses' own commands, so setup can add its MCP server the way it does when they are there.
+for (const bin of ['copilot', 'codex', 'claude']) {
+  put(`bin/${bin}`, '#!/bin/sh\n');
+  fs.chmodSync(path.join(home, 'bin', bin), 0o755);
+}
 fs.mkdirSync(path.join(home, 'price-list'));
 
 const VIEW = 25;
