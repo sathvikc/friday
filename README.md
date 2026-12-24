@@ -7,7 +7,7 @@ Tell one AI app something once, and the others know it too.
   <img src="docs/images/idea-light.svg" width="880" alt="On Monday you tell Copilot that the report goes to Sam on Thursdays now. Friday saves it in a text file on your computer. On Wednesday you ask Claude Code when the report is due, and it knows.">
 </picture>
 
-What you tell Copilot, Claude Code never hears about. Each AI app remembers little, and only for itself. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
+What you tell Copilot, Claude Code never hears about. What an AI app remembers, it keeps to itself. Friday gives them one memory: who you are, how you like things done, what you decided last week. The memory is a folder of text files on your computer, which you can read, edit and take back.
 
 There is no new app to open and no API key. Friday works inside the AI apps you already have. It was built first for people at companies where a new AI agent won't get approved, and anyone can use it, for any kind of work.
 
