@@ -88,7 +88,7 @@ VS Code's Copilot agent and the desktop app use the terminal's runtime and `~/.c
 
 **Subagents.** `~/.copilot/agents/<name>.agent.md`, with `description` required, `tools` like `[read, search]`, and `model`. Doesn't read `~/.claude/agents`.
 
-**Without a terminal.** `copilot -p <prompt> -s --no-custom-instructions --disable-builtin-mcps --no-auto-update`. The prompt is an argument, which Windows cuts at about 30,000 characters, so a longer batch goes to the next harness or is made smaller. On Windows Friday starts the script behind `copilot.cmd` with Node, never through `cmd.exe`, so nothing in a prompt can run as a command. Such runs are saved as chats and skipped by their folder. **Open:** a real run as the learner, and whether text on the input is taken as the prompt.
+**Without a terminal.** `copilot -p <prompt> -s --no-custom-instructions --disable-builtin-mcps --available-tools none --no-auto-update`. Without `--available-tools` the model was offered 30 tools: a shell, editing, and all of Friday's. `none` isn't the name of any, so none is left (run, 1.0.30 and 1.0.129). The prompt is an argument, which Windows cuts at about 30,000 characters, so a longer batch goes to the next harness or is made smaller. On Windows Friday starts the script behind `copilot.cmd` with Node, never through `cmd.exe`, so nothing in a prompt can run as a command. Such runs are saved as chats and skipped by their folder. **Open:** a real run as the learner, and whether text on the input is taken as the prompt.
 
 **Models.** `--model auto`, shown as Copilot Fusion, picks per request; `--auto-tier` takes `balance` or `intelligence`. `efficiency` was refused on December 21, though the help still lists it. `--reasoning-effort` goes from `none` to `max`, depending on the model; `--context`, `--max-ai-credits` (30 at least). `copilot help config` lists model names without a sign-in, with no price or context.
 
@@ -117,7 +117,16 @@ Run: 0.171 to 0.180. Documentation: learn.chatgpt.com/docs (`agent-configuration
 
 **Subagents.** `~/.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`, and `model` and `model_reasoning_effort` if wanted. **Open:** that `CODEX_HOME` moves them.
 
-**Without a terminal.** `codex exec --ephemeral --skip-git-repo-check --sandbox read-only --color never -o <file>`, prompt on the input, `-m <model>`, `-c model_reasoning_effort=<level>`. `--ephemeral` saves no chat. `codex debug models` prints all models as JSON without a sign-in, with context and efforts but no prices. **Open:** a real run as the learner.
+**Without a terminal.** `codex exec --ephemeral --skip-git-repo-check --sandbox read-only --color never -o <file>`, prompt on the input, with four settings that take away Friday's server, the shell and the web search:
+
+`-c mcp_servers.friday.command="friday" -c mcp_servers.friday.enabled=false -c features.shell_tool=false -c web_search="disabled"`
+
+- Run, 0.132, 0.158 and 0.180: before, 28 tools, and a model could save to Friday's memory by itself. After, 11, which reach nothing outside the run: planning, subagents, looking at a picture.
+- `enabled=false` alone stops Codex when Friday's server isn't set up there, so a command goes with it. A version that doesn't know a setting ignores it. `-c web_search` is called deprecated in 0.180, but still works; `--web-search` is missing in older versions.
+- A company's `requirements.toml` that turns the shell on wins. The run still works, and `--sandbox read-only` holds.
+- Other MCP servers the person added still load. No setting turns them all off and keeps the person's model settings.
+
+Also `-m <model>`, `-c model_reasoning_effort=<level>`. `--ephemeral` saves no chat. `codex debug models` prints all models as JSON without a sign-in, with context and efforts but no prices. **Open:** a real run as the learner.
 
 **Its own memory.** Off by default. In `memories/` or `memories_v2/` in `CODEX_HOME`: `MEMORY.md`, `memory_summary.md`.
 
@@ -139,7 +148,7 @@ Run: 2.1.337 to 2.1.357. Documentation: code.claude.com/docs (`memory`, `skills`
 
 **Subagents.** `~/.claude/agents/<name>.md`, `name` and `description` required, `tools` and `model` if wanted. Folders inside are read too.
 
-**Without a terminal.** `claude -p --no-session-persistence --tools "" --strict-mcp-config --output-format text`, prompt on the input. `--model` takes `haiku`, `sonnet`, `opus`, `fable` or a full name; `--effort` from `low` to `max`; `--fallback-model`. No command lists models, so Friday ships these names with list prices. Run, signed in: Haiku turned a 4 MB chat into notes in 18 seconds.
+**Without a terminal.** `claude -p --no-session-persistence --tools "" --safe-mode --output-format text`, prompt on the input. Safe mode leaves out every MCP server, also a company's, and hooks, skills and instructions. `--strict-mcp-config` did it until 0.11.2, but Claude Code stops there with "You cannot use --strict-mcp-config when an enterprise MCP config is present" when a company manages the servers. Versions before 2.1.169 don't know safe mode, so they get the old command. Run with 2.1.111, 2.1.168, 2.1.169 and 2.1.357, and with a company's `managed-mcp.json`. **Open:** a sign-in that a company's settings file provides. `--model` takes `haiku`, `sonnet`, `opus`, `fable` or a full name; `--effort` from `low` to `max`; `--fallback-model`. No command lists models, so Friday ships these names with list prices. Run, signed in: Haiku turned a 4 MB chat into notes in 18 seconds.
 
 **Its own memory.** `~/.claude/projects/<project>/memory/*.md`.
 
@@ -155,7 +164,7 @@ Since June 18, 2026 it no longer works for free, Google AI Pro and Ultra account
 - **MCP:** `gemini mcp add -s user`. Connects in trusted folders. Without a terminal, tools are offered only with `--approval-mode yolo`.
 - **Hooks:** `~/.gemini/settings.json` in Claude Code's form, with names of its own: `SessionStart`, `BeforeAgent`, `BeforeTool`, `AfterTool`, `AfterAgent`, `SessionEnd`, `PreCompress`. **Timeouts are in milliseconds.**
 - **Chats:** `~/.gemini/tmp/<project>/chats/session-<time>-<id>.jsonl`. The project's folder is in `.project_root`. Text from hooks sits in the person's message, between `<hook_context>` marks.
-- **Without a terminal:** prompt on the input, `--approval-mode plan -e none`. It reads `GEMINI.md` and saves the chat, in a project that Friday skips.
+- **Without a terminal:** prompt on the input, `--approval-mode plan -e none`. The model is offered 10 tools: reading, notes in its own plan folder, and a web search that no option turns off (run). It reads `GEMINI.md` and saves the chat, in a project that Friday skips.
 
 ## Antigravity
 

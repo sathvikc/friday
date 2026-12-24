@@ -95,3 +95,5 @@ claude mcp list; codex mcp list
 ```
 
 `scripts/try-wording.mjs` compares wordings on a signed-in harness. It asks first, because it uses a model.
+
+`scripts/check-headless.mjs` lists the tools a harness offers the model in background runs. It's free and needs no sign-in: the real command runs against a stand-in. Run it when a harness's `headless` command or its version changes.

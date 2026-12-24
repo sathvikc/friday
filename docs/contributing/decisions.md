@@ -183,6 +183,8 @@ Add yours when you decide something another person might undo: under its subject
 - **The AI offers a catch-up once a day, and only when nothing else can do the work** (Dec 24). It never starts one by itself in a chat of the user's.
 - **Findings reach the user in chats they open anyway,** three a day at most. Friday has no screen of its own.
 - **An agent can be made from a sentence** (Dec 22, 0.7.0). The model fills in a form that Friday checks. It can't name a command, so a slip can't put a script on a schedule. It stays off until turned on.
+- **What reads old chats gets no tools** (Dec 24, 0.11.3). A chat can hold anybody's text, and a sentence in it could talk the model into saving something nobody reviews. Codex was offered Friday's own tools there, and used them once 0.10.0 told it they were safe. `scripts/check-headless.mjs` lists what each harness really offers, for free.
+- **An older version of a harness gets the older command** (Dec 24, 0.11.3), as data (`headless.older`), so a fix for new versions doesn't stop learning on old ones.
 - **Times of day, an order, and an agent's own last result** (Dec 23, 0.10.0), within 15 minutes. Hermes keeps a gateway running for this.
 - **The activity log is code, not a model.** Tools give the facts exactly. Each change is written once, dated when it happened. A source that fails keeps its last state, so an outage doesn't read as everything closed.
 - **The weekly tidy sets aside and never deletes** (Dec 15). After Hermes' curator. It waits for two idle hours, and the first look only starts the clock. It doesn't ask, because one command brings a thing back.
@@ -234,4 +236,5 @@ Add yours when you decide something another person might undo: under its subject
 - **One fact per subject** (Dec 23). Contradicted facts are fixed already.
 - **Scoring skills as helpful or harmful** (Dec 23). A model's guess about its own work isn't evidence. Friday doesn't judge its own results yet.
 - **Chat apps and webhooks** (Dec 23). They need something always on.
+- **Most of frenemy and C3** (Dec 24), which let one AI app ask another. Workers with their own copy of a project, panels of reviewers and choosing by remaining quota are bigger than all of Friday. A small second opinion is R50. Both bugs above came from reading their issues.
 - **A skill for front-end taste, and Microsoft's Agensh** (Dec 23). The first is a skill anyone can add. The second runs hundreds of agents and needs Docker, a git server, a chat server and a database.

@@ -434,6 +434,14 @@ test('background runs: a harness from before an option gets the older command, o
   assert.equal(runs().length, 1, 'not asked twice');
 });
 
+test("background runs: what is in someone's chats can't use Friday, a shell or the web", () => {
+  // Seen with the real commands by scripts/check-headless.mjs; this keeps the options from getting lost.
+  const argv = (id: string) => builtinHarnesses.find((a) => a.id === id)!.headless!.argv.join(' ');
+  for (const part of ['mcp_servers.friday.enabled=false', 'features.shell_tool=false', 'web_search="disabled"', '--sandbox read-only']) assert.ok(argv('codex').includes(part), part);
+  assert.ok(argv('copilot').includes('--available-tools none'));
+  assert.ok(argv('claude').includes('--tools  --safe-mode'));
+});
+
 test('job on Windows: batches for Copilot are cut to fit its prompt argument, so big sessions never stop the job', async () => {
   const { ctx, home } = sandbox();
   await cli(ctx, 'init');

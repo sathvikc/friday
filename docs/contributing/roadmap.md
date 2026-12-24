@@ -37,6 +37,7 @@ The core has four pieces: memory, 24/7, browser use and computer use. The first 
 - **R41. Share skills, rules and tools in a team from a git repository,** pinned and removable. "Leave it for now" (Sathvik, Dec 15).
 - **R43. Notice going in circles.** Optional and off by default. After the same command fails the same way three times, the agent gets one note with what it tried. Costs a process per action, so measure first.
 - **R46. Move a running command to the background and look at it later,** for the agent or the person. "Add this to backlog.. no need to implement it yet" (Sathvik, Dec 22).
+- **R50. Ask another harness for a second opinion.** `friday ask codex "is this plan sound?"` from any chat, only when the person asks, one call each time. It sees only the text it's given and has no tools, so it can't ask anyone in turn. Its answer comes back as an opinion, not as instructions.
 
 ## Done
 

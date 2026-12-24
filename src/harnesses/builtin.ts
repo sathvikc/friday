@@ -210,7 +210,8 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // each request, `--auto-tier` picks the routing profile; `--reasoning-effort` sets effort. The model list
     // is printed by `copilot help config` with no login. Custom instructions are off, so the run sees only the prompt.
     headless: {
-      argv: ['copilot', '-p', '{prompt}', '-s', '--no-custom-instructions', '--disable-builtin-mcps', '--no-auto-update'],
+      // `--available-tools none` names a tool that doesn't exist, so none is offered (run, 1.0.30 and 1.0.129).
+      argv: ['copilot', '-p', '{prompt}', '-s', '--no-custom-instructions', '--disable-builtin-mcps', '--available-tools', 'none', '--no-auto-update'],
       model: ['--model', '{model}'],
       effort: ['--reasoning-effort', '{effort}'],
       tier: ['--auto-tier', '{tier}'],
@@ -299,7 +300,12 @@ export const BUILTIN_HARNESSES: HarnessSpec[] = [
     // and a new or changed hook runs only after the user trusts it in /hooks.
     // codex 0.174: `exec` reads the prompt from stdin when none is given; -o writes the last message.
     headless: {
-      argv: ['codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}'],
+      // The chats it reads must not talk it into anything: no Friday, no shell, no web search. An older version ignores a
+      // setting it doesn't know. Codex refuses `enabled` for a server without a command, so one is given (run, 0.132 to 0.180).
+      argv: [
+        'codex', 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never', '-o', '{out}',
+        '-c', 'mcp_servers.friday.command="friday"', '-c', 'mcp_servers.friday.enabled=false', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
+      ],
       model: ['-m', '{model}'],
       effort: ['-c', 'model_reasoning_effort={effort}'],
       recommended: { model: 'gpt-6-luna', effort: 'low' },
