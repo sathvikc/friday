@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Ctx, FridayError } from './context.js';
+import { isJobCommand } from './catchup.js';
 import type { Config } from './config.js';
 import { readText, writeText } from './fsx.js';
 import { dayKey } from './memory.js';
@@ -474,6 +475,7 @@ const QUERY = /https?:\/\/|^\S+(?: [\w-]+){0,2} (?:api|get|describe|query|search
 /** One comparable line per command: no `cd x &&`, no env prefixes, ids and numbers as placeholders. */
 export function normalizeCommand(cmd: string): string | undefined {
   let c = cmd.split('\n')[0]!.trim();
+  if (isJobCommand(c)) return undefined; // Friday's own work, in a catch-up
   c = c.replace(/^(?:cd\s+\S+\s*(?:&&|;)\s*)+/, '');
   c = c.replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, '');
   c = c.replace(/(?:\s+(?:2>&1|\|\s*(?:head|tail|grep|less|cat)\b.*))+$/, '');
@@ -524,7 +526,8 @@ export function scanRepeats(ctx: Ctx, cfg: Config): RepeatReport {
       if (isJobRun(cwd)) continue;
       const ok = new Set<string>();
       const failed = new Set<string>();
-      for (const c of toolCalls(s.file)) {
+      // A chat with nothing of the user's left in it was only a catch-up.
+      for (const c of s.caughtUp?.() && !s.turns().length ? [] : toolCalls(s.file)) {
         const n = normalizeCommand(c.command);
         if (n) (c.failed ? failed : ok).add(n);
       }
