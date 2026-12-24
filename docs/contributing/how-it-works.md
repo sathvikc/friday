@@ -49,7 +49,7 @@ Codex's sandbox can't write outside the project, so installing adds `~/.friday` 
 1. **Activity:** run the user's own tools that report what's going on, and log what changed. No model.
 2. **Agents** that are due. A check prints what needs attention; nothing printed means nothing happens. An item the check no longer prints is ticked off, so nobody is reminded of something that's done.
 3. **Tool drafts** from the ideas agents noted.
-4. **Learning.** Read every transcript once without a model and plan: skip chats with hardly any typing, take projects with new work first, then the busiest, and inside a project the oldest first, so the newest chat has the last word. Then ask the user's harness, without tools and in an empty folder, to pull out notes, facts, open work and rules.
+4. **Learning.** Read every transcript once without a model and plan: skip chats with hardly any typing, take projects with new work first, then the busiest, and inside a project the oldest first, so the newest chat has the last word. Then ask the user's harness, in an empty folder and with as few tools as it allows ([which are left](harness-facts.md)), to pull out notes, facts, open work and rules.
 5. **The weekly tidy**, when it's due and nothing else is going on.
 
 **Without a command to run.** A round needs the harness's terminal command. Where there is none, a chat does the model's part: `friday job next` prints a job, the chat's model answers, and `friday job done` takes the answer back (`next_job` and `finish_job` in MCP). Picking, checking and saving go through the same code as in a round. The chat is one the person asked to catch up, or one the harness's app started on its own schedule; both follow the skill `friday-catch-up`.
