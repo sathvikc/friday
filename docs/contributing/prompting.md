@@ -1,6 +1,6 @@
 # Wording
 
-The same model behaves differently in each harness, because each wraps it in its own prompt and loads the user's instructions in its own place. Friday has one template and adds a few lines per harness (`overlay`). The texts are in `src/templates.ts` and `src/harnesses/builtin.ts`.
+The same model behaves differently in each harness, because each wraps it in its own prompt and loads the user's instructions in its own place. Friday has one template and adds a few lines per harness (`overlay`). The texts are in `src/install/templates.ts` and `src/harnesses/builtin.ts`.
 
 ## Rules
 
@@ -23,7 +23,7 @@ The same model behaves differently in each harness, because each wraps it in its
 
 ## What the AI is here for
 
-The last lines of a new SOUL.md, approved by Sathvik (`PURPOSE` in `src/templates.ts`):
+The last lines of a new SOUL.md, approved by Sathvik (`PURPOSE` in `src/install/templates.ts`):
 
 > You're here to help the user with their work, and to understand that work better over time:
 > - Let what you know about them shape every answer, without being asked.

@@ -48,7 +48,7 @@ Put "Start every answer with OPUS-OK." in `~/.friday/instructions/model/claude-o
 npm test && export FH=$(mktemp -d)
 FRIDAY_HOME=$FH node dist/src/cli.js init
 FRIDAY_HOME=$FH node dist/src/cli.js recall "<something you typed lately>" --deep
-node -e 'import("./dist/src/transcripts.js").then(m=>{for(const t of m.readTurns(process.argv[1]))console.log(t.line,t.role,t.text.slice(0,100).replace(/\n/g," "))})' <transcript.jsonl>
+node -e 'import("./dist/src/memory/transcripts.js").then(m=>{for(const t of m.readTurns(process.argv[1]))console.log(t.line,t.role,t.text.slice(0,100).replace(/\n/g," "))})' <transcript.jsonl>
 ```
 
 Only what you typed and what the AI answered should show: no tool calls, no output, no instructions. If something else does, fix `turnFromLine`, add the shape to the tests with a made-up example, and never commit a real chat.

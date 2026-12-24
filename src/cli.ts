@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Call, type Handler, parseArgs, unknownCommand } from './args.js';
+import { Call, type Handler, parseArgs, unknownCommand } from './ui/args.js';
 import { backgroundCommands } from './commands/background.js';
 import { buildCommands } from './commands/build.js';
 import { agent, program } from './commands/agent.js';
@@ -11,17 +11,17 @@ import { hook } from './commands/hook.js';
 import { memoryCommands } from './commands/memory.js';
 import { setupCommands } from './commands/setup.js';
 import { project, skill } from './commands/things.js';
-import { editedByHand, loadConfig, tryConfig } from './config.js';
-import { Cancelled, createCtx, type Ctx, FridayError, pretty } from './context.js';
-import { isWriteDenied } from './fsx.js';
-import { gitCommit } from './git.js';
-import { findCommand, nowCalled, overview, page } from './help.js';
-import { serve } from './mcp.js';
-import { updateNotice } from './notice.js';
-import { buildInfo, buildOrigin, versionLine } from './self.js';
-import { addArrived } from './setup.js';
-import { lookFor, paint, say, style } from './ui.js';
-import { upgradeHome } from './upgrade.js';
+import { editedByHand, loadConfig, tryConfig } from './home/config.js';
+import { Cancelled, createCtx, type Ctx, FridayError, pretty } from './lib/context.js';
+import { isWriteDenied } from './lib/fsx.js';
+import { gitCommit } from './lib/git.js';
+import { findCommand, nowCalled, overview, page } from './ui/help.js';
+import { serve } from './app/mcp.js';
+import { updateNotice } from './app/notice.js';
+import { buildInfo, buildOrigin, versionLine } from './app/self.js';
+import { addArrived } from './app/setup.js';
+import { lookFor, paint, say, style } from './ui/ui.js';
+import { upgradeHome } from './home/upgrade.js';
 
 /** Started by the tools themselves. stdout is the protocol, so anything Friday says goes to stderr. */
 const mcp: Handler = async (c) => {
@@ -96,7 +96,7 @@ export async function run(argv: string[], ctx: Ctx = createCtx()): Promise<numbe
 }
 
 /** A tool's sandbox refused a write to ~/.friday: say which setting lets it. */
-export function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
+function explainWriteDenied(ctx: Ctx, e: NodeJS.ErrnoException): string {
   const lines = [`${e.path ? pretty(e.path, ctx) : 'A file'} can't be written (${e.code}). The tool running this command probably keeps it in a sandbox.`];
   if (e.path && !path.relative(ctx.fridayHome, e.path).startsWith('..')) {
     const home = pretty(ctx.fridayHome, ctx);

@@ -1,19 +1,19 @@
-import type { Call } from '../args.js';
-import { type Ctx, FridayError, pretty } from '../context.js';
-import type { Config } from '../config.js';
+import type { Call } from '../ui/args.js';
+import { type Ctx, FridayError, pretty } from '../lib/context.js';
+import type { Config } from '../home/config.js';
 import type { HarnessSpec } from '../harnesses/types.js';
 import { brokenHarness, loadHarnesses } from '../harnesses/registry.js';
-import { setAside } from '../curator.js';
-import { openEditor } from '../editor.js';
-import { readText } from '../fsx.js';
-import { gitCommit } from '../git.js';
-import { closest } from '../help.js';
-import { pendingSync, syncAll } from '../install.js';
-import { modelsFor } from '../models.js';
-import type { JobRunner } from '../runner.js';
-import { applySchedule, scheduleProblem } from '../schedule.js';
-import { confirm } from '../prompts.js';
-import { list, say } from '../ui.js';
+import { setAside } from '../background/curator.js';
+import { openEditor } from '../ui/editor.js';
+import { readText } from '../lib/fsx.js';
+import { gitCommit } from '../lib/git.js';
+import { closest } from '../ui/help.js';
+import { pendingSync, syncAll } from '../install/install.js';
+import { modelsFor } from '../harnesses/models.js';
+import type { JobRunner } from '../background/runner.js';
+import { applySchedule, scheduleProblem } from '../background/schedule.js';
+import { confirm } from '../ui/prompts.js';
+import { list, say } from '../ui/ui.js';
 
 /** The harness a mistyped word was meant to be. Two words are held against names of two: "Qwen Code" isn't a slip for `opencode`. */
 export function nearHarness(all: HarnessSpec[], typed: string): string | undefined {

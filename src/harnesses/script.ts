@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { type Ctx, FridayError } from '../context.js';
-import { localCommand } from '../fsx.js';
+import { type Ctx, FridayError } from '../lib/context.js';
+import { localCommand } from '../lib/fsx.js';
 import type { HarnessSpec } from './types.js';
 
 /**

@@ -1,17 +1,21 @@
 import path from 'node:path';
-import type { Handler } from '../args.js';
-import { type Ctx, FridayError } from '../context.js';
-import { loadConfig } from '../config.js';
-import { factsFile, listFacts } from '../facts.js';
-import { exists, listDir, readText } from '../fsx.js';
-import { parseFrontMatter } from '../frontmatter.js';
-import { skillsSourceDir } from '../memory.js';
-import { projectInfo } from '../source.js';
-import { SKILLS } from '../templates.js';
-import { readUsage } from '../usage.js';
-import { ago, plural, style, title } from '../ui.js';
+import type { Handler } from '../ui/args.js';
+import { type Ctx, FridayError } from '../lib/context.js';
+import { loadConfig } from '../home/config.js';
+import { factsFile, listFacts } from '../memory/facts.js';
+import { exists, listDir, readText } from '../lib/fsx.js';
+import { parseFrontMatter } from '../lib/frontmatter.js';
+import { skillsSourceDir } from '../memory/memory.js';
+import { projectInfo } from '../harnesses/source.js';
+import { SKILLS } from '../install/templates.js';
+import { readUsage } from '../background/usage.js';
+import { ago, plural, style, title } from '../ui/ui.js';
 import { memoryCommands } from './memory.js';
 import { editFile, named, takeAway } from './shared.js';
+
+/**
+ * Skills, and what is known about a project.
+ */
 
 // ---------- skills ----------
 

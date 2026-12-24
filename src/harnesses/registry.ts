@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { type Ctx, FridayError, pretty } from '../context.js';
-import { listDir, readText } from '../fsx.js';
+import { type Ctx, FridayError, pretty } from '../lib/context.js';
+import { listDir, readText } from '../lib/fsx.js';
 import { BUILTIN_HARNESSES } from './builtin.js';
 import type { HarnessSpec } from './types.js';
 
@@ -93,7 +93,7 @@ export interface BrokenHarness {
 }
 
 /** Every harness: the built-ins, then each JSON file of the user's own. A file with a built-in's id replaces that one. */
-export function readHarnesses(ctx: Ctx): { harnesses: HarnessSpec[]; broken: BrokenHarness[] } {
+function readHarnesses(ctx: Ctx): { harnesses: HarnessSpec[]; broken: BrokenHarness[] } {
   const byId = new Map<string, HarnessSpec>(BUILTIN_HARNESSES.map((a) => [a.id, a]));
   const broken = new Map<string, BrokenHarness>();
   for (const dir of [olderHarnessesDir(ctx), harnessesDir(ctx)]) {

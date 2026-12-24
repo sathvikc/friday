@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { run } = await import(new URL('../dist/src/cli.js', import.meta.url));
-const { createCtx } = await import(new URL('../dist/src/context.js', import.meta.url));
+const { createCtx } = await import(new URL('../dist/src/lib/context.js', import.meta.url));
 const NAME = 'Friday';
 let cols = 88;
 

@@ -1,32 +1,38 @@
 import path from 'node:path';
-import type { Call, Handler } from '../args.js';
-import { type Ctx, FridayError } from '../context.js';
-import { type Config, loadConfig, saveConfig } from '../config.js';
+import type { Call, Handler } from '../ui/args.js';
+import { type Ctx, FridayError } from '../lib/context.js';
+import { type Config, loadConfig, saveConfig } from '../home/config.js';
 import { getHarness, harnessName, loadHarnesses } from '../harnesses/registry.js';
-import { addSchedules, appName } from '../app-schedule.js';
-import { activityLines, describeActivity, pollActivity } from '../activity.js';
-import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from '../curator.js';
-import { doctor } from '../doctor.js';
-import { findCli, howToInstall } from '../clis.js';
-import { readText, removePath } from '../fsx.js';
-import { gitCommit } from '../git.js';
-import { answerFile, finishJob, nextJob } from '../handout.js';
-import { sayHello } from '../hello.js';
-import { describeJob, releaseLock, runJob, takeLock } from '../job.js';
-import { checkRunner, describeRunner, modelRows, modelsFor } from '../models.js';
-import { digestLines, getProgram, loadPrograms, markDone, noteOutcome, runProgram, runPrograms, setEnabled } from '../programs.js';
-import { confirm } from '../prompts.js';
-import { chatRunners, doneBy, jobState, type JobRunner, jobRunners, runnerCtx, saveFails, suggestedRunners } from '../runner.js';
-import { applySchedule, detachRound, noteRound, scheduleProblem } from '../schedule.js';
-import { askBackfill, BACKFILL_DAYS, parseBackfill, pickRunners } from '../setup.js';
-import { keptReplies, settle } from '../review.js';
-import { statusLines } from '../status.js';
-import { buildQueuedTools } from '../toolqueue.js';
-import { appSchedule, heldNow } from '../tickets.js';
-import { ago, list, plural, style, title } from '../ui.js';
+import { addSchedules, appName } from '../background/app-schedule.js';
+import { activityLines, describeActivity, pollActivity } from '../background/activity.js';
+import { type CuratorRun, describeCurator, restoreItem, runCurator, setPinned } from '../background/curator.js';
+import { doctor } from '../app/doctor.js';
+import { findCli, howToInstall } from '../harnesses/clis.js';
+import { readText, removePath } from '../lib/fsx.js';
+import { gitCommit } from '../lib/git.js';
+import { answerFile, finishJob, nextJob } from '../background/handout.js';
+import { sayHello } from '../harnesses/hello.js';
+import { describeJob, releaseLock, runJob, takeLock } from '../background/job.js';
+import { checkRunner, describeRunner, modelRows, modelsFor } from '../harnesses/models.js';
+import { getProgram, loadPrograms, noteOutcome, runProgram, runPrograms, setEnabled } from '../background/programs.js';
+import { digestLines, markDone } from '../background/digest.js';
+import { confirm } from '../ui/prompts.js';
+import { chatRunners, doneBy, jobState, type JobRunner, jobRunners, runnerCtx, saveFails, suggestedRunners } from '../background/runner.js';
+import { applySchedule, detachRound, noteRound, scheduleProblem } from '../background/schedule.js';
+import { askBackfill, BACKFILL_DAYS, parseBackfill, pickRunners } from '../app/setup.js';
+import { keptReplies, settle } from '../memory/review.js';
+import { statusLines } from '../app/status.js';
+import { buildQueuedTools } from '../tools/toolqueue.js';
+import { appSchedule, heldNow } from '../background/tickets.js';
+import { ago, list, plural, style, title } from '../ui/ui.js';
 import { filesWritten } from './build.js';
-import { goneFromFriday, tellOnce } from '../gone.js';
+import { goneFromFriday, tellOnce } from '../home/gone.js';
 import { afterChange, findTool, parseRunner } from './shared.js';
+
+/**
+ * What runs when nobody asks: `friday status`, `doctor`, `job` and a round itself, `models`, `activity`, `digest`
+ * and `curator`.
+ */
 
 const status: Handler = (c) => {
   for (const l of statusLines(c.ctx, loadConfig(c.ctx))) c.say(l);

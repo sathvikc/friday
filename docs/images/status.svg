@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="779" height="436" viewBox="0 0 779 436" role="img"><title>What Friday is doing in the background, what waits for an answer, and where a project stands</title><style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;fill:#d1d7e0;white-space:pre}.b{fill:#ffffff}.d{fill:#8b949e}.r{fill:#ff7b72}.g{fill:#56d364}.y{fill:#e3b341}.c{fill:#76e3ea}.b{font-weight:600}</style>
 <rect x=".5" y=".5" width="778" height="435" rx="10" fill="#0d1117" stroke="#3d444d"/>
 <defs><text id="l0" y="31"><tspan x="20.0" class="g">$</tspan><tspan x="36.8" textLength="109.2" class="b">friday status</tspan></text>
-<text id="l1" y="31"><tspan x="20.0" textLength="50.4" class="b">Friday</tspan><tspan x="87.2" textLength="50.4" class="d">0.11.1</tspan></text>
+<text id="l1" y="31"><tspan x="20.0" textLength="50.4" class="b">Friday</tspan><tspan x="87.2" textLength="50.4" class="d">0.11.2</tspan></text>
 <text id="l2" y="31"><tspan x="36.8" textLength="75.6" class="d">Harnesses</tspan><tspan x="146.0" textLength="285.6">GitHub Copilot, Codex, Claude Code</tspan></text>
 <text id="l3" y="31"><tspan x="20.0" textLength="142.8" class="b">In the background</tspan></text>
 <text id="l4" y="31"><tspan x="36.8" textLength="67.2" class="d">Learning</tspan><tspan x="146.0" textLength="512.4">on, starts with the next background run, nothing left to read</tspan></text>

@@ -104,11 +104,11 @@ export function without(text, lines) {
 
 /** A new folder for one question: made-up memory, the stand-in for `friday`, and the harness's instruction file. */
 async function makeFolder(harness, which, search) {
-  const { createCtx } = await load('context.js');
-  const { initHome } = await load('home.js');
-  const { loadConfig } = await load('config.js');
-  const { renderInstructions } = await load('instructions.js');
-  const { HOME_FILES, PURPOSE } = await load('templates.js');
+  const { createCtx } = await load('lib/context.js');
+  const { initHome } = await load('home/home.js');
+  const { loadConfig } = await load('home/config.js');
+  const { renderInstructions } = await load('install/instructions.js');
+  const { HOME_FILES, PURPOSE } = await load('install/templates.js');
   // Friday leaves sessions from folders with this name out of what it learns from.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'friday-job-wording-')));
   const stub = path.join(dir, 'bin', 'friday');
@@ -195,8 +195,8 @@ function start(argv, { cwd, env, input = '' }) {
 /** Ask one question in a new folder. Returns the answer and what the stand-in was asked. */
 async function askOnce(harness, which, question, pick) {
   const h = HARNESSES[harness.id];
-  const { headlessEnv } = await load('runner.js');
-  const { fileModeContent } = await load('instructions.js');
+  const { headlessEnv } = await load('background/runner.js');
+  const { fileModeContent } = await load('install/instructions.js');
   const { dir, stub, text } = await makeFolder(harness, which, pick.search);
   const home = path.join(BASE, harness.id);
   try {
@@ -234,7 +234,7 @@ function devinStaysOut(home, env) {
 
 /** A fingerprint of the person's memory and of the harness files Friday writes, to show at the end that none changed. */
 async function ownFiles(harness) {
-  const { createCtx, resolvePath } = await load('context.js');
+  const { createCtx, resolvePath } = await load('lib/context.js');
   const ctx = createCtx();
   const seen = {};
   const add = (file) => {
@@ -286,10 +286,10 @@ async function main() {
     say('This test runs on Mac and Linux only.');
     return 1;
   }
-  const { createCtx } = await load('context.js');
+  const { createCtx } = await load('lib/context.js');
   const { BUILTIN_HARNESSES } = await load('harnesses/builtin.js');
-  const { findBin } = await load('fsx.js');
-  const { pickOne, ask, confirm } = await load('prompts.js');
+  const { findBin } = await load('lib/fsx.js');
+  const { pickOne, ask, confirm } = await load('ui/prompts.js');
   const ctx = createCtx();
   if (!ctx.interactive && !(v.harness && v.yes)) {
     say('Run this at a terminal, or give --harness and --yes.');
@@ -323,7 +323,7 @@ async function main() {
   const h = HARNESSES[harness.id];
   const home = path.join(BASE, harness.id);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  const { headlessEnv } = await load('runner.js');
+  const { headlessEnv } = await load('background/runner.js');
   const env = { ...headlessEnv(process.env), ...h.env(home) };
   const needsSignIn = () => {
     const own = h.signIn(home).includes(home);

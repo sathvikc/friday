@@ -16,7 +16,7 @@ flowchart LR
 
 ## Getting memory into a harness
 
-**The instruction file.** For each harness Friday renders one text from a template (`src/templates.ts`), the four files SOUL, USER, RULES and MEMORY, and the last three days of notes. It goes into the file that harness always reads. The content itself goes in, not a pointer to it: agents skip "go read this file". Claude Code is the exception, because it resolves `@imports`, so it reads `~/.friday` live.
+**The instruction file.** For each harness Friday renders one text from a template (`src/install/templates.ts`), the four files SOUL, USER, RULES and MEMORY, and the last three days of notes. It goes into the file that harness always reads. The content itself goes in, not a pointer to it: agents skip "go read this file". Claude Code is the exception, because it resolves `@imports`, so it reads `~/.friday` live.
 
 A harness with a folder for instructions gets a file that is Friday's. Where there is one shared file, Friday owns the part between two markers and leaves the rest alone. Every `remember`, `teach` or edit renders all harnesses again.
 
@@ -38,7 +38,7 @@ Agents never say who they are. Friday looks at which process started it, then at
 
 Codex's sandbox can't write outside the project, so installing adds `~/.friday` as the one other folder it may write to.
 
-**Chats.** Each harness stores chats in its own format, and some delete them after a while. `src/transcripts.ts` finds what the person typed and what the AI answered, and `src/archive.ts` keeps that as one Markdown file a chat. Only changed chats are copied again.
+**Chats.** Each harness stores chats in its own format, and some delete them after a while. `src/memory/transcripts.ts` finds what the person typed and what the AI answered, and `src/memory/archive.ts` keeps that as one Markdown file a chat. Only changed chats are copied again.
 
 **Searching.** `recall` ranks lines with BM25: how rare a word is, how many of the words match, word forms, and newer before older. It knows no synonyms beyond a few everyday ones. The AI that asks gives three wordings, and the AI that saves adds other words for the note. When notes don't answer it, the copied chats are searched.
 
@@ -56,7 +56,7 @@ Codex's sandbox can't write outside the project, so installing adds `~/.friday` 
 
 A job goes out in parts of 15 KB, because harnesses cut long output. The code that `job done` needs stands at the very end, so an answer to half a job isn't saved. A job is lent for 30 minutes, then the next chat can have it.
 
-A job holds text from other chats, so a catch-up must not be learned from. Everything these two commands print starts with a stamp, and harnesses keep what a command printed. Every transcript reader goes through `withoutCatchUps` in `src/catchup.ts`, which drops the part of a chat from the message that led to a stamp up to the next message.
+A job holds text from other chats, so a catch-up must not be learned from. Everything these two commands print starts with a stamp, and harnesses keep what a command printed. Every transcript reader goes through `withoutCatchUps` in `src/background/catchup.ts`, which drops the part of a chat from the message that led to a stamp up to the next message.
 
 What a model says is a claim. Facts about a project wait until three chats agree. One that a later chat contradicts is fixed if that chat shows what holds now, dropped if little depends on it, and otherwise kept and marked as in doubt. A rule for everywhere waits for the user.
 
@@ -67,6 +67,10 @@ A repository is known by its git remote (`owner/repo`), so clones, worktrees and
 Everything Friday knows about a harness is one `HarnessSpec` (`src/harnesses/types.ts`): where it reads instructions and skills, how hooks look, where chats are, how to run it without a terminal. The built-in ones are in `src/harnesses/builtin.ts`, and a user's own are JSON files of the same shape. If a harness needs something new, extend the spec. Never write `if (id === 'codex')`.
 
 What each value rests on is in [harness facts](harness-facts.md), and how the instructions are worded is in [wording](prompting.md).
+
+## The code
+
+`src/` has a folder for each part above: `install/` writes into harnesses, `memory/` saves and finds, `background/` does the round, `harnesses/` holds the specs. [AGENTS.md](../../AGENTS.md#where-things-are) has the whole map.
 
 ## Leaving no mess
 

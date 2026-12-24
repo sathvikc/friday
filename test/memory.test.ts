@@ -5,24 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { type Ctx } from '../src/context.js';
+import { type Ctx } from '../src/lib/context.js';
 import { run } from '../src/cli.js';
-import { renderTemplate } from '../src/render.js';
-import { recall, routeTeaching } from '../src/memory.js';
-import { detectSource, formatSource, projectInfo, remoteKey, toolFromCommand, toolFromEnv } from '../src/source.js';
-import { harnessSources, readVscodeTurns, turnFromLine } from '../src/transcripts.js';
-import { handleMessage, TOOLS } from '../src/mcp.js';
-import { rank, stem } from '../src/search.js';
-import { runHook, startContext } from '../src/hooks.js';
-import { loadConfig } from '../src/config.js';
-import { distillPrompt, parseDistilled, runJob } from '../src/job.js';
-import { renderInstructions } from '../src/instructions.js';
-import { type Contradiction, factReferences, factsForSession, learnFacts, liveFacts, listFacts, normalizeCommand, readFacts, scanRepeats, toolCalls } from '../src/facts.js';
-import { scrubSecrets } from '../src/scrub.js';
+import { renderTemplate } from '../src/lib/render.js';
+import { recall, routeTeaching } from '../src/memory/memory.js';
+import { detectSource, formatSource, projectInfo, remoteKey, toolFromCommand, toolFromEnv } from '../src/harnesses/source.js';
+import { harnessSources, readVscodeTurns, turnFromLine } from '../src/memory/transcripts.js';
+import { handleMessage, TOOLS } from '../src/app/mcp.js';
+import { rank, stem } from '../src/memory/search.js';
+import { runHook, startContext } from '../src/install/run-hook.js';
+import { loadConfig } from '../src/home/config.js';
+import { runJob } from '../src/background/job.js';
+import { distillPrompt, parseDistilled } from '../src/background/distill.js';
+import { renderInstructions } from '../src/install/instructions.js';
+import { type Contradiction, factReferences, factsForSession, learnFacts, liveFacts, listFacts, readFacts } from '../src/memory/facts.js';
+import { normalizeCommand, scanRepeats, toolCalls } from '../src/memory/repeats.js';
+import { scrubSecrets } from '../src/lib/scrub.js';
 import { BUILTIN_HARNESSES as builtinHarnesses } from '../src/harnesses/builtin.js';
-import { LAYOUT_VERSION, migrateLayout } from '../src/layout.js';
-import { learnTopic, listTopics, readTopic, setSummary, topicScore } from '../src/scopes.js';
-import { isCatchUpRequest, newStamp, type Row, stampsIn, withoutCatchUps } from '../src/catchup.js';
+import { LAYOUT_VERSION, migrateLayout } from '../src/home/layout.js';
+import { learnTopic, listTopics, readTopic, setSummary, topicScore } from '../src/memory/scopes.js';
+import { isCatchUpRequest, newStamp, type Row, stampsIn, withoutCatchUps } from '../src/background/catchup.js';
 import { sandbox, cli, put, appendTo, jsonl, learnWith } from './helpers.js';
 
 test('template: vars, nested if/else/unless, empty values are falsy', () => {
@@ -422,7 +424,7 @@ test('VS Code Copilot archives snapshot turns only and ignores other JSONL files
     },
   };
   const transcript = path.join(workspace, 'chatSessions', `${sessionId}.jsonl`);
-  const { archiveSessions } = await import('../src/archive.js');
+  const { archiveSessions } = await import('../src/memory/archive.js');
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.writeFileSync(transcript, `${JSON.stringify(snapshot)}\n${JSON.stringify({ kind: 1, k: ['inputState', 'inputText'], v: 'not a prompt' })}\n${JSON.stringify({ kind: 2, k: ['requests', 0, 'response'], v: [] })}\n`);
   const emptyWindow = path.join(user, 'globalStorage', 'emptyWindowChatSessions', 'empty-window.jsonl');
@@ -466,7 +468,7 @@ test('VS Code Copilot archives legacy event logs separately from snapshots and s
   const { ctx, home } = sandbox();
   ctx.platform = 'darwin';
   await cli(ctx, 'init');
-  const { archiveSessions } = await import('../src/archive.js');
+  const { archiveSessions } = await import('../src/memory/archive.js');
   const sessionId = 'c5348cb3-cc57-4aaa-a480-9a4f5c2f0df1';
   const otherId = 'd2348cb3-cc57-4aaa-a480-9a4f5c2f0df2';
   const user = path.join(home, 'Library/Application Support/Code/User');
@@ -836,7 +838,7 @@ test('archive: a version-1 archive moves into git, unchanged while scrub is off'
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, '# old\n\n## User\n\nmy key is AKIAIOSFODNN7EXAMPLE\n');
   put(path.join(home, '.friday/memory/sessions/.index.json'), JSON.stringify({ version: 1, sessions: { 'claude:old': { out: 'claude/2026-11/old.md', sources: {} } } }));
-  const { archiveSessions } = await import('../src/archive.js');
+  const { archiveSessions } = await import('../src/memory/archive.js');
   archiveSessions(ctx);
   assert.ok(read('.friday/memory/sessions/claude/2026-11/old.md')!.includes('my key is AKIAIOSFODNN7EXAMPLE'));
   assert.equal(read('.friday/.gitignore'), 'backups/\n.cache/\n');
@@ -853,7 +855,7 @@ test('scrub setting: off by default; turning it on scrubs the archive once and e
   const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789AB';
   const write = (rows: string[]) => fs.writeFileSync(transcript, rows.map((t, i) => JSON.stringify(i % 2 ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } } : { type: 'user', message: { role: 'user', content: t } })).join('\n') + '\n');
   write([`the deploy token is ${token}`, 'Noted.']);
-  const { archiveSessions } = await import('../src/archive.js');
+  const { archiveSessions } = await import('../src/memory/archive.js');
   archiveSessions(ctx);
   const month = path.join(home, '.friday/memory/sessions/claude/2026-12');
   const file = () => fs.readFileSync(path.join(month, fs.readdirSync(month)[0]!), 'utf8');

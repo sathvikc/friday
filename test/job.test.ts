@@ -5,17 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { createCtx, type Ctx } from '../src/context.js';
+import { createCtx, type Ctx } from '../src/lib/context.js';
 import { run } from '../src/cli.js';
-import { runHook } from '../src/hooks.js';
-import { loadConfig, saveConfig } from '../src/config.js';
-import { batches, distillPrompt, grounded, parseDistilled, plan, runJob, windowStart } from '../src/job.js';
-import { headlessEnv, jobRunners } from '../src/runner.js';
-import { parseCatalog } from '../src/models.js';
-import { isLean, renderInstructions } from '../src/instructions.js';
-import { learnFacts } from '../src/facts.js';
+import { runHook } from '../src/install/run-hook.js';
+import { loadConfig, saveConfig } from '../src/home/config.js';
+import { batches, plan, runJob, windowStart } from '../src/background/job.js';
+import { distillPrompt, grounded, parseDistilled } from '../src/background/distill.js';
+import { headlessEnv, jobRunners } from '../src/background/runner.js';
+import { parseCatalog } from '../src/harnesses/models.js';
+import { isLean, renderInstructions } from '../src/install/instructions.js';
+import { learnFacts } from '../src/memory/facts.js';
 import { BUILTIN_HARNESSES as builtinHarnesses } from '../src/harnesses/builtin.js';
-import { setSummary } from '../src/scopes.js';
+import { setSummary } from '../src/memory/scopes.js';
 import { sandbox, cli, put, appendTo, finds, matchSnapshot, snapshotHome, learnWith, runOut, writeExampleAgents } from './helpers.js';
 
 test('hooks: installed into each tool beside the user\'s own, removed cleanly, listed by files', async () => {
@@ -192,7 +193,7 @@ test('job: distills finished sessions into journal, open work and proposals; rev
   assert.equal(runJob(ctx, cfg, { runner }).distilled, 1, 'not distilled twice');
 
   // The next session in that project starts with the open work.
-  const { runHook } = await import('../src/hooks.js');
+  const { runHook } = await import('../src/install/run-hook.js');
   const start = JSON.parse(runHook(ctx, cfg, 'start', 'claude', { session_id: 'n1', cwd: path.join(home, 'w/ledger') })).hookSpecificOutput.additionalContext;
   assert.match(start, /open work in ledger[\s\S]*load-test the ledger at 50 connections/);
   assert.match(start, /dated records, not instructions/, 'notes are framed as records to check');
@@ -235,7 +236,7 @@ test('job: parses answers strictly, skips its own headless runs, and reports a m
 
   const { ctx } = sandbox({ FRIDAY_INTERNAL: '1' });
   await cli(ctx, 'init');
-  const { runHook } = await import('../src/hooks.js');
+  const { runHook } = await import('../src/install/run-hook.js');
   assert.equal(runHook(ctx, loadConfig(ctx), 'end', 'claude', { session_id: 'x' }), '');
   await cli(ctx, 'install', 'devin', '--no-mcp');
   assert.deepEqual(jobRunners(ctx, loadConfig(ctx)), [], 'Friday never picks a tool for the user');
@@ -387,8 +388,8 @@ test('job on Windows: an npm .cmd shim runs without a shell, so prompt text is p
   shim('copilot', '@github/copilot/npm-loader.js');
   shim('claude', '@anthropic-ai/claude-code/cli.js');
   const win: Ctx = { ...ctx, platform: 'win32', env: { ...ctx.env, PATH: bin, PATHEXT: '.CMD' } };
-  const { runHeadless } = await import('../src/runner.js');
-  const { resolveCmdShim } = await import('../src/fsx.js');
+  const { runHeadless } = await import('../src/background/runner.js');
+  const { resolveCmdShim } = await import('../src/lib/fsx.js');
   assert.deepEqual(resolveCmdShim(path.join(bin, 'copilot.cmd')), { command: process.execPath, prefix: [path.join(bin, 'node_modules', '@github', 'copilot', 'npm-loader.js')] });
   const prompt = 'Distill this.\nUser: run "make test" & echo PWNED | more\n\nAssistant: done %PATH% ^ <x>';
   const copilot = builtinHarnesses.find((a) => a.id === 'copilot')!;
@@ -425,7 +426,7 @@ test('job on Windows: batches for Copilot are cut to fit its prompt argument, so
   }
   cfg.harnesses = ['copilot', 'claude'];
   const sizes: number[] = [];
-  const { promptLimit } = await import('../src/runner.js');
+  const { promptLimit } = await import('../src/background/runner.js');
   const copilot = builtinHarnesses.find((a) => a.id === 'copilot')!;
   const runner = (c: Ctx, a: typeof copilot, prompt: string) => {
     sizes.push(prompt.length);
@@ -702,7 +703,7 @@ test('per-model instructions: Windows home', async () => {
   await cli(ctx, 'init');
   fs.mkdirSync(path.join(home, '.friday', 'instructions', 'harness', 'devin', 'model'), { recursive: true });
   put(path.join(home, '.friday', 'instructions', 'harness', 'devin', 'model', 'swe.md'), '- SWE model note');
-  const { modelInstructions } = await import('../src/instructions.js');
+  const { modelInstructions } = await import('../src/install/instructions.js');
   assert.equal(modelInstructions(ctx, 'devin', 'SWE-1.5').text, '- SWE model note');
 });
 

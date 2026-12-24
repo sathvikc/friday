@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createCtx, type Ctx } from '../src/context.js';
+import { createCtx, type Ctx } from '../src/lib/context.js';
 import { run } from '../src/cli.js';
-import { loadConfig, saveConfig } from '../src/config.js';
-import { type Item } from '../src/activity.js';
+import { loadConfig, saveConfig } from '../src/home/config.js';
+import { type Item } from '../src/background/activity.js';
 
 export function sandbox(env: Record<string, string> = {}): { ctx: Ctx; home: string; lines: string[]; started: string[][]; read: (p: string) => string | null } {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'friday-test-'));
