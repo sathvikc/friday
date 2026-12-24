@@ -17,7 +17,7 @@ It was built first for people at companies, where a new AI agent often won't get
 - **It keeps your skills and scripts.** Show it once how you write your weekly status update, and it can do that in every app. [Skills and tools](docs/skills-and-tools.md)
 - **It works in the background.** `friday agent add "every Thursday at 4, remind me to write the report"` makes an agent. [Agents](docs/background.md#agents-of-your-own)
 
-Two things you might expect from a personal AI aren't here. There is no phone app. And its background agents only report and prepare: they never send or change anything for you.
+Two things you might expect from a personal AI aren't here. There is no phone app. And its background agents report and prepare, but don't send or change anything for you.
 
 Friday calls the apps it lives in harnesses. It knows these:
 

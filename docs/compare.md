@@ -82,4 +82,4 @@ Your company's rules still apply. Friday is a program you install, and it change
 - **Anything for administrators:** no single sign-on, no central control, no audit log. It's for one person.
 - **A way to share memory** between your computers or with a team.
 - **A phone app, or a window of its own.**
-- **Hands of its own.** Its background agents report and prepare. They never send or change anything.
+- **Hands of its own.** Its background agents report and prepare. They don't send or change anything.

@@ -23,6 +23,15 @@ If you correct the AI on the same thing in two chats, that becomes a proposed ru
 
 It uses that harness's own command and your own sign-in. The text of those chats goes to the model you picked, the same as when you chat there, and it counts toward your quota. At most 3 calls a round and 40 a day (`friday config job.callsPerDay 20` changes that). Chats in which you hardly typed are skipped. Older chats are read too if you say so, 90 days back unless you choose otherwise, spread over days.
 
+The model is only asked to read and answer, so Friday takes its tools away as far as the harness allows. That way something written in an old chat can't talk it into doing things:
+
+- **Claude Code and Copilot:** it gets no tools.
+- **Codex:** no shell, no web and none of Friday's tools. Other MCP servers you added yourself still load.
+- **Gemini CLI:** it can still read files and search the web.
+- **Devin:** it runs no commands. What else it's offered there hasn't been checked.
+
+If your company manages Claude Code's MCP servers, learning through it needs Claude Code 2.1.169 or newer.
+
 ### Who does it
 
 ```sh
@@ -72,7 +81,7 @@ The harness you picked writes the agent, you see it, and it stays off until you 
 
 For one that has to look something up, such as late orders or requests that wait for approval, ask in a chat: "make an agent that tells me each morning which orders are late". Your AI writes the small script it needs and shows you.
 
-What an agent finds comes up in your next chat and in `friday review`. It can also prepare something, like a first reply to each new request, and leave it in `inbox/prep/`. It never sends anything or changes anything for you.
+What an agent finds comes up in your next chat and in `friday review`. It can also prepare something, like a first reply to each new request, and leave it in `inbox/prep/`. It's made to report and prepare, not to send or change anything for you.
 
 An agent is one file in `~/.friday/programs/`:
 
