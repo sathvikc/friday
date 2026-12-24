@@ -84,3 +84,5 @@ If you only use one AI app, the memory it already has may be all you need. [How 
 ## Read more
 
 [Getting started](docs/getting-started.md) is the place to begin, and [the docs page](docs/README.md) lists the rest. To work on Friday itself, read [AGENTS.md](AGENTS.md).
+
+Friday is free to use, change and share under the [MIT license](LICENSE).
