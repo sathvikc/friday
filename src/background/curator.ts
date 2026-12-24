@@ -12,7 +12,7 @@ import { sessionsDir } from '../memory/archive.js';
 import { topicsDir } from '../home/layout.js';
 import { transcriptSources } from '../memory/transcripts.js';
 import { type Ask, askOnBudget, jobRunners, type Runner } from './runner.js';
-import { addDigestLine } from './programs.js';
+import { addDigestLine } from './digest.js';
 import { ago, list, plural, rows, title } from '../ui/ui.js';
 
 /**

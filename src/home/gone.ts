@@ -1,6 +1,7 @@
 import type { Ctx } from '../lib/context.js';
 import { type Config, DEFAULT_CONFIG } from './config.js';
-import { addDigestLine, checkGone, digestLines, readPrograms } from '../background/programs.js';
+import { checkGone, readPrograms } from '../background/programs.js';
+import { addDigestLine, digestLines } from '../background/digest.js';
 
 /**
  * What this home still has turned on that Friday no longer does by itself. Until 0.8.0 it could read two systems and

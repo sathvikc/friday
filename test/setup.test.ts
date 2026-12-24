@@ -24,7 +24,7 @@ import { learnProfile } from '../src/memory/learned.js';
 import { newer, noteUpdate, updateNotice } from '../src/app/notice.js';
 import { detectHarness } from '../src/harnesses/presence.js';
 import { type AnswerState, keysIn, press, pressAnswer, readAnswer } from '../src/ui/prompts.js';
-import { addDigestLine, digestLines } from '../src/background/programs.js';
+import { addDigestLine, digestLines } from '../src/background/digest.js';
 import { keptReplies } from '../src/memory/review.js';
 import { askRunners, jobRunners } from '../src/background/runner.js';
 import { addToPath, type Exec, removeFromPath, updateSelf, type UpdateResult } from '../src/app/self.js';

@@ -19,7 +19,7 @@ import type { HarnessSpec, HookEvent, UserHookEvent } from '../harnesses/types.j
 import { gitCommit } from '../lib/git.js';
 import { catchUpOffer } from '../background/handout.js';
 import { openItems } from '../memory/inbox.js';
-import { digestForSession } from '../background/programs.js';
+import { digestForSession } from '../background/digest.js';
 import { waitingForUser } from '../memory/ideas.js';
 import { roundFromChat } from '../background/schedule.js';
 import { readFacts } from '../memory/facts.js';

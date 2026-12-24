@@ -7,7 +7,7 @@ import { detectSource } from '../harnesses/source.js';
 import { scrubSecrets } from '../lib/scrub.js';
 import { type Ask, askOnBudget, jobRunners, type Runner } from '../background/runner.js';
 import { heldNow } from '../background/tickets.js';
-import { addDigestLine } from '../background/programs.js';
+import { addDigestLine } from '../background/digest.js';
 import { getTool, parseTool, toolsDir } from './tools.js';
 import { style } from '../ui/ui.js';
 
