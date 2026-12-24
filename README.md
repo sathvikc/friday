@@ -4,7 +4,7 @@ A personal AI that lives inside the AI apps you already use.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/idea-dark.svg">
-  <img src="docs/images/idea-light.svg" width="880" alt="Friday in three apps. On Monday you tell it in Copilot that the report goes to Sam on Thursdays now. On Wednesday it knows that in Claude Code. In Codex it closes the month with the steps you taught it. Below them is what all three share: a folder of text on your computer with who you are, your rules, what you decided and your skills.">
+  <img src="docs/images/idea-light.svg" width="880" alt="Friday in three apps. On Monday you tell it in Copilot that the report goes to Sam on Thursdays now. On Wednesday it knows that in Claude Code. In Codex it writes your weekly status update the way you taught it. Below them is what all three share: a folder of text on your computer with who you are, your rules, what you decided and your skills.">
 </picture>
 
 Friday knows who you are, how you like to work and what you decided last week. Open Copilot, Codex, Claude Code or Devin, and it's there, the same in each. It has no app of its own, so there's nothing new to open and no API key.
@@ -14,7 +14,7 @@ It was built first for people at companies, where a new AI agent often won't get
 - **It knows you.** Tell it something in one app, and it knows it in the others. [Memory](docs/memory.md)
 - **It works your way.** "Keep answers short" becomes a rule everywhere.
 - **It can learn from your chats,** if you turn that on. A new rule for everywhere waits for your yes. [Learning](docs/background.md#learning-from-your-chats)
-- **It keeps your skills and scripts.** Write down once how you close the month, and it can do that in every app. [Skills and tools](docs/skills-and-tools.md)
+- **It keeps your skills and scripts.** Show it once how you write your weekly status update, and it can do that in every app. [Skills and tools](docs/skills-and-tools.md)
 - **It works in the background.** `friday agent add "every Thursday at 4, remind me to write the report"` makes an agent. [Agents](docs/background.md#agents-of-your-own)
 
 Two things you might expect from a personal AI aren't here. There is no phone app. And its background agents only report and prepare: they never send or change anything for you.

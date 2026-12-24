@@ -52,7 +52,7 @@ const topicFile = (ctx: Ctx, name: string) => path.join(topicsDir(ctx), `${name}
 
 export function topicName(raw: string): string {
   const name = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  if (!TOPIC_NAME.test(name)) throw new FridayError(`Not a topic name: "${raw}". Use a few words, like email or month-end.`);
+  if (!TOPIC_NAME.test(name)) throw new FridayError(`Not a topic name: "${raw}". Use a few words, like email or travel-plans.`);
   return name;
 }
 
